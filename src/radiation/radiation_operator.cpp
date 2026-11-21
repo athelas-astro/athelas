@@ -555,7 +555,7 @@ void ImplicitRadiationMomentsPackage::evaluate_residual(
       });
 }
 
-void ImplicitRadiationMomentsPackage::assemble_jacobian(
+void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
     const StageData &stage_data, const double dt_aii,
     FrozenRadiationPhysics frozen) {
   using math::utils::sgn;
@@ -606,9 +606,9 @@ void ImplicitRadiationMomentsPackage::assemble_jacobian(
   const bool spherical = spherical_;
   const bool hybrid = hybrid_;
 
-  auto diag = solver_.mat_diag;
-  auto upper = solver_.mat_upper;
-  auto lower = solver_.mat_lower;
+  auto diag = views_.diag;
+  auto upper = views_.upper;
+  auto lower = views_.lower;
 
   const auto rad_bcs = bc::radiation_bc_data(bcs_);
 

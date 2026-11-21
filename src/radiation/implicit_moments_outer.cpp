@@ -35,21 +35,6 @@ constexpr double frame_velocity_tolerance = 1.0e-8;
 //
 // The radiation fluxes are written relative to the moving mesh, so the
 // implicit stage needs the mesh velocity of its own solution.
-//
-// Faces move with the hydro face velocity vstar. Hydro sets it from the stage
-// state, but only after the implicit solve: the solve starts with the vstar of
-// the same stage in the previous step, and the implicit velocity also changes
-// vstar. Either lag is a first-order error in time (see
-// test_rad_smooth_flow). This refresh solves the hydro face Riemann
-// problems with the velocity and specific volume traces of the candidate. The
-// face pressure and sound speed are those of the stage state before the
-// solve: the implicit solve changes them only through the gas temperature,
-// and they enter vstar only through the pressure jump and the impedances.
-//
-// Nodes sit at fixed mass (Mesh::reconstruct_mesh), so they move with the
-// fluid. Their velocity, the time derivative of the reconstructed node
-// position, equals the nodal fluid velocity to the order of the scheme, so
-// the node velocity is the nodal fluid velocity of the candidate.
 auto ImplicitRadiationMomentsPackage::refresh_frame_velocity(
     const StageData &stage) -> bool {
   const IndexRange ib(stage.mesh().domain<Domain::Interior>());
@@ -115,38 +100,36 @@ auto ImplicitRadiationMomentsPackage::refresh_frame_velocity(
   return changed + changed_faces != 0;
 }
 
-// The outer convergence check: the residual of an inner-converged candidate
-// with raw constitutive data and the frame velocity of the candidate. It also
-// sets stale when a frozen opacity differs from the raw data or the frame
-// velocity changed. Acceptance leaves the shared Saha fields at this state.
-// Return success, otherwise the failure reason.
-auto ImplicitRadiationMomentsPackage::check_outer_residual(SolveContext &ctx,
-                                                           OuterCheck &check)
-    -> SolveResult {
+// The outer refresh: the residual of an inner-converged candidate with raw
+// constitutive data and the frame velocity of the candidate.
+// The data is stale when opacity or mesh velocity change.
+// Acceptance leaves the shared Saha fields at this state.
+// Return the refresh, otherwise the failure reason.
+auto ImplicitRadiationMomentsPackage::refresh_lagged()
+    -> std::expected<implicit::LaggedRefresh, NewtonFailure> {
+  auto &ctx = *stage_ctx_;
   auto &stage = ctx.stage;
   auto &s = scratch_;
   const IndexRange ib = ctx.ib;
   const int nq = ctx.nq;
+
   if (!refresh_raw_constitutive(stage)) {
     return std::unexpected(NewtonFailure::InadmissibleState);
   }
-  check.frame_velocity_changed = refresh_frame_velocity(stage);
+
+  const bool frame_velocity_changed = refresh_frame_velocity(stage);
   auto raw = s.raw;
   auto temperature = s.temperature;
-  auto u = s.state;
   detail::temperature_from_lambda(s.eos_lambda, temperature, ib, nq);
+
   if (hybrid_) {
     compute_sipg_coefficients(stage, raw.rosseland);
   }
-  solver_residual(ctx, s.trial_residual, u, temperature, raw);
-  check.residual_max =
-      math::linalg::weighted_max_norm(s.trial_residual, s.residual_scale);
-  check.residual_rms =
-      math::linalg::weighted_rms_norm(s.trial_residual, s.residual_scale);
-  if (!std::isfinite(check.residual_max)) {
-    return std::unexpected(NewtonFailure::NonfiniteResidual);
-  }
+
+  residual(implicit::Iterate::Current, implicit::LaggedData::Raw,
+           views_.trial_residual);
   auto frozen = s.frozen;
+
   int changed = 0;
   athelas::par_reduce(
       DEFAULT_LOOP_PATTERN, "Raw opacity change", DevExecSpace(), ib.s, ib.e, 0,
@@ -156,37 +139,14 @@ auto ImplicitRadiationMomentsPackage::check_outer_residual(SolveContext &ctx,
              frozen.rosseland(i, q) != raw.rosseland(i, q);
       },
       Kokkos::Sum<int>(changed));
-  check.stale = changed != 0 || check.frame_velocity_changed;
-  return {};
+  return implicit::LaggedRefresh{
+      .stale = changed != 0 || frame_velocity_changed,
+      .residual_blind_change = frame_velocity_changed};
 }
 
-// The total Newton correction of a checked candidate: the Newton step of
-// the full problem at the candidate, with the raw data. It measures the
-// distance to the root in state units, which the scaled residual does not do
-// in stiff cells. With current frozen data and a direction at the candidate,
-// it is the last correction of the inner solve. Otherwise solve for it. The
-// solve leaves the direction in solver_.b. Return success, otherwise the
-// failure reason.
-auto ImplicitRadiationMomentsPackage::outer_correction(SolveContext &ctx,
-                                                       OuterCheck &check)
-    -> SolveResult {
-  auto &stage = ctx.stage;
-  auto &s = scratch_;
-  if (!check.stale && ctx.correction_current) {
-    check.correction_max = ctx.correction_max;
-  } else {
-    assemble_physical_jacobian(ctx, s.raw);
-    transform_jacobian(stage);
-    if (auto result = solve_correction(ctx, s.trial_residual); !result) {
-      return result;
-    }
-    check.correction_max =
-        math::linalg::weighted_max_norm(s.correction, s.variable_scale);
-  }
-  if (!std::isfinite(check.correction_max)) {
-    return std::unexpected(NewtonFailure::NonfiniteDirection);
-  }
-  return {};
+// Picard update: freeze the raw data of the last refresh.
+void ImplicitRadiationMomentsPackage::freeze_lagged() {
+  freeze_raw_constitutive();
 }
 
 auto ImplicitRadiationMomentsPackage::compute_candidate_saha_state(
@@ -197,6 +157,7 @@ auto ImplicitRadiationMomentsPackage::compute_candidate_saha_state(
   auto evolved = stage_data.get_field("evolved");
   const auto indices = detail::state_indices(stage_data);
   const int idx_tau = indices[state_var::specific_volume];
+
   // The Saha solve reads the fluid state from the evolved field. These are
   // the columns that the candidate replaces there.
   constexpr Kokkos::Array<int, 4> moved = {
@@ -234,11 +195,13 @@ auto ImplicitRadiationMomentsPackage::compute_candidate_saha_state(
           evolved(i, q, indices[moved[k]]) = candidate(i, q, moved[k]);
         }
       });
+
   const auto saha =
       atom::try_compute_temperature_with_saha<eos::EOSInversion::Sie>(
           stage_data, mesh,
           {.coupled_cv = s.coupled_cv,
            .coupled_cv_temperature = s.coupled_cv_temperature});
+
   athelas::par_for(
       DEFAULT_LOOP_PATTERN, "ImplicitMoments :: Coupled Saha :: Restore",
       DevExecSpace(), ib.s, ib.e, qb.s, qb.e,
@@ -247,12 +210,15 @@ auto ImplicitRadiationMomentsPackage::compute_candidate_saha_state(
           evolved(i, q, indices[moved[k]]) = entry(i, q, k);
         }
       });
+
   if (!saha) {
     return false;
   }
+
   if (!s.saha_cache_active) {
     return true;
   }
+
   athelas::par_for(
       DEFAULT_LOOP_PATTERN, "ImplicitMoments :: Coupled Saha :: Keep",
       DevExecSpace(), ib.s, ib.e, qb.s, qb.e,
@@ -284,9 +250,11 @@ auto ImplicitRadiationMomentsPackage::refresh_raw_constitutive(
   const bool ionized = stage.enabled("ionization");
   const bool composition = stage.enabled("composition") || ionized;
   AthelasArray3D<double> bulk;
+
   if (composition) {
     bulk = stage.get_field("bulk_composition");
   }
+
   if (ionized && !compute_candidate_saha_state(u, stage)) {
     return false;
   }
@@ -337,47 +305,39 @@ auto ImplicitRadiationMomentsPackage::refresh_raw_constitutive(
         }
       },
       Kokkos::Sum<int>(invalid));
-  // Thick-limit flux limiter (Wilson sum form). The stiff limit of the M1
-  // flux equation is Fick's law, which exceeds free streaming across an
-  // unresolved front. Adding theta |dEr/dr| / (3 Er) to kappa_R rho in the
-  // sources gives Fr = -c dEr/dr / (3 kappa_R rho + |dEr/dr| / Er) at
-  // theta = 1, so |Fr| <= c Er in the thick limit. The energy source carries
-  // the work of the limited radiation force. The energy transport sees the
-  // limiter only through the M1 part (1 - theta) F_0: the SIPG part keeps the
-  // unlimited D = c / (3 kappa_R rho). The gradient is the larger one-sided
-  // jump of the cell-mean volumetric energy. theta (the SIPG thick weight)
-  // keeps optically thin cells pure M1. The limiter is evaluated once per
-  // implicit solve, from the starting state, and held fixed: an opacity that
-  // moved between outer sweeps would keep the constitutive fixed point from
-  // settling.
-  // theta must come from this state. A theta left from the previous solve is
-  // not in a checkpoint, so a restart would not reproduce the run.
+
+  // Thick-limit flux limiter (Wilson sum form).
   if (flux_limiter && raw.limiter_opacity.extent(0) != 0 && invalid == 0) {
     compute_sipg_coefficients(stage, raw.rosseland);
     auto limiter_opacity = raw.limiter_opacity;
     auto theta = sipg_.theta_cell;
     auto width = mesh.widths();
     auto weight = mesh.weights();
+
     // Cell means of the density and the volumetric radiation energy. Divide
     // by the weight sum: the computed weights sum to one only to rounding.
     const auto cell_mean = [=] KOKKOS_FUNCTION(auto value) {
-      double sum = 0.0, total = 0.0;
+      double sum = 0.0;
+      double total = 0.0;
       for (int q = 0; q < nq; ++q) {
         sum += weight(q) * value(q);
         total += weight(q);
       }
       return sum / total;
     };
+
     const auto mean_density = [=] KOKKOS_FUNCTION(int i) {
       return cell_mean(
           [=](int q) { return 1.0 / u(i, q, state_var::specific_volume); });
     };
+
     const auto mean_energy = [=] KOKKOS_FUNCTION(int i) {
       return cell_mean([=](int q) {
         return u(i, q, state_var::rad_energy) /
                u(i, q, state_var::specific_volume);
       });
     };
+
     athelas::par_for(
         DEFAULT_FLAT_LOOP_PATTERN, "Thick flux limiter", DevExecSpace(), ib.s,
         ib.e, KOKKOS_LAMBDA(int i) {

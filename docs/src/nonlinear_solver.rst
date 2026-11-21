@@ -236,6 +236,30 @@ The remaining P0 stages of each cell are in the field ``radiation_p0``. A
 checkpoint keeps them, so a restart continues the same P0 cells. A rejected
 step restores them, so the retry starts from the P0 cells at step entry.
 
+Code structure
+--------------
+
+Two parts make the solve:
+
+* The **stage solver** (``implicit::ImplicitStageSolver``,
+  ``src/solvers/implicit_stage_solver.cpp``). The timestepper owns it. It
+  runs the order-reduction re-solves, the outer iteration, the inner Newton
+  iteration, the line search, and the block-tridiagonal linear solve. It also
+  classifies failures, restores the shared arrays after a failed solve, and
+  prints the diagnostics.
+* An **implicit system** (``implicit::ImplicitSystem``,
+  ``src/solvers/implicit_system.hpp``). A package implements this interface.
+  The system supplies the physics: the unknowns and their Newton coordinates,
+  the residual and the Jacobian, the feasible step of its admissible set, its
+  lagged constitutive data, and its order reduction.
+
+
+The implicit radiation moments package is the only implicit system. The
+stage solver supports one system. A package that solves a local implicit
+problem by itself, for example the explicit-transport radiation-hydrodynamics
+package, keeps its own ``update_implicit`` method. The timestepper calls those
+methods first, and then the stage solver.
+
 Configuration
 -------------
 

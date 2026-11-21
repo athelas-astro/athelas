@@ -2,9 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <iostream>
 #include <limits>
-#include <print>
 #include <string>
 #include <string_view>
 
@@ -20,20 +18,6 @@
 #include "utils/error.hpp"
 
 namespace athelas::radiation {
-namespace {
-constexpr auto jam_kind_name(const JamKind kind) -> std::string_view {
-  switch (kind) {
-  case JamKind::Energy:
-    return "energy";
-  case JamKind::Cone:
-    return "cone";
-  case JamKind::Residual:
-    return "residual";
-  }
-  return "unknown";
-}
-} // namespace
-
 ImplicitRadiationMomentsPackage::ImplicitRadiationMomentsPackage(
     const ProblemIn *pin, int n_stages, int nq, BoundaryConditions *bcs, int nx,
     bool active)
@@ -78,31 +62,7 @@ ImplicitRadiationMomentsPackage::ImplicitRadiationMomentsPackage(
           .wk_r = AthelasArray1D<double>("ImplicitMoments::sipg.wk_r", nx + 2),
           .eta = AthelasArray1D<double>("ImplicitMoments::sipg.eta", nx + 2),
       },
-      solver_{
-          .mat_diag = AthelasArray3D<double>("ImplicitMoments::solver.mat_diag",
-                                             nx, 4 * nq, 4 * nq),
-          .mat_upper = AthelasArray3D<double>(
-              "ImplicitMoments::solver.mat_upper", nx - 1, 4 * nq, 4 * nq),
-          .mat_lower = AthelasArray3D<double>(
-              "ImplicitMoments::solver.mat_lower", nx - 1, 4 * nq, 4 * nq),
-          .b = AthelasArray2D<double>("ImplicitMoments::solver.b", nx, 4 * nq),
-          .W = AthelasArray3D<double>("ImplicitMoments::solver.W", nx - 1,
-                                      4 * nq, 4 * nq),
-          .Y = AthelasArray2D<double>("ImplicitMoments::solver.Y", nx - 1,
-                                      4 * nq),
-          .Bi_lu = AthelasArray2D<double>("ImplicitMoments::solver.Bi_lu",
-                                          4 * nq, 4 * nq),
-          .piv =
-              math::linalg::PivotStore("ImplicitMoments::solver.piv", 4 * nq),
-          .factor_info =
-              AthelasArray1D<int>("ImplicitMoments::solver.factor_info", 1),
-          .min_relative_pivot = AthelasArray1D<double>(
-              "ImplicitMoments::solver.min_relative_pivot", 1),
-          .row_scale = AthelasArray2D<double>(
-              "ImplicitMoments::solver.row_scale", nx, 4 * nq),
-          .col_scale = AthelasArray2D<double>(
-              "ImplicitMoments::solver.col_scale", nx, 4 * nq),
-      },
+      stage_zero_rates_("ImplicitMoments::stage zero rates", nx, 4 * nq),
       delta_("ImplicitMoments::delta", n_stages, nx + 2, nq, 4) {
   // Storing package params
   params_.add<double>(
@@ -130,6 +90,9 @@ ImplicitRadiationMomentsPackage::ImplicitRadiationMomentsPackage(
       .floor = p->get<double>("limiter.bound.radiation.specific_energy_floor"),
       .fmax = p->get<double>("limiter.bound.radiation.flux_factor_max"),
       .thick_flux_limiter = p->get<bool>("radiation.thick_flux_limiter"),
+      .p0_lifetime = p->get<int>("radiation.newton.p0_lifetime"),
+  };
+  controls_.newton = {
       .report = p->get<bool>("radiation.newton.report_statistics"),
       .check_jacobian = p->get<bool>("radiation.newton.check_jacobian"),
       .max_inner = p->get<int>("radiation.newton.inner.max_iter"),
@@ -145,67 +108,11 @@ ImplicitRadiationMomentsPackage::ImplicitRadiationMomentsPackage(
       .rtol_min = p->get<double>("radiation.newton.inner.rtol"),
       .rtol_max = p->get<double>("radiation.newton.inner.rtol_max"),
       .forcing_factor = p->get<double>("radiation.newton.inner.forcing_factor"),
-      .p0_max_resolves = p->get<int>("radiation.newton.p0_max_resolves"),
-      .p0_lifetime = p->get<int>("radiation.newton.p0_lifetime"),
+      .max_reduction_resolves =
+          p->get<int>("radiation.newton.p0_max_resolves"),
   };
   scratch_ = SolveScratch(nx, nq, controls_.thick_flux_limiter && hybrid_,
                           p->get<bool>("physics.ionization.enabled"));
-}
-
-// A posteriori order reduction. At an unresolved front (for example a
-// recombination front whose absorption length is far below the cell) the P1
-// implicit system can have no admissible root: the radiation flux polynomial
-// oscillates and Newton jams on the cone, or the energy polynomial ahead of a
-// steep front must undershoot and Newton jams at the floor. Solve the
-// implicit system again with the jammed cell as a finite-volume cell (see
-// project_p0_volume): the implicit variables (Er, Fr, v, E) are P0 there.
-// The re-solve keeps the dt and the other cells. A flag lives for
-// p0_lifetime implicit stages, so a moving front does not pay a failed solve
-// in every stage. A cell whose flag has expired is flagged again if it jams
-// again. If the jam cell is already P0, the implicit solve fails without a
-// re-solve. The flags are the OneCopy field "radiation_p0": the timestepper
-// restores them when it rejects a step, so the retry starts from the flags
-// at step entry. radiation.newton.p0_max_resolves and p0_lifetime set the
-// limits.
-auto ImplicitRadiationMomentsPackage::update_implicit(
-    StageData &stage, AthelasArray3D<double> predictor,
-    const TimeStepInfo &info) -> UpdateStatus {
-  const int max_p0_resolves = controls_.p0_max_resolves;
-  const auto p0_lifetime = static_cast<double>(controls_.p0_lifetime);
-  scratch_.p0_radiation =
-      stage.get_field<AthelasArray2D<double>>("radiation_p0");
-  auto flags = scratch_.p0_radiation;
-  const IndexRange ib(stage.mesh().domain<Domain::Interior>());
-  athelas::par_for(
-      DEFAULT_FLAT_LOOP_PATTERN, "ImplicitMoments :: P0 age", DevExecSpace(),
-      ib.s, ib.e,
-      KOKKOS_LAMBDA(int i) { flags(i, 0) = std::max(flags(i, 0) - 1.0, 0.0); });
-  for (int resolve = 0;; ++resolve) {
-    project_p0_volume(stage);
-    const auto status = solve_implicit(stage, predictor, info);
-    restore_p0_volume(stage);
-    const int cell = scratch_.diagnostics.jam_cell;
-    if (status == UpdateStatus::Success || cell < 0 ||
-        resolve == max_p0_resolves) {
-      return status;
-    }
-    auto flag = Kokkos::subview(flags, cell, 0);
-    double remaining = 0.0;
-    Kokkos::deep_copy(remaining, flag);
-    // Flags change only in this loop, so a positive flag means the cell was P0
-    // in the solve that failed. Order reduction did not help, and a re-solve
-    // with the same P0 cells would repeat the same failure.
-    if (detail::is_p0(remaining)) {
-      return status;
-    }
-    Kokkos::deep_copy(flag, p0_lifetime);
-    if (controls_.report) {
-      std::println(std::cerr,
-                   "# Newton p0       cycle={} stage={} cell={} constraint={}",
-                   info.cycle, info.stage, cell,
-                   jam_kind_name(scratch_.diagnostics.jam_kind));
-    }
-  }
 }
 
 // Evaluate the implicit rates at U^n for an ESDIRK tableau whose explicit
@@ -223,11 +130,12 @@ void ImplicitRadiationMomentsPackage::initialize_stage_zero_rhs(
   const IndexRange qb(mesh.n_nodes());
   athelas_requires(freeze_constitutive_at(stage_data, state),
                    "Stage-zero implicit RHS: invalid constitutive state");
+
   // Hydro sets the stage-zero face velocity only after this call, so the
   // stage holds the value of the previous step. Use the frame velocity of U^n.
   refresh_frame_velocity(stage_data);
   const auto &s = scratch_;
-  auto rates = solver_.b;
+  auto rates = stage_zero_rates_;
   evaluate_residual(rates, s.state, state, stage_data, 1.0, s.temperature,
                     s.frozen);
 

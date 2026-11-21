@@ -193,6 +193,7 @@ set( ATHELAS_SOURCES
   "src/opacity/opac_powerlaw.cpp"
   "src/opacity/opac_tabular.cpp"
   "src/solvers/hydrostatic_equilibrium.cpp"
+  "src/solvers/implicit_stage_solver.cpp"
   "src/interface/state.cpp"
   "src/timestepper/tableau.cpp"
   "src/timestepper/timestepper.cpp"

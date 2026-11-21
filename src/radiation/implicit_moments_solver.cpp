@@ -4,19 +4,12 @@
 #include <cmath>
 #include <format>
 #include <limits>
-#include <expected>
-#include <print>
-#include <tuple>
-#include <utility>
-#include <vector>
 
 #include "basis/bernstein.hpp"
-#include "composition/saha.hpp"
 #include "fluid/thermodynamic_reconstruction.hpp"
 #include "limiters/bound_enforcing_limiter.hpp"
 #include "radiation/implicit_moments_solver.hpp"
 #include "radiation/newton_coordinates.hpp"
-#include "radiation/rad_utilities.hpp"
 #include "utils/error.hpp"
 
 namespace athelas::radiation {
@@ -24,134 +17,6 @@ namespace {
 namespace newton_var = detail::newton_var;
 namespace state_var = detail::state_var;
 using detail::max_nodes;
-constexpr int max_block = newton_var::nvars * max_nodes;
-
-// Copy the shared arrays that an implicit solve writes, and copy them back
-// when the solve does not call keep() (a failure return or an exception).
-// Then a failed solve leaves the stage data as it was at entry, and a P0
-// re-solve or a step retry starts from the same data.
-class SharedFieldRollback {
- public:
-  SharedFieldRollback(StageData &stage, const SipgScratch &sipg,
-                      RollbackBuffers &buffers)
-      : buffers_(buffers) {
-    save(stage.get_field("derived"));
-    // The outer check writes the face velocity (refresh_frame_velocity).
-    save(stage.get_field<AthelasArray2D<double>>("interface"));
-    for (auto v : {
-             sipg.tau_cell,
-             sipg.theta_cell,
-             sipg.theta_blend,
-             sipg.jump,
-             sipg.avg,
-             sipg.wk_l,
-             sipg.wk_r,
-             sipg.eta,
-         }) {
-      save(v);
-    }
-    for (auto v : {sipg.k_node, sipg.d_face, sipg.inv_jacobian}) {
-      save(v);
-    }
-    if (stage.enabled("ionization")) {
-      const auto *ion = stage.ionization_state();
-      save(ion->zbar());
-      for (auto v : {
-               ion->free_ye(),
-               ion->ybar(),
-               ion->e_ion_corr(),
-               ion->sigma1(),
-               ion->sigma2(),
-               ion->sigma3(),
-               stage.comps()->electron_number_density(),
-           }) {
-        save(v);
-      }
-    }
-  }
-  ~SharedFieldRollback() {
-    if (!kept_) {
-      std::apply([this](auto &...fields) { (restore(fields), ...); }, fields_);
-    }
-  }
-  SharedFieldRollback(const SharedFieldRollback &) = delete;
-  auto operator=(const SharedFieldRollback &) -> SharedFieldRollback & = delete;
-
-  // Keep the current values of the shared arrays (the solve succeeded).
-  void keep() { kept_ = true; }
-
- private:
-  template <typename View>
-  auto buffers() -> std::vector<View> & {
-    if constexpr (View::rank == 1) {
-      return buffers_.rank1;
-    } else if constexpr (View::rank == 2) {
-      return buffers_.rank2;
-    } else {
-      return buffers_.rank3;
-    }
-  }
-
-  // The k-th saved array of a rank uses the k-th buffer of that rank.
-  template <typename View>
-  void save(View v) {
-    if (v.size() == 0) {
-      return;
-    }
-    auto &fields = std::get<std::vector<View>>(fields_);
-    auto &pool = buffers<View>();
-    if (pool.size() == fields.size()) {
-      pool.emplace_back();
-    }
-    View &copy = pool[fields.size()];
-    bool same_shape = copy.size() != 0;
-    for (int r = 0; r < static_cast<int>(View::rank); ++r) {
-      same_shape = same_shape && copy.extent(r) == v.extent(r);
-    }
-    if (!same_shape) {
-      copy = Kokkos::create_mirror(DevMemSpace(), v);
-    }
-    Kokkos::deep_copy(copy, v);
-    fields.push_back(v);
-  }
-  template <typename View>
-  void restore(const std::vector<View> &fields) {
-    const auto &pool = buffers<View>();
-    for (std::size_t k = 0; k < fields.size(); ++k) {
-      Kokkos::deep_copy(fields[k], pool[k]);
-    }
-  }
-
-  RollbackBuffers &buffers_;
-  std::tuple<std::vector<AthelasArray1D<double>>,
-             std::vector<AthelasArray2D<double>>,
-             std::vector<AthelasArray3D<double>>>
-      fields_;
-  bool kept_ = false;
-};
-
-// The Saha candidate and coupled cv caches hold data of this implicit solve
-// only.
-class SahaCacheScope {
- public:
-  explicit SahaCacheScope(SolveScratch &scratch) : s_(scratch) {
-    s_.saha_cache_active = true;
-    s_.saha_candidate_valid = false;
-    if (s_.coupled_cv_temperature.extent(0) != 0) {
-      Kokkos::deep_copy(s_.coupled_cv_temperature, 0.0);
-    }
-  }
-  ~SahaCacheScope() {
-    s_.saha_cache_active = false;
-    s_.saha_candidate_valid = false;
-  }
-  SahaCacheScope(const SahaCacheScope &) = delete;
-  auto operator=(const SahaCacheScope &) -> SahaCacheScope & = delete;
-
- private:
-  SolveScratch &s_;
-};
-
 } // namespace
 
 namespace detail {
@@ -241,155 +106,143 @@ void ImplicitRadiationMomentsPackage::restore_p0_volume(StageData &stage) {
       });
 }
 
-// The implicit solve: an outer constitutive fixed point around an inner
-// Newton solve at frozen constitutive data.
-auto ImplicitRadiationMomentsPackage::solve_implicit(
-    StageData &stage, AthelasArray3D<double> predictor,
-    const TimeStepInfo &info) -> UpdateStatus {
-  SahaCacheScope saha_cache_scope(scratch_);
-  SharedFieldRollback rollback(stage, sipg_, scratch_.rollback);
+auto ImplicitRadiationMomentsPackage::newton_controls() const
+    -> const implicit::NewtonControls & {
+  return controls_.newton;
+}
 
-  auto ctx = SolveContext::from(stage, predictor, info, controls_.rtol_max);
-  if (ctx.nq > max_nodes) {
+auto ImplicitRadiationMomentsPackage::vars_per_node() const -> int {
+  return newton_var::nvars;
+}
+
+void ImplicitRadiationMomentsPackage::begin_stage(
+    StageData &stage, AthelasArray3D<double> predictor,
+    const TimeStepInfo &info, const implicit::NewtonViews &views) {
+  views_ = views;
+  stage_ctx_ = StageContext::from(stage, predictor, info);
+  if (stage_ctx_->nq > max_nodes) {
     throw_athelas_error(std::format(
         "The implicit radiation solver supports at most {} nodes", max_nodes));
   }
+  scratch_.p0_radiation =
+      stage.get_field<AthelasArray2D<double>>("radiation_p0");
+}
 
+// A posteriori order reduction. At an unresolved front (for example a
+// recombination front whose absorption length is far below the cell) the P1
+// implicit system can have no admissible root: the radiation flux polynomial
+// oscillates and Newton jams on the cone, or the energy polynomial ahead of a
+// steep front must undershoot and Newton jams at the floor. The stage solver
+// solves the implicit system again with the jammed cell as a finite-volume
+// cell (see project_p0_volume): the implicit variables (Er, Fr, v, E) are P0
+// there. The re-solve keeps the dt and the other cells. A flag lives for
+// p0_lifetime implicit stages, so a moving front does not pay a failed solve
+// in every stage. A cell whose flag has expired is flagged again if it jams
+// again. If the jam cell is already P0, the implicit solve fails without a
+// re-solve. The flags are the OneCopy field "radiation_p0": the timestepper
+// restores them when it rejects a step, so the retry starts from the flags
+// at step entry. radiation.newton.p0_max_resolves and p0_lifetime set the
+// limits.
+auto ImplicitRadiationMomentsPackage::reduction_name() const
+    -> std::string_view {
+  return "p0";
+}
+
+void ImplicitRadiationMomentsPackage::age_reductions() {
+  auto flags = scratch_.p0_radiation;
+  const IndexRange ib = stage_ctx_->ib;
+  athelas::par_for(
+      DEFAULT_FLAT_LOOP_PATTERN, "ImplicitMoments :: P0 age", DevExecSpace(),
+      ib.s, ib.e,
+      KOKKOS_LAMBDA(int i) { flags(i, 0) = std::max(flags(i, 0) - 1.0, 0.0); });
+}
+
+void ImplicitRadiationMomentsPackage::apply_reductions() {
+  project_p0_volume(stage_ctx_->stage);
+}
+
+void ImplicitRadiationMomentsPackage::undo_reductions() {
+  restore_p0_volume(stage_ctx_->stage);
+}
+
+auto ImplicitRadiationMomentsPackage::reduce_cell(const int cell) -> bool {
+  auto flag = Kokkos::subview(scratch_.p0_radiation, cell, 0);
+  double remaining = 0.0;
+  Kokkos::deep_copy(remaining, flag);
+
+  // Flags change only in the stage solver's re-solve loop, so a positive flag
+  // means the cell was P0 in the solve that failed. Order reduction did not
+  // help, and a re-solve with the same P0 cells would repeat the same
+  // failure.
+  if (detail::is_p0(remaining)) {
+    return false;
+  }
+  Kokkos::deep_copy(flag, static_cast<double>(controls_.p0_lifetime));
+  return true;
+}
+
+// Save the shared arrays that a solve writes. The Saha candidate and coupled
+// cv caches hold data of this solve only.
+void ImplicitRadiationMomentsPackage::begin_solve(
+    implicit::FieldRollback &rollback) {
   auto &s = scratch_;
-  s.diagnostics = {};
-  const auto fail = [&](const NewtonFailure reason) -> UpdateStatus {
-    classify_jam(ctx, reason);
-    report_failure(ctx, reason);
-    return UpdateStatus::Failure;
-  };
-  assert(info.dt_coef > 0.0 && "dt_aii must be positive!");
-  if (!initial_guess(ctx)) {
-    return fail(NewtonFailure::InadmissibleState);
+  s.saha_cache_active = true;
+  s.saha_candidate_valid = false;
+  if (s.coupled_cv_temperature.extent(0) != 0) {
+    Kokkos::deep_copy(s.coupled_cv_temperature, 0.0);
   }
 
-  // Set when the SIPG coefficients already match the frozen data: the outer
-  // residual check computes them from the raw data, and a Picard update freezes
-  // exactly that data.
-  bool sipg_current = false;
-
-  // Set after a sweep whose inner solve used the frame velocity of an earlier
-  // candidate. The scaled residual cannot detect a lagged frame velocity: its
-  // effect per step is far below the outer tolerance, but it accumulates to a
-  // first-order error in time. On a moving mesh, accept a stage only after
-  // one sweep with the frame velocity of the stage.
-  bool frame_velocity_current = false;
-
-  // Outer iteration
-  for (ctx.outer = 0; ctx.outer < controls_.max_outer; ++ctx.outer) {
-    if (hybrid_ && !sipg_current) {
-      compute_sipg_coefficients(stage, s.frozen.rosseland);
-    }
-
-    sipg_current = false;
-
-    // Inner Newton Raphson solve.
-    if (const auto result = inner_solve(ctx); !result) {
-      return fail(result.error());
-    }
-
-    OuterCheck check;
-    if (const auto result = check_outer_residual(ctx, check); !result) {
-      return fail(result.error());
-    }
-
-    // The report prints the outer correction, so it is computed before the
-    // convergence test. A converged sweep does not use it: a failure of that
-    // solve is then reported (correction NaN) but does not fail the step, so
-    // the report does not change the result.
-    SolveResult correction{};
-    if (controls_.report) {
-      correction = outer_correction(ctx, check);
-      if (!correction) {
-        check.correction_max = std::numeric_limits<double>::quiet_NaN();
-      }
-    }
-    report_outer(ctx, check); // no-op when diagnostics are disabled
-
-    if (check.residual_max <= controls_.outer_tol &&
-        (frame_velocity_current || !check.frame_velocity_changed)) {
-      commit_stage(ctx);
-      rollback.keep();
-      return UpdateStatus::Success;
-    }
-
-    // The last sweep: no further inner solve uses a correction or a Picard
-    // update, and a failure of that unused work would replace the reason.
-    if (ctx.outer + 1 == controls_.max_outer) {
-      break;
-    }
-
-    // The full residual is the residual at the start of the next inner
-    // solve. Ask the next inner solve to reduce it by forcing_factor.
-    ctx.rtol = detail::adaptive_inner_rtol(
-        ctx.rtol, check.residual_rms, controls_.forcing_factor,
-        controls_.rtol_min, controls_.rtol_max);
-
-    if (!controls_.report) {
-      correction = outer_correction(ctx, check);
-    }
-    if (!correction) {
-      return fail(correction.error());
-    }
-
-    // Picard update: freeze the raw data of this sweep. check_outer_residual
-    // already set the frame velocity of this sweep. With constant data (e.g.,
-    // constant opacity on a static mesh) no sweep is stale, and
-    // outer_correction skips its Jacobian and solve.
-    freeze_raw_constitutive();
-    frame_velocity_current = true;
-
-    ctx.direction_ready = true;
-    sipg_current = true;
-  }
-  return fail(NewtonFailure::OuterMaxIterations);
-}
-
-// Choose the P0 jam cell of a failed solve. Set
-// scratch_.diagnostics.jam_cell to -1 when the failure names no cell.
-void ImplicitRadiationMomentsPackage::classify_jam(const SolveContext &ctx,
-                                                   const NewtonFailure reason) {
-  auto &diagnostics = scratch_.diagnostics;
-  const bool stalled = reason == NewtonFailure::LineSearchExhausted ||
-                       reason == NewtonFailure::InnerMaxIterations;
-  // The line search sets jam_cell on every Newton line. Only a jam or a
-  // stall fails. After any other fail the value can come
-  // from an earlier line, and it would send an unrelated cell to P0.
-  if (reason != NewtonFailure::Jammed && !stalled) {
-    diagnostics.jam_cell = -1;
+  auto &stage = stage_ctx_->stage;
+  rollback.save(stage.get_field("derived"));
+  rollback.save(stage.get_field<AthelasArray2D<double>>("interface"));
+  for (auto v : {
+           sipg_.tau_cell,
+           sipg_.theta_cell,
+           sipg_.theta_blend,
+           sipg_.jump,
+           sipg_.avg,
+           sipg_.wk_l,
+           sipg_.wk_r,
+           sipg_.eta,
+       }) {
+    rollback.save(v);
   }
 
-  // A Newton line that stalls without a collapsed feasible step can sit on
-  // the flux cone, where the clamped closure has a kink.
-  if (diagnostics.jam_cell < 0 && stalled) {
-    diagnostics.jam_cell = locate_cone_jam(ctx);
-    if (diagnostics.jam_cell >= 0) {
-      diagnostics.jam_kind = JamKind::Cone;
-    }
+  for (auto v : {sipg_.k_node, sipg_.d_face, sipg_.inv_jacobian}) {
+    rollback.save(v);
   }
 
-  // Otherwise a stall or an outer failure goes to the P0 re-solve at the
-  // cell with the largest scaled residual. At a breakout front the energy
-  // floor can stop Newton before the feasible step collapses.
-  if (diagnostics.jam_cell < 0 &&
-      (stalled || reason == NewtonFailure::OuterMaxIterations)) {
-    diagnostics.jam_cell =
-        locate_residual_jam(ctx, reason == NewtonFailure::OuterMaxIterations
-                                     ? scratch_.trial_residual
-                                     : scratch_.residual);
-    if (diagnostics.jam_cell >= 0) {
-      diagnostics.jam_kind = JamKind::Residual;
+  if (stage.enabled("ionization")) {
+    const auto *ion = stage.ionization_state();
+    rollback.save(ion->zbar());
+    for (auto v : {
+             ion->free_ye(),
+             ion->ybar(),
+             ion->e_ion_corr(),
+             ion->sigma1(),
+             ion->sigma2(),
+             ion->sigma3(),
+             stage.comps()->electron_number_density(),
+         }) {
+      rollback.save(v);
     }
   }
 }
 
-auto SolveContext::from(StageData &stage, AthelasArray3D<double> predictor,
-                        const TimeStepInfo &info, const double rtol)
-    -> SolveContext {
+void ImplicitRadiationMomentsPackage::end_solve() {
+  scratch_.saha_cache_active = false;
+  scratch_.saha_candidate_valid = false;
+}
+
+// The SIPG coefficients follow the frozen Rosseland opacity.
+void ImplicitRadiationMomentsPackage::prepare_sweep(const bool data_current) {
+  if (hybrid_ && !data_current) {
+    compute_sipg_coefficients(stage_ctx_->stage, scratch_.frozen.rosseland);
+  }
+}
+
+auto StageContext::from(StageData &stage, AthelasArray3D<double> predictor,
+                        const TimeStepInfo &info) -> StageContext {
   const auto &mesh = stage.mesh();
   const int nq = mesh.n_nodes();
   return {
@@ -406,7 +259,6 @@ auto SolveContext::from(StageData &stage, AthelasArray3D<double> predictor,
       .mass = stage.basis().mass_matrix(),
       .indices = detail::state_indices(stage),
       .dt_aii = info.dt_coef,
-      .rtol = rtol,
   };
 }
 
@@ -414,7 +266,6 @@ SolveScratch::SolveScratch(const int nx, const int nq,
                            const bool flux_limiter, const bool ionization) {
   const int cells = nx + 2;
   const int points = nq + 2; // The nodes and both face traces.
-  const int size = newton_var::nvars * nq;
 
   for (auto *v : {&state, &trial}) {
     *v = AthelasArray3D<double>("solver state", cells, nq, state_var::nvars);
@@ -427,14 +278,9 @@ SolveScratch::SolveScratch(const int nx, const int nq,
   for (auto *v : {&temperature, &trial_temperature}) {
     *v = AthelasArray2D<double>("solver temperature", cells, nq);
   }
-  for (auto *v : {&residual, &trial_residual, &variable_scale, &residual_scale,
-                  &correction}) {
-    *v = AthelasArray2D<double>("implicit system scratch", nx, size);
-  }
   energy_scale = AthelasArray1D<double>("solver radiation scale", cells);
   cell_energy = AthelasArray1D<double>("solver cell energy", cells);
   p0_volume = AthelasArray2D<double>("P0 specific volume", nx, nq);
-  coordinate_jacobian = AthelasArray3D<double>("dU/dz", nx, size, size);
 
   for (auto *physics : {&frozen, &raw}) {
     physics->planck = AthelasArray2D<double>("solver Planck", cells, points);
@@ -458,7 +304,8 @@ SolveScratch::SolveScratch(const int nx, const int nq,
 
 // Build the starting state and the coordinates and freeze the constitutive
 // data at the guess.
-auto ImplicitRadiationMomentsPackage::initial_guess(SolveContext &ctx) -> bool {
+auto ImplicitRadiationMomentsPackage::initial_guess() -> bool {
+  auto &ctx = *stage_ctx_;
   auto &stage = ctx.stage;
   const IndexRange ib = ctx.ib;
   const int nq = ctx.nq;
@@ -476,6 +323,7 @@ auto ImplicitRadiationMomentsPackage::initial_guess(SolveContext &ctx) -> bool {
 
   // The coordinate map needs b >= floor and a start inside the flux cone.
   bel::apply_bound_enforcing_limiter_rad(u, bel::LimiterContext::from(stage));
+
   // The first sweep moves the nodes with the guess velocity. The outer check
   // refreshes it with the face velocity.
   auto node_velocity = scratch_.node_velocity;
@@ -499,7 +347,7 @@ auto ImplicitRadiationMomentsPackage::initial_guess(SolveContext &ctx) -> bool {
 // and replace (Er, Fr) by the decoded coordinates. Store the energy
 // reference of each cell for set_variable_scales.
 void ImplicitRadiationMomentsPackage::set_initial_coordinates(
-    const SolveContext &ctx) {
+    const StageContext &ctx) {
   constexpr double c = constants::c_cgs;
   constexpr double c2 = c * c;
   constexpr double inv_c2 = 1.0 / c2;
@@ -519,6 +367,7 @@ void ImplicitRadiationMomentsPackage::set_initial_coordinates(
   const bool ionized = stage.enabled("ionization");
   const auto saha = ionized ? detail::SahaLambdaViews::from(stage)
                             : detail::SahaLambdaViews{};
+
   // The repaired internal energy lies above the EOS minimum by this fraction
   // of the larger of the cell energy and |emin|.
   constexpr double sie_margin = 128.0 * std::numeric_limits<double>::epsilon();
@@ -565,6 +414,7 @@ void ImplicitRadiationMomentsPackage::set_initial_coordinates(
         for (int j = 0; j < nq; ++j) {
           const double fr = basis::bernstein_coefficient(
               inverse, u, i, state_var::rad_flux, j);
+
           // Start strictly inside the cone, at reduced flux 2 fmax - 1 at
           // most. The solve does not impose the cone, but the closure clamps
           // the flux factor at one, so a start on the cone is on its kink.
@@ -610,7 +460,7 @@ void ImplicitRadiationMomentsPackage::set_initial_coordinates(
 // The scale s_j of each Newton variable, which the step test and the residual
 // scales use. Call after set_initial_coordinates.
 void ImplicitRadiationMomentsPackage::set_variable_scales(
-    const SolveContext &ctx) {
+    const StageContext &ctx) {
   constexpr double c = constants::c_cgs;
 
   auto &stage = ctx.stage;
@@ -621,7 +471,7 @@ void ImplicitRadiationMomentsPackage::set_variable_scales(
   const double floor = controls_.floor;
   auto u = scratch_.state;
   auto cell_energy = scratch_.cell_energy;
-  auto variable_scale = scratch_.variable_scale;
+  auto variable_scale = views_.variable_scale;
   auto guess = stage.get_field("evolved");
   auto derived = stage.get_field("derived");
   const int ics = stage.var_index("derived", "sound_speed");
@@ -657,7 +507,7 @@ void ImplicitRadiationMomentsPackage::set_variable_scales(
 }
 
 // P0 radiation cells start from the cell mean, which is realizable.
-void ImplicitRadiationMomentsPackage::set_p0_guess(const SolveContext &ctx) {
+void ImplicitRadiationMomentsPackage::set_p0_guess(const StageContext &ctx) {
   constexpr double c = constants::c_cgs;
   constexpr double c2 = c * c;
   constexpr double inv_c2 = 1.0 / c2;
@@ -708,151 +558,27 @@ void ImplicitRadiationMomentsPackage::set_p0_guess(const SolveContext &ctx) {
       });
 }
 
-// The inner Newton solve at frozen constitutive data. Return success on
-// convergence, otherwise the failure reason.
-auto ImplicitRadiationMomentsPackage::inner_solve(SolveContext &ctx)
-    -> SolveResult {
-  auto &s = scratch_;
-  ctx.alpha_accepted = 0.0;
-  ctx.correction_rms = std::numeric_limits<double>::infinity();
-  ctx.correction_max = std::numeric_limits<double>::infinity();
-
-  if (!decode_state(ctx, s.coordinates, s.state, s.temperature)) {
-    return std::unexpected(NewtonFailure::InadmissibleState);
-  }
-  solver_residual(ctx, s.residual, s.state, s.temperature, s.frozen);
-  // The outer correction solved for the first direction at this state with
-  // the same data.
-  bool reuse_direction = std::exchange(ctx.direction_ready, false);
-
-  const double residual_tol = controls_.inner_atol + ctx.rtol;
-  int previous_jam = -1;
-  for (ctx.iteration = 0; ctx.iteration < controls_.max_inner;
-       ++ctx.iteration) {
-    // The line search evaluated the residual at the accepted iterate. Test it
-    // before the next direction: a converged iterate then costs no Jacobian
-    // and no block solve. The stagnation test needs the correction, so it
-    // follows the direction below.
-    if (ctx.iteration > 0 && ctx.residual_rms <= residual_tol) {
-      report_inner(ctx);
-      // A collapsed step in a converged solve is not a jam. The jam rules
-      // apply only to the inner solve that fails.
-      s.diagnostics.jam_cell = -1;
-      return {};
-    }
-
-    if (reuse_direction) {
-      reuse_direction = false;
-      ctx.residual_rms =
-          math::linalg::weighted_rms_norm(s.residual, s.residual_scale);
-      ctx.correction_rms =
-          math::linalg::weighted_rms_norm(s.correction, s.variable_scale);
-      ctx.correction_max =
-          math::linalg::weighted_max_norm(s.correction, s.variable_scale);
-      ctx.correction_current = true;
-    } else {
-      if (auto result = newton_direction(ctx); !result) {
-        return result;
-      }
-    }
-
-    report_inner(ctx);
-    // Take at least one Newton step.
-    const bool within_tolerance = ctx.residual_rms <= residual_tol ||
-                                  ctx.correction_rms <= controls_.step_tol;
-    if (ctx.iteration > 0 && within_tolerance) {
-      s.diagnostics.jam_cell = -1;
-      return {};
-    }
-    if (controls_.check_jacobian) {
-      check_direction(ctx, solver_.b);
-    }
-    if (!line_search(ctx, within_tolerance)) {
-      return std::unexpected(NewtonFailure::LineSearchExhausted);
-    }
-    // A converged iterate is not a jam. The test at the top of the loop, or
-    // the test after the loop on the last iteration, accepts it.
-    if (ctx.residual_rms <= residual_tol) {
-      continue;
-    }
-    // The same cell collapsed the feasible step on two Newton lines in a row:
-    // the implicit system has no admissible root there. Each further step
-    // only moves a fraction of the way to the floor, so stop now and let the
-    // P0 re-solve take the cell.
-    const int jam = s.diagnostics.jam_cell;
-    if (jam >= 0 && jam == previous_jam) {
-      return std::unexpected(NewtonFailure::Jammed);
-    }
-    previous_jam = jam;
-  }
-  // The line search of the last iteration evaluated the residual at the
-  // accepted iterate. Accept it if it converged.
-  if (ctx.iteration > 0 && ctx.residual_rms <= residual_tol) {
-    report_inner(ctx);
-    s.diagnostics.jam_cell = -1;
-    return {};
-  }
-  return std::unexpected(NewtonFailure::InnerMaxIterations);
-}
-
-// Assemble the Jacobian at the current iterate, transform it to the Newton
-// coordinates, and solve for the direction in solver_.b. Set the scaled
-// residual and the scaled predicted physical correction.
-auto ImplicitRadiationMomentsPackage::newton_direction(SolveContext &ctx)
-    -> SolveResult {
-  auto &s = scratch_;
-
-  assemble_physical_jacobian(ctx, s.frozen);
-  if (!ctx.scales_initialized) {
-    ctx.scales_initialized = true;
-    residual_scales(ctx);
-  }
-
-  ctx.residual_rms =
-      math::linalg::weighted_rms_norm(s.residual, s.residual_scale);
-  if (!std::isfinite(ctx.residual_rms)) {
-    return std::unexpected(NewtonFailure::NonfiniteResidual);
-  }
-
-  transform_jacobian(ctx.stage);
-  if (auto result = solve_correction(ctx, s.residual); !result) {
-    return result;
-  }
-
-  ctx.correction_rms =
-      math::linalg::weighted_rms_norm(s.correction, s.variable_scale);
-  ctx.correction_max =
-      math::linalg::weighted_max_norm(s.correction, s.variable_scale);
-
-  if (!std::isfinite(ctx.correction_rms)) {
-    return std::unexpected(NewtonFailure::NonfiniteDirection);
-  }
-  ctx.correction_current = true;
-  return {};
-}
-
 // Assemble dR/dU of the solver rows at scratch_.state with the given
 // constitutive data, in physical columns: the operator Jacobian, then the P0
-// row operations.
-void ImplicitRadiationMomentsPackage::assemble_physical_jacobian(
-    const SolveContext &ctx, FrozenRadiationPhysics physics) {
-  Kokkos::deep_copy(solver_.mat_diag, 0.0);
-  Kokkos::deep_copy(solver_.mat_upper, 0.0);
-  Kokkos::deep_copy(solver_.mat_lower, 0.0);
+// row operations. The stage solver zeroes the blocks.
+void ImplicitRadiationMomentsPackage::assemble_jacobian(
+    const implicit::LaggedData data) {
+  const auto &ctx = *stage_ctx_;
+  FrozenRadiationPhysics physics =
+      data == implicit::LaggedData::Frozen ? scratch_.frozen : scratch_.raw;
   physics.state = scratch_.state;
   physics.temperature = scratch_.temperature;
-  assemble_jacobian(ctx.stage, ctx.dt_aii, physics);
+  assemble_operator_jacobian(ctx.stage, ctx.dt_aii, physics);
   p0_jacobian_rows(ctx);
 }
 
-// Transform the assembled blocks to the Newton coordinates, J_z = J_U dU/dz
-void ImplicitRadiationMomentsPackage::transform_jacobian(
-    const StageData &stage) {
+// dU/dz of each block at the current coordinates.
+void ImplicitRadiationMomentsPackage::fill_coordinate_jacobian() {
+  const auto &stage = stage_ctx_->stage;
   const int nq = stage.mesh().n_nodes();
   const int blocks = stage.mesh().n_elements();
   const int first = stage.mesh().domain<Domain::Interior>().first;
-  const int size = newton_var::nvars * nq;
-  auto jac = scratch_.coordinate_jacobian;
+  auto jac = views_.coordinate_jacobian;
   auto z = scratch_.coordinates;
   auto scale = scratch_.energy_scale;
   auto bern = stage.basis().bernstein_to_nodal();
@@ -862,19 +588,12 @@ void ImplicitRadiationMomentsPackage::transform_jacobian(
       DevExecSpace(), 0, blocks - 1, KOKKOS_LAMBDA(int blk) {
         detail::fill_coordinate_jacobian(jac, z, bern, scale, first, blk, nq);
       });
-
-  // Each block takes dU/dz of its column block. Stored block s of diag
-  // couples row block s to column block s, of upper to column block s + 1,
-  // and of lower (row block s + 1) to column block s.
-  using math::linalg::right_multiply_blocks;
-  right_multiply_blocks<max_block>(solver_.mat_diag, jac, blocks, 0, size);
-  right_multiply_blocks<max_block>(solver_.mat_upper, jac, blocks - 1, 1, size);
-  right_multiply_blocks<max_block>(solver_.mat_lower, jac, blocks - 1, 0, size);
 }
 
 // Residual scales d_r = sum_j |J_rj| s_j at the first Newton iterate of the
 // implicit solve, bounded below by the mass-matrix term of the row.
-void ImplicitRadiationMomentsPackage::residual_scales(const SolveContext &ctx) {
+void ImplicitRadiationMomentsPackage::set_residual_scales() {
+  const auto &ctx = *stage_ctx_;
   constexpr double c = constants::c_cgs;
   constexpr double c2 = c * c;
   constexpr double inv_c2 = 1.0 / c2;
@@ -883,12 +602,12 @@ void ImplicitRadiationMomentsPackage::residual_scales(const SolveContext &ctx) {
   const int blocks = ctx.blocks;
   const int size = ctx.size;
   const auto mass = ctx.mass;
-  auto variable_scale = scratch_.variable_scale;
-  auto residual_scale = scratch_.residual_scale;
+  auto variable_scale = views_.variable_scale;
+  auto residual_scale = views_.residual_scale;
   auto u = scratch_.state;
-  auto diag = solver_.mat_diag;
-  auto upper = solver_.mat_upper;
-  auto lower = solver_.mat_lower;
+  auto diag = views_.diag;
+  auto upper = views_.upper;
+  auto lower = views_.lower;
   athelas::par_for(
       DEFAULT_LOOP_PATTERN, "ImplicitMoments :: residual scales",
       DevExecSpace(), 0, blocks - 1, 0, size - 1,
@@ -937,60 +656,13 @@ void ImplicitRadiationMomentsPackage::residual_scales(const SolveContext &ctx) {
       });
 }
 
-// Solve the assembled, transformed system for the right-hand side.
-auto ImplicitRadiationMomentsPackage::solve_correction(
-    SolveContext &ctx, AthelasArray2D<double> rhs) -> SolveResult {
-  auto &s = scratch_;
+// Hold the gas row of the correction as the internal energy change,
+// d(sie) = d(E) - v d(v), the measure of variable_scale.
+void ImplicitRadiationMomentsPackage::measure_correction() {
+  const auto &ctx = *stage_ctx_;
   const int blocks = ctx.blocks;
-  const int size = ctx.size;
-  math::linalg::ThomasScratch scratch{
-      .W = solver_.W,
-      .Y = solver_.Y,
-      .Bi_lu = solver_.Bi_lu,
-      .piv = solver_.piv,
-      .factor_info = solver_.factor_info,
-      .min_relative_pivot = solver_.min_relative_pivot,
-      .row_scale = solver_.row_scale,
-      .col_scale = solver_.col_scale,
-  };
-  if (controls_.check_jacobian) {
-    // The block solve factors the matrix in place. Keep a copy for the
-    // check.
-    if (solver_.mat_diag0.extent(0) == 0) {
-      solver_.mat_diag0 = AthelasArray3D<double>(
-          "ImplicitMoments::solver.mat_diag0", blocks, size, size);
-      solver_.mat_upper0 = AthelasArray3D<double>(
-          "ImplicitMoments::solver.mat_upper0", blocks - 1, size, size);
-      solver_.mat_lower0 = AthelasArray3D<double>(
-          "ImplicitMoments::solver.mat_lower0", blocks - 1, size, size);
-    }
-    Kokkos::deep_copy(solver_.mat_diag0, solver_.mat_diag);
-    Kokkos::deep_copy(solver_.mat_upper0, solver_.mat_upper);
-    Kokkos::deep_copy(solver_.mat_lower0, solver_.mat_lower);
-  }
-
-  Kokkos::deep_copy(solver_.b, rhs);
-  math::linalg::block_thomas_solve(blocks, size, solver_.mat_lower,
-                                   solver_.mat_diag, solver_.mat_upper,
-                                   solver_.b, scratch);
-  ++ctx.linear_solves;
-  const auto factors_h = Kokkos::create_mirror_view_and_copy(
-      Kokkos::HostSpace(), solver_.factor_info);
-  const int nb = static_cast<int>(factors_h.extent(0));
-  for (int blk = 0; blk < nb; ++blk) {
-    if (factors_h(blk) != 0) {
-      return std::unexpected(NewtonFailure::SingularLinearSystem);
-    }
-  }
-
-  // The predicted physical correction dU = (dU/dz) dz.
-  auto correction = s.correction;
-  math::linalg::multiply_blocks_vector(s.coordinate_jacobian, solver_.b,
-                                       correction, blocks, size);
-
-  // Hold the gas row as the internal energy change, d(sie) = d(E) - v d(v),
-  // the measure of variable_scale.
-  auto u = s.state;
+  auto correction = views_.correction;
+  auto u = scratch_.state;
   const int first = ctx.ib.s;
   const int nq = ctx.nq;
   athelas::par_for(
@@ -1001,29 +673,20 @@ auto ImplicitRadiationMomentsPackage::solve_correction(
             u(first + blk, q, state_var::velocity) *
             correction(blk, row + newton_var::momentum);
       });
-
-  return {};
 }
 
-// Feasible-step globalization along the Newton direction. The
-// Newton line leaves the realizable set (the energy floor) at a step every
-// Bernstein coefficient can compute exactly.
-// Start the Armijo search from that step instead of discovering the bound
-// by repeated halving. EOS domain rejections halve the step.
-auto ImplicitRadiationMomentsPackage::line_search(SolveContext &ctx,
-                                                  const bool within_tolerance)
-    -> bool {
-  auto &s = scratch_;
+// The Newton line leaves the realizable set (the energy floor) at a step
+// every Bernstein coefficient can compute exactly.
+auto ImplicitRadiationMomentsPackage::feasible_step(
+    AthelasArray2D<double> direction, const double fraction) const
+    -> implicit::FeasibleStep {
+  const auto &ctx = *stage_ctx_;
   const IndexRange ib = ctx.ib;
   const int nq = ctx.nq;
   const double floor = controls_.floor;
-  const double fraction = controls_.fraction_to_boundary;
-  auto scale = s.energy_scale;
-  auto z = s.coordinates;
-  auto direction = solver_.b;
+  auto scale = scratch_.energy_scale;
+  auto z = scratch_.coordinates;
 
-  // The feasible step and the cell that clips it. That cell is the jam cell
-  // for the P0 re-solve when the step collapses.
   Kokkos::MinLoc<double, int>::value_type clip;
   Kokkos::parallel_reduce(
       "ImplicitMoments :: feasible step",
@@ -1042,90 +705,91 @@ auto ImplicitRadiationMomentsPackage::line_search(SolveContext &ctx,
         }
       },
       Kokkos::MinLoc<double, int>(clip));
-  double alpha_feasible = clip.val;
-  const int clip_cell = alpha_feasible < 1.0 ? clip.loc : -1;
+  return {.alpha = clip.val, .cell = clip.val < 1.0 ? clip.loc : -1};
+}
 
-  // A step below jam_step is a collapsed Newton line. The clipped cell is
-  // then the jam cell: either the floor itself collapses the step, or the
-  // Armijo test cuts it because the line crosses the floor in that cell.
-  constexpr double jam_step = 1.0e-3;
-  s.diagnostics.jam_cell = alpha_feasible < jam_step ? clip_cell : -1;
-  if (!(alpha_feasible > 0.0)) {
-    // Nothing admissible along the line, or a degenerate coordinate. Let the
-    // decode reject the trials.
-    alpha_feasible = 1.0;
+void ImplicitRadiationMomentsPackage::set_trial(
+    AthelasArray2D<double> direction, const double alpha) {
+  const auto &ctx = *stage_ctx_;
+  const IndexRange ib = ctx.ib;
+  const int nq = ctx.nq;
+  auto scale = scratch_.energy_scale;
+  auto z = scratch_.coordinates;
+  auto trial_z = scratch_.trial_coordinates;
+  athelas::par_for(
+      DEFAULT_LOOP_PATTERN, "ImplicitMoments :: Newton trial", DevExecSpace(),
+      ib.s, ib.e, 0, nq - 1, KOKKOS_LAMBDA(int i, int q) {
+        const int blk = i - ib.s;
+        const int row = detail::newton_index(q, 0);
+        // The radiation coefficients move linearly in (b, g), with the
+        // same Newton direction as the coordinate line. Pi and H are
+        // linear in both.
+        const auto [q_trial, h_trial] = detail::physical_line_trial(
+            scale(i), z(i, q, newton_var::rad_energy),
+            z(i, q, newton_var::rad_flux),
+            direction(blk, row + newton_var::rad_energy),
+            direction(blk, row + newton_var::rad_flux), alpha);
+        trial_z(i, q, newton_var::rad_energy) = q_trial;
+        trial_z(i, q, newton_var::rad_flux) = h_trial;
+        trial_z(i, q, newton_var::momentum) =
+            z(i, q, newton_var::momentum) +
+            alpha * direction(blk, row + newton_var::momentum);
+        trial_z(i, q, newton_var::energy) =
+            z(i, q, newton_var::energy) +
+            alpha * direction(blk, row + newton_var::energy);
+      });
+}
+
+void ImplicitRadiationMomentsPackage::perturb_trial(
+    AthelasArray2D<double> direction, const double eps) {
+  const auto &ctx = *stage_ctx_;
+  const IndexRange ib = ctx.ib;
+  const int nq = ctx.nq;
+  auto z = scratch_.coordinates;
+  auto trial_z = scratch_.trial_coordinates;
+  athelas::par_for(
+      DEFAULT_LOOP_PATTERN, "ImplicitMoments :: Jacobian probe",
+      DevExecSpace(), ib.s, ib.e, 0, nq - 1, KOKKOS_LAMBDA(int i, int q) {
+        for (int var = 0; var < newton_var::nvars; ++var) {
+          trial_z(i, q, var) =
+              z(i, q, var) +
+              eps * direction(i - ib.s, detail::newton_index(q, var));
+        }
+      });
+}
+
+void ImplicitRadiationMomentsPackage::accept_trial() {
+  auto &s = scratch_;
+  Kokkos::deep_copy(s.coordinates, s.trial_coordinates);
+  Kokkos::deep_copy(s.state, s.trial);
+  Kokkos::deep_copy(s.temperature, s.trial_temperature);
+}
+
+auto ImplicitRadiationMomentsPackage::decode(const implicit::Iterate iterate)
+    -> bool {
+  auto &s = scratch_;
+  if (iterate == implicit::Iterate::Current) {
+    return decode_state(*stage_ctx_, s.coordinates, s.state, s.temperature);
   }
+  return decode_state(*stage_ctx_, s.trial_coordinates, s.trial,
+                      s.trial_temperature);
+}
 
-  TrialProbe probe;
-  if (controls_.report) {
-    probe = make_trial_probe(ctx);
-  }
-
-  auto trial_z = s.trial_coordinates;
-  double alpha = alpha_feasible;
-  for (int ls = 0; ls < controls_.max_line_search; ++ls, alpha *= 0.5) {
-    athelas::par_for(
-        DEFAULT_LOOP_PATTERN, "ImplicitMoments :: Newton trial", DevExecSpace(),
-        ib.s, ib.e, 0, nq - 1, KOKKOS_LAMBDA(int i, int q) {
-          const int blk = i - ib.s;
-          const int row = detail::newton_index(q, 0);
-          // The radiation coefficients move linearly in (b, g), with the
-          // same Newton direction as the coordinate line. Pi and H are
-          // linear in both.
-          const auto [q_trial, h_trial] = detail::physical_line_trial(
-              scale(i), z(i, q, newton_var::rad_energy),
-              z(i, q, newton_var::rad_flux),
-              direction(blk, row + newton_var::rad_energy),
-              direction(blk, row + newton_var::rad_flux), alpha);
-          trial_z(i, q, newton_var::rad_energy) = q_trial;
-          trial_z(i, q, newton_var::rad_flux) = h_trial;
-          trial_z(i, q, newton_var::momentum) =
-              z(i, q, newton_var::momentum) +
-              alpha * direction(blk, row + newton_var::momentum);
-          trial_z(i, q, newton_var::energy) =
-              z(i, q, newton_var::energy) +
-              alpha * direction(blk, row + newton_var::energy);
-        });
-
-    const bool decoded =
-        decode_state(ctx, trial_z, s.trial, s.trial_temperature);
-    double trial_norm = std::numeric_limits<double>::quiet_NaN();
-    bool accepted = false;
-    if (decoded) {
-      solver_residual(ctx, s.trial_residual, s.trial, s.trial_temperature,
-                      s.frozen);
-      trial_norm =
-          math::linalg::weighted_rms_norm(s.trial_residual, s.residual_scale);
-      accepted = (within_tolerance || trial_norm * trial_norm <=
-                                          (1.0 - 2.0 * controls_.armijo * alpha) *
-                                              ctx.residual_rms *
-                                              ctx.residual_rms) &&
-                 std::isfinite(trial_norm);
-    }
-
-    if (controls_.report) {
-      report_trial(ctx, probe, ls, alpha, decoded, trial_norm, accepted);
-    }
-
-    if (accepted) {
-      Kokkos::deep_copy(z, trial_z);
-      Kokkos::deep_copy(s.state, s.trial);
-      Kokkos::deep_copy(s.temperature, s.trial_temperature);
-      Kokkos::deep_copy(s.residual, s.trial_residual);
-      ctx.alpha_accepted = alpha;
-      // The iterate moved: the stored direction and its norms no longer
-      // belong to it.
-      ctx.residual_rms = trial_norm;
-      ctx.correction_current = false;
-      ctx.correction_rms = std::numeric_limits<double>::quiet_NaN();
-      ctx.correction_max = std::numeric_limits<double>::quiet_NaN();
-      if (alpha < jam_step) {
-        s.diagnostics.jam_cell = clip_cell;
-      }
-      return true;
-    }
-  }
-  return false;
+// Residual -R of the implicit system in the solver rows at the decoded
+// iterate. P0 cells use the P0 rows.
+void ImplicitRadiationMomentsPackage::residual(
+    const implicit::Iterate iterate, const implicit::LaggedData data,
+    AthelasArray2D<double> out) {
+  const auto &ctx = *stage_ctx_;
+  const auto &s = scratch_;
+  const bool current = iterate == implicit::Iterate::Current;
+  const auto state = current ? s.state : s.trial;
+  const auto temperature = current ? s.temperature : s.trial_temperature;
+  const auto physics =
+      data == implicit::LaggedData::Frozen ? s.frozen : s.raw;
+  evaluate_residual(out, state, ctx.predictor, ctx.stage, ctx.dt_aii,
+                    temperature, physics);
+  p0_residual_rows(ctx, out, state);
 }
 
 // Decode coordinates to the physical state and its node temperatures. Return
@@ -1134,7 +798,7 @@ auto ImplicitRadiationMomentsPackage::line_search(SolveContext &ctx,
 // domain. Without it, invert the EOS at the frozen lambda and check each
 // point.
 auto ImplicitRadiationMomentsPackage::decode_state(
-    SolveContext &ctx, AthelasArray3D<double> coordinates,
+    StageContext &ctx, AthelasArray3D<double> coordinates,
     AthelasArray3D<double> state, AthelasArray2D<double> temperature) -> bool {
   constexpr double c = constants::c_cgs;
   constexpr double c2 = c * c;
@@ -1249,7 +913,7 @@ auto ImplicitRadiationMomentsPackage::decode_state(
 // The inner residual needs only the EOS lambda. The opacities stay frozen,
 // and the outer residual check refreshes them.
 auto ImplicitRadiationMomentsPackage::solve_trial_ionization(
-    SolveContext &ctx, AthelasArray3D<double> state) -> bool {
+    StageContext &ctx, AthelasArray3D<double> state) -> bool {
   auto &stage = ctx.stage;
   if (!compute_candidate_saha_state(state, stage)) {
     return false;
@@ -1273,23 +937,13 @@ auto ImplicitRadiationMomentsPackage::solve_trial_ionization(
   return true;
 }
 
-// Residual -R of the implicit system in the solver rows. P0 cells use the P0
-// rows.
-void ImplicitRadiationMomentsPackage::solver_residual(
-    SolveContext &ctx, AthelasArray2D<double> out, AthelasArray3D<double> state,
-    AthelasArray2D<double> temperature, FrozenRadiationPhysics physics) {
-  evaluate_residual(out, state, ctx.predictor, ctx.stage, ctx.dt_aii,
-                    temperature, physics);
-  p0_residual_rows(ctx, out, state);
-}
-
 // The P0 row operations. In a P0 cell, row k of node 0 carries the cell sum
 // of equation k (Er, Fr, total momentum, total energy), and row k of node
 // q > 0 requires U_q = U_0: R = m_q (U_q - U_0). The
 // residual and the Jacobian (physical columns) apply the same operation.
 // Row block b of the Jacobian uses lower(b - 1), diag(b) and upper(b).
 void ImplicitRadiationMomentsPackage::p0_residual_rows(
-    const SolveContext &ctx, AthelasArray2D<double> out,
+    const StageContext &ctx, AthelasArray2D<double> out,
     AthelasArray3D<double> state) const {
   const IndexRange ib = ctx.ib;
   const int nq = ctx.nq;
@@ -1318,7 +972,7 @@ void ImplicitRadiationMomentsPackage::p0_residual_rows(
 }
 
 void ImplicitRadiationMomentsPackage::p0_jacobian_rows(
-    const SolveContext &ctx) const {
+    const StageContext &ctx) const {
   const IndexRange ib = ctx.ib;
   const int nq = ctx.nq;
   const int blocks = ctx.blocks;
@@ -1326,9 +980,9 @@ void ImplicitRadiationMomentsPackage::p0_jacobian_rows(
   const auto mass = ctx.mass;
   auto p0 = scratch_.p0_radiation;
 
-  auto diag = solver_.mat_diag;
-  auto lower = solver_.mat_lower;
-  auto upper = solver_.mat_upper;
+  auto diag = views_.diag;
+  auto lower = views_.lower;
+  auto upper = views_.upper;
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "ImplicitMoments :: P0 Jacobian",
       DevExecSpace(), ib.s, ib.e, KOKKOS_LAMBDA(int i) {
@@ -1362,8 +1016,8 @@ void ImplicitRadiationMomentsPackage::p0_jacobian_rows(
 // within cone_jam_tol of it, otherwise -1.
 // flux_factor clamps f at one, so the closure has a kink on
 // the cone and a Newton line that crosses it is not a descent direction.
-auto ImplicitRadiationMomentsPackage::locate_cone_jam(
-    const SolveContext &ctx) const -> int {
+auto ImplicitRadiationMomentsPackage::stall_cell() const -> int {
+  const auto &ctx = *stage_ctx_;
   constexpr double cone_jam_tol = 1.0e-3;
   constexpr double inv_c = 1.0 / constants::c_cgs;
   const IndexRange ib = ctx.ib;
@@ -1396,32 +1050,19 @@ auto ImplicitRadiationMomentsPackage::locate_cone_jam(
   return nearest.val < cone_jam_tol ? nearest.loc : -1;
 }
 
-// The interior cell with the largest scaled residual entry, or -1 when no
-// entry is positive.
-auto ImplicitRadiationMomentsPackage::locate_residual_jam(
-    const SolveContext &ctx, AthelasArray2D<double> residual) const -> int {
-  const int size = ctx.size;
-  const int first = ctx.ib.s;
-  auto scale = scratch_.residual_scale;
-  Kokkos::MaxLoc<double, int>::value_type largest;
-  Kokkos::parallel_reduce(
-      "ImplicitMoments :: residual jam cell",
-      Kokkos::RangePolicy<DevExecSpace>(0, ctx.blocks),
-      KOKKOS_LAMBDA(int blk, Kokkos::MaxLoc<double, int>::value_type &v) {
-        for (int r = 0; r < size; ++r) {
-          const double value = std::abs(residual(blk, r) / scale(blk, r));
-          if (value > v.val) {
-            v.val = value;
-            v.loc = first + blk;
-          }
-        }
-      },
-      Kokkos::MaxLoc<double, int>(largest));
-  return largest.val > 0.0 ? largest.loc : -1;
+auto ImplicitRadiationMomentsPackage::feasible_constraint_name() const
+    -> std::string_view {
+  return "energy";
+}
+
+auto ImplicitRadiationMomentsPackage::stall_constraint_name() const
+    -> std::string_view {
+  return "cone";
 }
 
 // Commit the accepted solution as the stage value and its implicit rate.
-void ImplicitRadiationMomentsPackage::commit_stage(SolveContext &ctx) {
+void ImplicitRadiationMomentsPackage::commit() {
+  const auto &ctx = *stage_ctx_;
   const IndexRange ib = ctx.ib;
   const int nq = ctx.nq;
   const double dt_aii = ctx.dt_aii;

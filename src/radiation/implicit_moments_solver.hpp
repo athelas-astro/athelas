@@ -2,12 +2,10 @@
 
 /**
  * @file implicit_moments_solver.hpp
- * @brief Solve state shared by implicit_moments_solver.cpp,
- * implicit_moments_outer.cpp, implicit_moments_solver_report.cpp and
- * radiation_operator.cpp. Do not include it outside the package.
+ * @brief Stage state shared by the implicit radiation package sources:
+ * implicit_moments_solver.cpp, implicit_moments_outer.cpp,
+ * implicit_moments_solver_report.cpp and radiation_operator.cpp.
  */
-
-#include <limits>
 
 #include "basic_types.hpp"
 #include "eos/eos.hpp"
@@ -22,7 +20,7 @@ namespace detail {
  * and the operator's U).
  *
  * The solver keeps a compact copy of the evolved variables it needs.
- * SolveContext::indices maps each column to its evolved-field column.
+ * StageContext::indices maps each column to its evolved-field column.
  */
 namespace state_var {
 inline constexpr int specific_volume = 0;
@@ -85,18 +83,14 @@ struct SahaLambdaViews {
 } // namespace detail
 
 /**
- * @brief Views and iteration state of one implicit stage solve.
+ * @brief Views of the implicit stage of the radiation system. Fixed for one
+ * stage; the iteration state belongs to the stage solver.
  */
-struct SolveContext {
-  /**
-   * @brief The context of a solve of the stage.
-   * @param rtol The relative tolerance of the first inner solve.
-   */
+struct StageContext {
+  /// The context of the stage.
   static auto from(StageData &stage, AthelasArray3D<double> predictor,
-                   const TimeStepInfo &info, double rtol) -> SolveContext;
+                   const TimeStepInfo &info) -> StageContext;
 
-  /// @name Fixed for one solve
-  /// @{
   StageData stage; ///< A handle: copies refer to the same storage.
   AthelasArray3D<double> predictor; ///< The stage predictor U*.
   TimeStepInfo info;
@@ -111,54 +105,6 @@ struct SolveContext {
   /// Evolved-field column of each state_var column.
   Kokkos::Array<int, detail::state_var::nvars> indices;
   double dt_aii = 0.0; ///< a_ii dt of the stage.
-  /// @}
-
-  /// @name Iteration state
-  /// @{
-  int outer = 0; ///< Outer (constitutive) sweep.
-  int iteration = 0; ///< Inner Newton iteration.
-  double rtol = 0.0; ///< Current inner relative tolerance.
-  double residual_rms = 0.0; ///< Scaled RMS residual at the current iterate.
-  /// Scaled RMS and max norms of the last predicted physical correction.
-  double correction_rms = std::numeric_limits<double>::infinity();
-  double correction_max = std::numeric_limits<double>::infinity();
-  double alpha_accepted = 0.0; ///< Step length of the last accepted line.
-  /// solver_.b and scratch_.correction hold the Newton direction at the
-  /// current coordinates for the frozen data. The next inner solve uses it as
-  /// its first direction.
-  bool direction_ready = false;
-  /// solver_.b and scratch_.correction hold the Newton direction at the
-  /// current iterate for the frozen data. An accepted line step clears it.
-  bool correction_current = false;
-  bool scales_initialized = false; ///< The residual scales are set.
-  int linear_solves = 0; ///< Block solves in this stage solve.
-  /// @}
-};
-
-/**
- * @brief The outer convergence check of an inner-converged candidate.
- */
-struct OuterCheck {
-  double residual_max = 0.0; ///< The acceptance test.
-  double residual_rms = 0.0; ///< Sets the next inner forcing.
-  /// The scaled max norm of the Newton correction at the candidate. Set only
-  /// when outer_correction runs (for the report).
-  double correction_max = 0.0;
-  /// A frozen opacity differs from the raw data, or the frame velocity changed.
-  bool stale = false;
-  /// The refresh changed the frame (face or node) velocity of the stage.
-  bool frame_velocity_changed = false;
-};
-
-/**
- * @brief Host copies of the line-search base state. Only the trial report
- * uses them.
- */
-struct TrialProbe {
-  AthelasArray2D<double>::HostMirror base_rhs;
-  AthelasArray3D<double>::HostMirror state;
-  AthelasArray2D<double>::HostMirror residual_scale;
-  AthelasArray2D<double>::HostMirror variable_scale;
 };
 
 } // namespace athelas::radiation

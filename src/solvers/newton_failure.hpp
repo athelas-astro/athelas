@@ -2,16 +2,16 @@
 
 /**
  * @file newton_failure.hpp
- * @brief Failure reasons of the implicit radiation solve.
+ * @brief Failure reasons of an implicit stage solve.
  */
 
 #include <expected>
 #include <string_view>
 
-namespace athelas::radiation {
+namespace athelas::implicit {
 
 /**
- * @brief The reason an implicit radiation solve fails.
+ * @brief The reason an implicit stage solve fails.
  *
  * A solver step returns SolveResult: a value on success, otherwise the reason
  * (std::unexpected).
@@ -60,4 +60,4 @@ using SolveResult = std::expected<void, NewtonFailure>;
   return "unknown";
 }
 
-} // namespace athelas::radiation
+} // namespace athelas::implicit

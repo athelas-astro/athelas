@@ -17,6 +17,7 @@
 #include "basic_types.hpp"
 #include "geometry/mesh.hpp"
 #include "kokkos_types.hpp"
+#include "solvers/implicit_stage_solver.hpp"
 #include "timestepper/tableau.hpp"
 
 namespace athelas {
@@ -108,6 +109,9 @@ class TimeStepper {
 
   // tableaus
   RKIntegrator integrator_;
+
+  // The Newton solve of the packages' implicit systems in an IMEX stage.
+  implicit::ImplicitStageSolver stage_solver_;
 
   int nStages_;
   int tOrder_;

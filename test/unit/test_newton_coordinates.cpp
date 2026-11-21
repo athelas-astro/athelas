@@ -5,8 +5,8 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "kokkos_types.hpp"
-#include "radiation/implicit_moments_package.hpp"
 #include "radiation/newton_coordinates.hpp"
+#include "solvers/implicit_stage_solver.hpp"
 #include "utils/constants.hpp"
 
 namespace {
@@ -208,7 +208,7 @@ TEST_CASE("Energy scale stays within its bounds",
 
 TEST_CASE("Adaptive inner tolerance tightens within configured bounds",
           "[radiation][implicit][newton]") {
-  using athelas::radiation::detail::adaptive_inner_rtol;
+  using athelas::implicit::adaptive_inner_rtol;
   constexpr double rtol_min = 1.0e-6;
   constexpr double rtol_max = 1.0e-2;
   constexpr double forcing = 0.25;

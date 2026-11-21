@@ -427,7 +427,7 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
          "previous_specific_radiation_flux"},
         nx + 2, nnodes, 2);
     // Remaining implicit stages of each P0 radiation cell (see
-    // ImplicitRadiationMomentsPackage::update_implicit). OneCopy, so a
+    // ImplicitRadiationMomentsPackage::reduce_cell). OneCopy, so a
     // checkpoint keeps it and a rejected step restores it.
     mesh_state_.register_field("radiation_p0", DataPolicy::OneCopy,
                                "Remaining implicit stages of P0 radiation",

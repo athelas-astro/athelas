@@ -298,7 +298,14 @@ auto TimeStepper::update_rad_hydro_imex(PackageManager *pkgs,
     }
 
     if (dt_info.dt_coef != 0.0) {
-      const auto status = pkgs->update_implicit(stage_data, SumVar_U_, dt_info);
+      // Packages with a local implicit solve (update_implicit) update the
+      // stage first. The stage solver then solves the packages' implicit
+      // systems, coupled across cells, from that state.
+      auto status = pkgs->update_implicit(stage_data, SumVar_U_, dt_info);
+      if (status == UpdateStatus::Success) {
+        status = stage_solver_.solve(pkgs->implicit_systems(), stage_data,
+                                     SumVar_U_, dt_info);
+      }
       if (status == UpdateStatus::Failure) {
         // Failure :( Reset our state and drop out to set up a retry.
         restore_step_entry_state(pkgs, mesh_state);

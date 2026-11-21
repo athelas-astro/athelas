@@ -1,7 +1,6 @@
 #pragma once
 
-#include <algorithm>
-#include <vector>
+#include <optional>
 
 #include "Kokkos_Macros.hpp"
 #include "basic_types.hpp"
@@ -12,22 +11,13 @@
 #include "interface/state.hpp"
 #include "math/linear_algebra.hpp"
 #include "pgen/problem_in.hpp"
-#include "radiation/newton_failure.hpp"
+#include "radiation/implicit_moments_solver.hpp"
 #include "radiation/rad_utilities.hpp"
+#include "solvers/implicit_system.hpp"
 
 namespace athelas::radiation {
 
 namespace detail {
-constexpr auto adaptive_inner_rtol(const double current_rtol,
-                                   const double outer_residual,
-                                   const double forcing_factor,
-                                   const double rtol_min, const double rtol_max)
-    -> double {
-  const double requested =
-      std::clamp(forcing_factor * outer_residual, rtol_min, rtol_max);
-  return std::min(current_rtol, requested);
-}
-
 // Columns of the face traces TransportFaceScratch::u_f_l and u_f_r.
 namespace face_var {
 inline constexpr int specific_volume = 0;
@@ -43,9 +33,8 @@ KOKKOS_INLINE_FUNCTION
 constexpr auto is_p0(const double flag) -> bool { return flag > 0.0; }
 } // namespace detail
 
-struct SolveContext;
-struct OuterCheck;
-struct TrialProbe;
+using implicit::NewtonFailure;
+using implicit::SolveResult;
 
 using bc::BoundaryConditions;
 
@@ -82,11 +71,13 @@ struct SipgScratch {
   AthelasArray1D<double> tau_cell; // resolution optical depth tau_K
   AthelasArray1D<double> theta_cell; // thick weight theta_K = theta(tau_K)
   AthelasArray2D<double> k_node; // K = theta D at volume nodes: (cell, node)
+
   // Bare diffusion coefficient D (no theta) at the cell's own two face
   // traces: (cell, 0 = left | 1 = right). The face terms weight this by the
   // shared theta_f rather than by each cell's own theta, so that a
   // thick-thin face switches the diffusive branch off on both sides at once.
   AthelasArray2D<double> d_face;
+
   // 1 / (dr/deta) at the volume nodes and the two face traces: (cell, point),
   // with point 0 the left face, 1..nq the nodes, and nq + 1 the right face.
   // The SIPG gradients use it in place of 1 / dr. The nodes sit at fixed mass
@@ -114,57 +105,24 @@ struct SipgScratch {
   AthelasArray1D<double> eta; // interior penalty coefficient eta_f
 };
 
-// Block-tridiagonal Newton system and Thomas-solver workspace.
-struct BlockTridiagSolver {
-  AthelasArray3D<double> mat_diag;
-  AthelasArray3D<double> mat_upper;
-  AthelasArray3D<double> mat_lower;
-  AthelasArray2D<double> b; // rhs / Newton step delta after solve
-  AthelasArray3D<double> W; // Thomas scratch
-  AthelasArray2D<double> Y;
-  AthelasArray2D<double> Bi_lu;
-  math::linalg::PivotStore piv;
-  AthelasArray1D<int> factor_info;
-  AthelasArray1D<double> min_relative_pivot;
-  AthelasArray2D<double> row_scale;
-  AthelasArray2D<double> col_scale;
-
-  // Copy of the assembled Jacobian for the newton.check_jacobian diagnostic,
-  // taken immediately before the Thomas solve consumes it. Allocated on
-  // first use.
-  AthelasArray3D<double> mat_diag0;
-  AthelasArray3D<double> mat_upper0;
-  AthelasArray3D<double> mat_lower0;
-};
-
 // Controls of the implicit solve, read once from the input deck.
 struct SolverControls {
   double floor = 0.0; // specific radiation energy floor
   double fmax = 0.0; // flux factor maximum
   bool thick_flux_limiter = false;
-  bool report = false;
-  bool check_jacobian = false;
-  int max_inner = 0;
-  int max_outer = 0;
-  int max_line_search = 0;
-  double armijo = 0.0;
-  double fraction_to_boundary = 0.0;
-  double step_tol = 0.0;
-  double inner_atol = 0.0;
-  double outer_tol = 0.0; // outer atol + rtol
-  double rtol_min = 0.0;
-  double rtol_max = 0.0;
-  double forcing_factor = 0.0;
-  // Order reduction: the largest number of re-solves of one implicit stage,
-  // and the number of implicit stages that a flagged cell stays P0.
-  int p0_max_resolves = 0;
+
+  // Order reduction: the number of stages that a flagged cell stays P0.
   int p0_lifetime = 0;
+
+  // The controls of the stage solver (radiation.newton.*).
+  implicit::NewtonControls newton;
 };
 
 // Frozen constitutive input of the residual and Jacobian. All point arrays
 // include both face traces. state and temperature are the Jacobian iterate.
 struct FrozenRadiationPhysics {
   AthelasArray2D<double> planck, rosseland;
+
   // Optional opacity (cm^2 / g) of the thick-limit flux limiter. It is added
   // to kappa_R in the radiation-matter sources only: the momentum exchange
   // and the work of the radiation force in the energy source. SIPG and theta
@@ -174,28 +132,6 @@ struct FrozenRadiationPhysics {
   AthelasArray2D<double> temperature;
 };
 
-// What located the P0 candidate cell of a failed implicit solve.
-enum class JamKind { Energy, Cone, Residual };
-
-struct SolveDiagnostics {
-  // Cell whose control set a collapsed feasible step (< 1e-3) on the last
-  // Newton iteration, or -1. After a stall with no such cell, the cell with
-  // a radiation point on the flux cone. Otherwise, after a stall or the
-  // outer limit, the cell with the largest scaled residual. Any other
-  // failure leaves -1: it names no P0 candidate.
-  int jam_cell = -1;
-  JamKind jam_kind = JamKind::Energy;
-};
-
-// Device copies for SharedFieldRollback (implicit_moments_solver.cpp). They
-// persist across implicit solves, so an implicit solve does not allocate
-// them.
-struct RollbackBuffers {
-  std::vector<AthelasArray1D<double>> rank1;
-  std::vector<AthelasArray2D<double>> rank2;
-  std::vector<AthelasArray3D<double>> rank3;
-};
-
 struct SolveScratch {
   SolveScratch() = default;
   // Allocate the views for nx interior cells with nq nodes. flux_limiter:
@@ -203,36 +139,38 @@ struct SolveScratch {
   // temperature/Saha data.
   SolveScratch(int nx, int nq, bool flux_limiter, bool ionization);
 
-  SolveDiagnostics diagnostics;
-  RollbackBuffers rollback;
   AthelasArray3D<double> state, trial;
+
   // Mesh velocity at the volume nodes, (cell, node). Frozen in each inner
   // solve and refreshed with the face velocity (refresh_frame_velocity).
   AthelasArray2D<double> node_velocity;
+
   // Per node/control: q, h, Pi, H. Pi and H remain nodal.
   AthelasArray3D<double> coordinates, trial_coordinates;
   AthelasArray1D<double> energy_scale;
+
   // max_q (|E| + |Er|) of each cell at the initial guess: the energy
   // reference of the variable scales.
   AthelasArray1D<double> cell_energy;
   AthelasArray2D<double> temperature, trial_temperature;
-  AthelasArray2D<double> residual, trial_residual;
-  AthelasArray2D<double> variable_scale, residual_scale, correction;
-  AthelasArray3D<double> coordinate_jacobian;
   FrozenRadiationPhysics frozen, raw;
+
   // The "radiation_p0" field, (cell, 0): the cells whose implicit variables
   // are P0. This is an a posteriori order reduction for a cell where the P1
   // implicit system has no admissible root (an unresolved front). The value
   // is the remaining number of implicit stages; P0 applies while it is
-  // positive. update_implicit sets this handle. The field is OneCopy, so a
+  // positive. begin_stage sets this handle. The field is OneCopy, so a
   // checkpoint keeps the flags and a rejected step restores them.
   AthelasArray2D<double> p0_radiation;
+
   // The specific volume of a P0 cell before the implicit solve.
   AthelasArray2D<double> p0_volume;
+
   // d sie / dT of the coupled temperature/Saha map at each point (both face
   // traces), and the temperature of each value. The inner Newton Jacobian
   // uses it. Reset at the start of each implicit solve.
   AthelasArray2D<double> coupled_cv, coupled_cv_temperature;
+
   // EOS data (eos::EOSLambda per point, both face traces) at the last
   // decoded or refreshed state. refresh_raw_constitutive writes it, and with
   // ionization decode_state also writes it. The residual and the Jacobian
@@ -240,6 +178,7 @@ struct SolveScratch {
   // not frozen data: with ionization the inner Newton solve includes the
   // temperature/Saha state.
   AthelasArray3D<double> eos_lambda;
+
   // (tau, v, e) at the nodes of the candidate of the last Saha solve in
   // this implicit solve. A refresh of the same candidate skips the solve.
   // The cache is active only inside an implicit solve.
@@ -260,27 +199,66 @@ struct SolveScratch {
  * fades the M1 nonequilibrium flux in optically thick cells and supplies the
  * diffusion limit with an SIPG operator).
  *
- * The solve is an outer Picard iteration on the constitutive data
- * (opacities, flux limiter, frame velocity) around an inner Newton solve in
- * Bernstein coordinates (implicit_moments_solver.cpp,
+ * The package is an implicit::ImplicitSystem: the stage solver
+ * (solvers/implicit_stage_solver.hpp) runs an outer Picard iteration on the
+ * lagged constitutive data (opacities, flux limiter, frame velocity) around an
+ * inner Newton solve in Bernstein coordinates. The package supplies the
+ * physics through the hooks (implicit_moments_solver.cpp,
  * implicit_moments_outer.cpp). A cell where the stage has no admissible root
- * is reduced to P0 and the stage is solved again (update_implicit).
+ * is reduced to P0 and the stage is solved again.
  */
-class ImplicitRadiationMomentsPackage {
+class ImplicitRadiationMomentsPackage : public implicit::ImplicitSystem {
  public:
   ImplicitRadiationMomentsPackage(const ProblemIn * /*pin*/, int n_stages,
                                   int nq, BoundaryConditions *bcs, int nx,
                                   bool active = true);
 
-  // Solve the implicit system of this stage in total energy/momentum and
-  // Bernstein coordinates.
-  // Each inner solve freezes the opacities and the flux limiter. With
-  // ionization it solves the temperature/Saha state at every decoded state.
-  // Outer acceptance uses the complete residual with raw constitutive data.
-  [[nodiscard]] auto update_implicit(StageData &stage_data,
-                                     AthelasArray3D<double> ustar,
-                                     const TimeStepInfo &dt_info)
-      -> UpdateStatus;
+  // ImplicitSystem: the unknowns per node are (Er, Fr, total momentum, total
+  // energy) in Bernstein and total energy/momentum coordinates. Each inner
+  // solve freezes the opacities and the flux limiter. With ionization it
+  // solves the temperature/Saha state at every decoded state. Outer
+  // acceptance uses the complete residual with raw constitutive data.
+  [[nodiscard]] auto newton_controls() const
+      -> const implicit::NewtonControls & override;
+  [[nodiscard]] auto vars_per_node() const -> int override;
+  void begin_stage(StageData &stage, AthelasArray3D<double> predictor,
+                   const TimeStepInfo &info,
+                   const implicit::NewtonViews &views) override;
+  void commit() override;
+  [[nodiscard]] auto reduction_name() const -> std::string_view override;
+  void age_reductions() override;
+  void apply_reductions() override;
+  void undo_reductions() override;
+  auto reduce_cell(int cell) -> bool override;
+  void begin_solve(implicit::FieldRollback &rollback) override;
+  void end_solve() override;
+  auto initial_guess() -> bool override;
+  void prepare_sweep(bool data_current) override;
+  auto decode(implicit::Iterate iterate) -> bool override;
+  void residual(implicit::Iterate iterate, implicit::LaggedData data,
+                AthelasArray2D<double> out) override;
+  void assemble_jacobian(implicit::LaggedData data) override;
+  void fill_coordinate_jacobian() override;
+  void set_residual_scales() override;
+  void measure_correction() override;
+  [[nodiscard]] auto feasible_step(AthelasArray2D<double> direction,
+                                   double fraction) const
+      -> implicit::FeasibleStep override;
+  void set_trial(AthelasArray2D<double> direction, double alpha) override;
+  void perturb_trial(AthelasArray2D<double> direction, double eps) override;
+  void accept_trial() override;
+  [[nodiscard]] auto refresh_lagged()
+      -> std::expected<implicit::LaggedRefresh, NewtonFailure> override;
+  void freeze_lagged() override;
+  [[nodiscard]] auto feasible_constraint_name() const
+      -> std::string_view override;
+  [[nodiscard]] auto stall_constraint_name() const
+      -> std::string_view override;
+  [[nodiscard]] auto stall_cell() const -> int override;
+  void probe_iterate() override;
+  [[nodiscard]] auto
+  trial_step(const AthelasArray2D<double>::HostMirror &variable_scale) const
+      -> double override;
 
   // Compute the implicit-transport residual out = -R(U), where
   // R = M (U - U*) - dt_aii * (T(U) + S(U)), T is the DG transport operator
@@ -354,68 +332,32 @@ class ImplicitRadiationMomentsPackage {
   compute_candidate_saha_state(AthelasArray3D<double> candidate,
                                StageData &stage_data) -> bool;
 
-  // Assemble dR/dU at frozen.state into solver_.mat_diag/upper/lower, in
+  // Assemble dR/dU at frozen.state into views_.diag/upper/lower, in
   // physical columns (Er, Fr, v, specific total fluid energy) per node and
   // with the total-momentum and total-energy rows. The caller zeroes the
   // matrices and evaluates the residual first, which fills the face traces in
   // faces_ that this reads.
-  void assemble_jacobian(const StageData &stage_data, double dt_aii,
-                         FrozenRadiationPhysics frozen);
+  void assemble_operator_jacobian(const StageData &stage_data, double dt_aii,
+                                  FrozenRadiationPhysics frozen);
 
-  auto solve_implicit(StageData &stage_data, AthelasArray3D<double> predictor,
-                      const TimeStepInfo &dt_info) -> UpdateStatus;
-  // Steps of the implicit solve: the inner Newton solve
-  // (implicit_moments_solver.cpp), the outer constitutive iteration
-  // (implicit_moments_outer.cpp) and the diagnostics
-  // (implicit_moments_solver_report.cpp). They share a SolveContext.
-  auto initial_guess(SolveContext &ctx) -> bool;
-  void set_initial_coordinates(const SolveContext &ctx);
-  void set_variable_scales(const SolveContext &ctx);
-  void set_p0_guess(const SolveContext &ctx);
-  void classify_jam(const SolveContext &ctx, NewtonFailure reason);
-  void assemble_physical_jacobian(const SolveContext &ctx,
-                                  FrozenRadiationPhysics physics);
-  auto decode_state(SolveContext &ctx, AthelasArray3D<double> coordinates,
+  // Steps of the hooks (implicit_moments_solver.cpp,
+  // implicit_moments_outer.cpp). They share the StageContext of the stage.
+  void set_initial_coordinates(const StageContext &ctx);
+  void set_variable_scales(const StageContext &ctx);
+  void set_p0_guess(const StageContext &ctx);
+  auto decode_state(StageContext &ctx, AthelasArray3D<double> coordinates,
                     AthelasArray3D<double> state,
                     AthelasArray2D<double> temperature) -> bool;
-  void solver_residual(SolveContext &ctx, AthelasArray2D<double> out,
-                       AthelasArray3D<double> state,
-                       AthelasArray2D<double> temperature,
-                       FrozenRadiationPhysics physics);
-  void p0_residual_rows(const SolveContext &ctx, AthelasArray2D<double> out,
+  void p0_residual_rows(const StageContext &ctx, AthelasArray2D<double> out,
                         AthelasArray3D<double> state) const;
-  void p0_jacobian_rows(const SolveContext &ctx) const;
-  void residual_scales(const SolveContext &ctx);
-  [[nodiscard]] auto inner_solve(SolveContext &ctx) -> SolveResult;
-  [[nodiscard]] auto newton_direction(SolveContext &ctx) -> SolveResult;
-  [[nodiscard]] auto solve_correction(SolveContext &ctx,
-                                      AthelasArray2D<double> rhs)
-      -> SolveResult;
-  auto line_search(SolveContext &ctx, bool within_tolerance) -> bool;
-  [[nodiscard]] auto locate_cone_jam(const SolveContext &ctx) const -> int;
-  [[nodiscard]] auto locate_residual_jam(const SolveContext &ctx,
-                                         AthelasArray2D<double> residual) const
-      -> int;
+  void p0_jacobian_rows(const StageContext &ctx) const;
   // Solve the coupled temperature/Saha state at a decoded trial state and
   // freeze its EOS lambda for the inner residual.
-  auto solve_trial_ionization(SolveContext &ctx, AthelasArray3D<double> state)
+  auto solve_trial_ionization(StageContext &ctx, AthelasArray3D<double> state)
       -> bool;
   // Set the frame (face and node) velocity of the stage from the velocity of
   // scratch_.state. Return true when it changed.
   auto refresh_frame_velocity(const StageData &stage) -> bool;
-  [[nodiscard]] auto check_outer_residual(SolveContext &ctx, OuterCheck &check)
-      -> SolveResult;
-  [[nodiscard]] auto outer_correction(SolveContext &ctx, OuterCheck &check)
-      -> SolveResult;
-  void commit_stage(SolveContext &ctx);
-  void check_direction(SolveContext &ctx, AthelasArray2D<double> direction);
-  auto make_trial_probe(const SolveContext &ctx) const -> TrialProbe;
-  void report_failure(const SolveContext &ctx, NewtonFailure reason) const;
-  void report_inner(const SolveContext &ctx) const;
-  void report_trial(const SolveContext &ctx, const TrialProbe &probe, int ls,
-                    double alpha, bool decoded, double trial_norm,
-                    bool accepted) const;
-  void report_outer(const SolveContext &ctx, const OuterCheck &check) const;
   // Freeze the constitutive data and transport coefficients at U (evolved
   // column order); scratch_.state and scratch_.temperature hold U.
   auto freeze_constitutive_at(StageData &stage_data, AthelasArray3D<double> U)
@@ -426,8 +368,13 @@ class ImplicitRadiationMomentsPackage {
                                 bool flux_limiter = false);
   // Freeze the raw constitutive data of the last refresh (a copy).
   void freeze_raw_constitutive();
-  void transform_jacobian(const StageData &stage_data);
   SolveScratch scratch_;
+  // The context of the stage that begin_stage set, and the stage solver's
+  // workspace.
+  std::optional<StageContext> stage_ctx_;
+  implicit::NewtonViews views_;
+  // Host copy of the state at the line-search base (reports only).
+  AthelasArray3D<double>::HostMirror probe_state_;
 
   bool active_;
   bool spherical_;
@@ -438,7 +385,8 @@ class ImplicitRadiationMomentsPackage {
   // Grouped scratch (see struct definitions above).
   TransportFaceScratch faces_;
   SipgScratch sipg_;
-  BlockTridiagSolver solver_;
+  // The implicit rates of initialize_stage_zero_rhs, (cell, row).
+  AthelasArray2D<double> stage_zero_rates_;
   // The caller's evolved (v, e, E, F) while compute_candidate_saha_state
   // copies a candidate there for the Saha solve.
   AthelasArray3D<double> saha_entry_;
