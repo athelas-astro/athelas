@@ -11,6 +11,12 @@ namespace athelas {
 
 constexpr int MAX_ORDER = 8; // maximum supported polynomial degree
 
+/// A face of an element: its left face or its right face.
+enum class Interface { Left, Right };
+
+/// A physical boundary of the domain: the inner or the outer one.
+enum class Boundary { Interior, Exterior };
+
 namespace vars {
 
 namespace modes {

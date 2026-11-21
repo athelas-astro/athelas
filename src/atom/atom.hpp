@@ -16,7 +16,6 @@
 
 #include "io/parser.hpp"
 #include "kokkos_types.hpp"
-#include "print"
 #include "utils/constants.hpp"
 
 namespace athelas::atom {
@@ -58,7 +57,15 @@ class AtomicData {
 
     // --- load atomic data from file ---
     auto ionization_data = io::Parser::parse_file(fn_ionization);
+    if (!ionization_data) {
+      throw_athelas_error("Error reading ionization data '" + fn_ionization +
+                          "'!");
+    }
     auto degeneracy_data = io::Parser::parse_file(fn_degeneracy);
+    if (!degeneracy_data) {
+      throw_athelas_error("Error reading degeneracy data '" + fn_degeneracy +
+                          "'!");
+    }
 
     // -- extract columns ---
     auto [atomic_numbers, ion_charges, ionization_energies] =
@@ -171,24 +178,20 @@ class AtomicData {
   [[nodiscard]] auto sum_pots() const noexcept { return sum_pot_; }
 };
 
+// The z transitions of charge z: entries [offsets(z - 1), offsets(z - 1) + z).
 [[nodiscard]] KOKKOS_INLINE_FUNCTION auto
 species_data(const AthelasArray1D<IonLevel> ion_data,
              const AthelasArray1D<int> offsets, const size_t species) {
-  const size_t num_species = offsets.size();
   const size_t offset = offsets(species - 1);
-  const size_t next_offset =
-      (species < num_species) ? offsets(species) + 1 : ion_data.extent(0);
-  return Kokkos::subview(ion_data, Kokkos::make_pair(offset, next_offset));
+  return Kokkos::subview(ion_data, Kokkos::make_pair(offset, offset + species));
 }
 
+// The z cumulative potentials of charge z, laid out as in species_data above.
 [[nodiscard]] KOKKOS_INLINE_FUNCTION auto
 species_data(const AthelasArray1D<double> sum_pots,
              const AthelasArray1D<int> offsets, const size_t species) {
-  const size_t num_species = offsets.size();
   const size_t offset = offsets(species - 1);
-  const size_t next_offset =
-      (species < num_species) ? offsets(species) + 1 : sum_pots.extent(0);
-  return Kokkos::subview(sum_pots, Kokkos::make_pair(offset, next_offset));
+  return Kokkos::subview(sum_pots, Kokkos::make_pair(offset, offset + species));
 }
 
 } // namespace athelas::atom

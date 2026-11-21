@@ -119,38 +119,3 @@ KOKKOS_INLINE_FUNCTION double max_error(const VecStore &d, int N, int m,
   return err;
 }
 
-// ---------------------------------------------------------------------------
-// Build the canonical  -I / (diag_base+i)*I / -I  block tridiagonal problem
-// whose exact solution is x = ones everywhere.
-// ---------------------------------------------------------------------------
-KOKKOS_INLINE_FUNCTION void
-build_identity_block_problem(int N, int m, BlockStore &A, BlockStore &B,
-                             BlockStore &C, VecStore &d,
-                             double diag_base = 4.0) {
-  auto A_h = Kokkos::create_mirror_view(A);
-  auto B_h = Kokkos::create_mirror_view(B);
-  auto C_h = Kokkos::create_mirror_view(C);
-  auto d_h = Kokkos::create_mirror_view(d);
-  Kokkos::deep_copy(A_h, Scalar(0));
-  Kokkos::deep_copy(B_h, Scalar(0));
-  Kokkos::deep_copy(C_h, Scalar(0));
-  Kokkos::deep_copy(d_h, Scalar(0));
-
-  for (int i = 0; i < N; ++i) {
-    const double diag = diag_base + i;
-    for (int j = 0; j < m; ++j) {
-      B_h(i, j, j) = diag;
-      if (i > 0) A_h(i - 1, j, j) = -1.0;
-      if (i < N - 1) C_h(i, j, j) = -1.0;
-    }
-    const double rhs = (i == 0)       ? diag - 1.0
-                       : (i == N - 1) ? -1.0 + diag
-                                      : -1.0 + diag - 1.0;
-    for (int j = 0; j < m; ++j)
-      d_h(i, j) = rhs;
-  }
-  Kokkos::deep_copy(A, A_h);
-  Kokkos::deep_copy(B, B_h);
-  Kokkos::deep_copy(C, C_h);
-  Kokkos::deep_copy(d, d_h);
-}

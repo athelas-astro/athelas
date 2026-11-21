@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cassert>
 #include <cmath>
 #include <limits>
 
@@ -50,6 +51,21 @@ KOKKOS_FORCEINLINE_FUNCTION constexpr auto small() {
 template <typename T>
 KOKKOS_INLINE_FUNCTION constexpr auto sgn(T val) -> int {
   return (T(0) < val) - (val < T(0));
+}
+
+/**
+ * @brief Harmonic mean 2 a b / (a + b) of two non-negative numbers.
+ * @note The mean is at most 2 min(a, b), so it goes to 0 when either argument
+ *       goes to 0. It returns that limit, 0, when a = b = 0.
+ */
+KOKKOS_FORCEINLINE_FUNCTION
+auto harmonic_mean(const double a, const double b) -> double {
+  assert(a >= 0.0 && b >= 0.0 && "harmonic_mean: arguments must be >= 0!");
+  const double total = a + b;
+  if (total <= 0.0) [[unlikely]] {
+    return 0.0;
+  }
+  return 2.0 * a * b / total;
 }
 
 template <typename A, typename B>

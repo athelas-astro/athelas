@@ -1,8 +1,8 @@
 #include <algorithm> // std::min, std::max
 #include <cmath>
-#include <limits>
 
 #include "basic_types.hpp"
+#include "basis/polynomial_basis.hpp"
 #include "composition/compdata.hpp"
 #include "geometry/mesh.hpp"
 #include "kokkos_abstraction.hpp"
@@ -10,54 +10,44 @@
 #include "limiters/slope_limiter.hpp"
 #include "limiters/slope_limiter_utilities.hpp"
 #include "loop_layout.hpp"
-#include "utils/utilities.hpp"
 
 namespace athelas {
 
-using basis::NodalBasis;
-using eos::EOS;
+/**
+ * Build the configured slope limiter for the variables vb.
+ */
+auto initialize_slope_limiter(const Mesh *mesh, const ProblemIn *pin,
+                              IndexRange vb) -> SlopeLimiter {
+  const auto *const params = pin->param();
+  const int order = params->get<int>("basis.nnodes");
+  const bool characteristic = params->get<bool>("limiter.slope.characteristic");
+  const bool tci_enabled =
+      params->get<bool>("limiter.slope.troubled_cell.enabled");
+  const auto tci_threshold =
+      params->get<double>("limiter.slope.troubled_cell.threshold");
 
-auto initialize_slope_limiter(const std::string field, const Mesh *mesh,
-                              const ProblemIn *pin, IndexRange vb)
-    -> SlopeLimiter {
-  const auto enabled =
-      pin->param()->get<bool>(field + ".limiter.enabled", false);
-  const auto type =
-      pin->param()->get<std::string>(field + ".limiter.type", "minmod");
-  SlopeLimiter S_Limiter;
-  if (enabled) {
-    if (utilities::to_lower(type) == "minmod") {
-      S_Limiter =
-          TVDMinmod(enabled, mesh, vb, pin->param()->get<int>("basis.nnodes"),
-                    pin->param()->get<double>(field + ".limiter.b_tvd"),
-                    pin->param()->get<double>(field + ".limiter.m_tvb"),
-                    pin->param()->get<bool>(field + ".limiter.characteristic"),
-                    pin->param()->get<bool>(field + ".limiter.tci_enabled"),
-                    pin->param()->get<double>(field + ".limiter.tci_val"));
-    } else if (utilities::to_lower(type) == "moment") {
-      S_Limiter = MomentLimiter(
-          enabled, mesh, vb, pin->param()->get<int>("basis.nnodes"),
-          pin->param()->get<double>(field + ".limiter.b_tvd"),
-          pin->param()->get<double>(field + ".limiter.m_tvb"),
-          pin->param()->get<bool>(field + ".limiter.characteristic"),
-          pin->param()->get<bool>(field + ".limiter.tci_enabled"),
-          pin->param()->get<double>(field + ".limiter.tci_val"));
-    } else {
-      S_Limiter =
-          WENO(enabled, mesh, vb, pin->param()->get<int>("basis.nnodes"),
-               pin->param()->get<double>(field + ".limiter.gamma_i"),
-               pin->param()->get<double>(field + ".limiter.gamma_l"),
-               pin->param()->get<double>(field + ".limiter.gamma_r"),
-               pin->param()->get<double>(field + ".limiter.weno_p"),
-               pin->param()->get<bool>(field + ".limiter.characteristic"),
-               pin->param()->get<bool>(field + ".limiter.tci_enabled"),
-               pin->param()->get<double>(field + ".limiter.tci_val"));
-    }
-  } else {
-    S_Limiter = Unlimited(); // no-op "limiter" when limiting is disabled
+  // ProblemIn has validated the method name.
+  const auto method = params->get<std::string>("limiter.slope.method");
+  if (method == "minmod") {
+    return TVDMinmod(true, mesh, vb, order,
+                     params->get<double>("limiter.slope.minmod.b_tvd"),
+                     params->get<double>("limiter.slope.minmod.m_tvb"),
+                     characteristic, tci_enabled, tci_threshold);
   }
 
-  return S_Limiter;
+  if (method == "moment") {
+    return MomentLimiter(true, mesh, vb, order,
+                         params->get<double>("limiter.slope.moment.b_tvd"),
+                         params->get<double>("limiter.slope.moment.m_tvb"),
+                         characteristic, tci_enabled, tci_threshold);
+  }
+
+  return WENO(true, mesh, vb, order,
+              params->get<double>("limiter.slope.weno.gamma_i"),
+              params->get<double>("limiter.slope.weno.gamma_l"),
+              params->get<double>("limiter.slope.weno.gamma_r"),
+              params->get<double>("limiter.slope.weno.exponent"),
+              characteristic, tci_enabled, tci_threshold);
 }
 
 void conservative_correction(AthelasArray3D<double> u_k,
@@ -99,103 +89,31 @@ void conservative_correction(AthelasArray3D<double> u_k,
 }
 
 /**
- *  UNUSED
- *  Barth-Jespersen limiter
- *  Parameters:
- *  -----------
- *  U_v_*: left/right vertex values on target cell
- *  U_c_*: cell averages of target cell + neighbors
- *    [ left, target, right ]
- *  alpha: scaling coefficient for BJ limiter.
- *    alpha=1 is classical limiter, alpha=0 enforces constant solutions
- **/
-auto barth_jespersen(double U_v_L, double U_v_R, double U_c_L, double U_c_T,
-                     double U_c_R, double alpha) -> double {
-  // Get U_min, U_max
-  double U_min_L = 10000000.0 * U_c_T;
-  double U_min_R = 10000000.0 * U_c_T;
-  double U_max_L = std::numeric_limits<double>::epsilon() * U_c_T * 0.00001;
-  double U_max_R = std::numeric_limits<double>::epsilon() * U_c_T * 0.00001;
-
-  U_min_L = std::min(U_min_L, std::min(U_c_T, U_c_L));
-  U_max_L = std::max(U_max_L, std::max(U_c_T, U_c_L));
-  U_min_R = std::min(U_min_R, std::min(U_c_T, U_c_R));
-  U_max_R = std::max(U_max_R, std::max(U_c_T, U_c_R));
-
-  // loop of cell certices
-  double phi_L = 0.0;
-  double phi_R = 0.0;
-
-  // left vertex
-  if (U_v_L - U_c_T + 1.0 > 1.0) {
-    phi_L = std::min(1.0, alpha * (U_max_L - U_c_T) / (U_v_L - U_c_T));
-  } else if (U_v_L - U_c_T + 1.0 < 1.0) {
-    phi_L = std::min(1.0, alpha * (U_min_L - U_c_T) / (U_v_L - U_c_T));
-  } else {
-    phi_L = 1.0;
-  }
-
-  // right vertex
-  if (U_v_R - U_c_T + 1.0 > 1.0) {
-    phi_R = std::min(1.0, alpha * (U_max_R - U_c_T) / (U_v_R - U_c_T));
-  } else if (U_v_R - U_c_T + 1.0 < 1.0) {
-    phi_R = std::min(1.0, alpha * (U_min_R - U_c_T) / (U_v_R - U_c_T));
-  } else {
-    phi_R = 1.0;
-  }
-
-  // return min of two values
-  return std::min(phi_L, phi_R);
-}
-
-/**
  * Apply the Troubled Cell Indicator of Fu & Shu (2017)
  * to flag cells for limiting
  * Detects smoothness by comparing local cell averages to extrapolated
  * neighbor projections.
  **/
 void detect_troubled_cells(AthelasArray3D<double> U, AthelasArray1D<double> D,
-                           const Mesh &mesh, const NodalBasis &basis,
-                           const IndexRange &vb) {
+                           const Mesh &mesh, const IndexRange &vb) {
   const IndexRange ib(mesh.domain<Domain::Interior>());
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "SlopeLimiter :: TCI :: Zero", DevExecSpace(),
       ib.s, ib.e, KOKKOS_LAMBDA(const int i) { D(i) = 0.0; });
 
-  // Cell averages by extrapolating L and R neighbors into current cell
-
-  auto phi = basis.phi();
+  const auto nodes = mesh.nodes();
   auto widths = mesh.widths();
   auto weights = mesh.weights();
-  auto mass = mesh.mass();
+  auto left_faces = mesh.x_l();
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "SlopeLimiter :: TCI", DevExecSpace(), ib.s,
       ib.e, KOKKOS_LAMBDA(const int i) {
-        const double dr = widths(i);
         for (int v = vb.s; v <= vb.e; ++v) {
           if (v == 1 || v == 4) {
             continue; /* skip momenta */
           }
-          const double cell_avg = cell_average(U, weights, dr, v, i, 0);
-
-          // Extrapolate neighboring poly representations into current cell
-          // and compute the new cell averages
-          const double cell_avg_L_T =
-              cell_average(U, weights, dr, v, i + 1, 0); // from right
-          const double cell_avg_R_T =
-              cell_average(U, weights, dr, v, i - 1, 0); // from left
-          const double cell_avg_L =
-              cell_average(U, weights, widths(i - 1), v, i - 1, 0);
-          const double cell_avg_R =
-              cell_average(U, weights, widths(i + 1), v, i + 1, 0);
-
-          const double result = (std::abs(cell_avg - cell_avg_L_T) +
-                                 std::abs(cell_avg - cell_avg_R_T));
-
-          const double denominator = std::max(
-              {std::abs(cell_avg_L), std::abs(cell_avg_R), cell_avg, 1.0e-10});
-
-          D(i) = std::max(D(i), result / denominator);
+          D(i) = std::max(D(i), fu_shu_indicator(U, nodes, weights, widths,
+                                                 left_faces, v, i));
         } // loop v;
       }); // par_for i
 }
@@ -340,7 +258,7 @@ void fill_cell_average_lambda(AthelasArray2D<double> lambda_cell,
   const auto *const ion = stage_data.ionization_state();
 
   const auto number_density = comps->number_density();
-  const auto ye = comps->ye();
+  const auto free_ye = ion->free_ye();
   const auto ybar = ion->ybar();
   const auto sigma1 = ion->sigma1();
   const auto sigma2 = ion->sigma2();
@@ -353,8 +271,8 @@ void fill_cell_average_lambda(AthelasArray2D<double> lambda_cell,
         const double dr = widths(i);
         lambda_cell(i, eos::paczynski_lambda::number_density) =
             cell_average(number_density, sqrt_gm, weights, dr, i);
-        lambda_cell(i, eos::paczynski_lambda::ye) =
-            cell_average(ye, sqrt_gm, weights, dr, i);
+        lambda_cell(i, eos::paczynski_lambda::free_ye) =
+            cell_average(free_ye, sqrt_gm, weights, dr, i);
         lambda_cell(i, eos::paczynski_lambda::ybar) =
             cell_average(ybar, sqrt_gm, weights, dr, i);
         lambda_cell(i, eos::paczynski_lambda::sigma1) =

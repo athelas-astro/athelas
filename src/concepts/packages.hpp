@@ -30,7 +30,7 @@ concept ImplicitPackage =
              AthelasArray3D<double> lhs, AthelasArray3D<double> dU,
              const TimeStepInfo &dt_info) {
       {
-        pkg.update_implicit(stage_data, dU, dt_info)
+        pkg.update_implicit(stage_data_derived, dU, dt_info)
       } -> std::same_as<UpdateStatus>;
       { pkg.apply_delta(lhs, dt_info) } -> std::same_as<void>;
       { pkg.zero_delta() } -> std::same_as<void>;
@@ -49,7 +49,7 @@ concept IMEXPackage =
         pkg.update_explicit(stage_data, dt_info)
       } -> std::same_as<UpdateStatus>;
       {
-        pkg.update_implicit(stage_data, dU, dt_info)
+        pkg.update_implicit(stage_data_derived, dU, dt_info)
       } -> std::same_as<UpdateStatus>;
       { pkg.apply_delta(lhs, dt_info) } -> std::same_as<void>;
       { pkg.zero_delta() } -> std::same_as<void>;
@@ -72,7 +72,7 @@ constexpr bool has_explicit_update_v =
 
 template <typename T>
 constexpr bool has_implicit_update_v =
-    requires(T &pkg, const StageData &stage_data, AthelasArray3D<double> lhs,
+    requires(T &pkg, StageData &stage_data, AthelasArray3D<double> lhs,
              const TimeStepInfo &dt_info) {
       pkg.update_implicit(stage_data, lhs, dt_info);
     };

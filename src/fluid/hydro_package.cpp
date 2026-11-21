@@ -7,6 +7,7 @@
 #include "composition/saha.hpp"
 #include "eos/eos_variant.hpp"
 #include "fluid/fluid_utilities.hpp"
+#include "fluid/thermodynamic_reconstruction.hpp"
 #include "geometry/mesh.hpp"
 #include "kokkos_abstraction.hpp"
 #include "kokkos_types.hpp"
@@ -19,7 +20,7 @@ namespace athelas::fluid {
 using basis::NodalBasis;
 using eos::EOS;
 
-HydroPackage::HydroPackage(const ProblemIn * /*pin*/, int n_stages, int order,
+HydroPackage::HydroPackage(const ProblemIn *pin, int n_stages, int order,
                            BoundaryConditions *bcs, double cfl, int nx,
                            bool active)
     : active_(active), nx_(nx), cfl_(cfl), bcs_(bcs),
@@ -123,9 +124,6 @@ void HydroPackage::fluid_divergence(const StageData &stage_data,
         // --- Numerical Fluxes ---
 
         // Riemann Problem
-        // auto [flux_u, flux_p] = numerical_flux_gudonov( u_f_l_(ib,  1 ),
-        // u_f_r_(ib,  1
-        // ), P_L, P_R, lam_L, lam_R);
         const FluidRiemannState left{.tau = u_f_l_(i, idx_tau),
                                      .v = u_f_l_(i, idx_vel),
                                      .p = P_L,
@@ -204,30 +202,83 @@ void HydroPackage::zero_delta() const noexcept {
  * @brief explicit hydrodynamic timestep restriction
  **/
 auto HydroPackage::min_timestep(const StageData &stage_data,
-                                const TimeStepInfo &dt_info) const -> double {
+                                const TimeStepInfo & /*dt_info*/) const
+    -> double {
   const auto &mesh = stage_data.mesh();
   static constexpr double MAX_DT = std::numeric_limits<double>::max();
   static constexpr double MIN_DT = 100.0 * std::numeric_limits<double>::min();
 
+  auto evolved = stage_data.get_field("evolved");
   auto derived = stage_data.get_field("derived");
+  const int idx_tau = stage_data.var_index("evolved", "specific_volume");
+  const int idx_vel = stage_data.var_index("evolved", "velocity");
+  const int idx_pressure = stage_data.var_index("derived", "pressure");
   const int idx_cs = stage_data.var_index("derived", "sound_speed");
 
-  static const int nnodes = mesh.n_nodes();
-  static const IndexRange ib(mesh.domain<Domain::Interior>());
+  const int nnodes = mesh.n_nodes();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
   auto dr = mesh.widths();
+  auto phi = stage_data.basis().phi();
+  const auto fluid_bcs = bc::fluid_bc_data(bcs_);
+
+  // With radiation, use the sound speed of the gas and the trapped radiation,
+  // c_eff^2 = c_s^2 + (4/3) P_rad / rho with P_rad = E / 3, that is
+  // c_s^2 + (4/9) e_rad for the specific radiation energy e_rad. The implicit
+  // radiation solve carries the radiation-pressure part of the acoustic
+  // restoring force, but the specific-volume update and the mesh motion that
+  // close the acoustic loop are explicit. A step set by c_s alone lets the
+  // highest P2 mode grow in radiation-dominated gas
+  // (test_rad_smooth_flow). The bound is not weighted by the optical
+  // depth, so it also applies where the radiation streams.
+  const bool radiation = stage_data.enabled("radiation");
+  const int idx_er =
+      radiation ? stage_data.var_index("evolved", "specific_radiation_energy")
+                : 0;
+  // The sound speed at point q of cell i (q = 0 and nnodes + 1 are the faces).
+  const auto sound_speed = KOKKOS_LAMBDA(const int i, const int q)->double {
+    const double cs = derived(i, q, idx_cs);
+    if (!radiation) {
+      return cs;
+    }
+    const double e_rad = std::max(
+        basis::basis_eval(phi, evolved, i, idx_er, q), 0.0);
+    return std::sqrt(cs * cs + (4.0 / 9.0) * e_rad);
+  };
 
   double dt_out = 0.0;
   athelas::par_reduce(
       DEFAULT_FLAT_LOOP_PATTERN, "Hydro :: Timestep", DevExecSpace(), ib.s,
       ib.e,
-      KOKKOS_CLASS_LAMBDA(const int i, double &lmin) {
-        // Find the max sound speed across the element including the interfaces
-        double Cs = derived(i, 0, idx_cs);
-        for (int q = 1; q <= nnodes; ++q) {
-          Cs = std::max(Cs, derived(i, q, idx_cs));
+      KOKKOS_LAMBDA(const int i, double &lmin) {
+        // Include the element nodes and both interfaces. Then include the
+        // nonlinear signal speed used by each adjacent Riemann solver.
+        double max_speed = sound_speed(i, 0);
+        for (int q = 1; q <= nnodes + 1; ++q) {
+          max_speed = std::max(max_speed, sound_speed(i, q));
         }
 
-        const double dt = dr(i) / Cs;
+        // This produces a more conservative timestep estimate.
+        for (int face = i; face <= i + 1; ++face) {
+          const FluidRiemannState left{
+              .tau = basis::basis_eval<Interface::Right>(phi, evolved, face - 1,
+                                                         idx_tau),
+              .v = basis::basis_eval<Interface::Right>(phi, evolved, face - 1,
+                                                       idx_vel),
+              .p = derived(face - 1, nnodes + 1, idx_pressure),
+              .cs = sound_speed(face - 1, nnodes + 1)};
+          const FluidRiemannState right{
+              .tau = basis::basis_eval<Interface::Left>(phi, evolved, face,
+                                                        idx_tau),
+              .v = basis::basis_eval<Interface::Left>(phi, evolved, face,
+                                                      idx_vel),
+              .p = derived(face, 0, idx_pressure),
+              .cs = sound_speed(face, 0)};
+          max_speed = std::max(
+              max_speed, fluid_signal_speed_with_boundary(
+                             face, ib.s, ib.e + 1, fluid_bcs, left, right));
+        }
+
+        const double dt = dr(i) / max_speed;
 
         lmin = std::min(dt, lmin);
       },
@@ -285,28 +336,18 @@ void HydroPackage::fill_derived(StageData &stage_data,
   // energy. The ionization case is involved and so this is all done
   // separately. In that case the temperature solve is coupled to a Saha solve.
   if (ionization_enabled) {
-    auto *const ionization_state = stage_data.ionization_state();
-    if (ionization_state->solver() == atom::SahaSolver::Linear) {
-      atom::compute_temperature_with_saha<eos::EOSInversion::Sie,
-                                          atom::SahaSolver::Linear>(stage_data,
-                                                                    mesh);
-    }
-    if (ionization_state->solver() == atom::SahaSolver::Log) {
-      atom::compute_temperature_with_saha<eos::EOSInversion::Sie,
-                                          atom::SahaSolver::Log>(stage_data,
-                                                                 mesh);
-    }
+    atom::compute_temperature_with_saha<eos::EOSInversion::Sie>(
+        stage_data, mesh, {.fill_thermodynamics = true});
   } else {
     athelas::par_for(
         DEFAULT_FLAT_LOOP_PATTERN, "Hydro :: Fill derived :: temperature",
         DevExecSpace(), ib.s, ib.e, KOKKOS_CLASS_LAMBDA(const int i) {
           EOSLambda lambda;
-          ;
           for (int q = 0; q < nNodes + 2; ++q) {
             const double rho = 1.0 / basis.basis_eval(evolved, i, idx_tau, q);
             const double vel = basis.basis_eval(evolved, i, idx_vel, q);
-            const double emt = basis.basis_eval(evolved, i, idx_ener, q);
-            const double sie = emt - 0.5 * vel * vel;
+            const double sie = fluid::specific_internal_energy_at_point(
+                phi, evolved, i, q, nNodes, idx_vel, idx_ener);
             derived(i, q, idx_tgas) =
                 temperature_from_density_sie(eos, rho, sie, lambda.ptr());
             derived(i, q, idx_rho) = rho;
@@ -315,66 +356,15 @@ void HydroPackage::fill_derived(StageData &stage_data,
         });
   }
 
-  if (ionization_enabled) {
-    const auto *const comps = stage_data.comps();
-    const auto number_density = comps->number_density();
-    const auto ye = comps->ye();
-
-    const auto *const ionization_states = stage_data.ionization_state();
-    const auto ybar = ionization_states->ybar();
-    const auto e_ion_corr = ionization_states->e_ion_corr();
-    const auto sigma1 = ionization_states->sigma1();
-    const auto sigma2 = ionization_states->sigma2();
-    const auto sigma3 = ionization_states->sigma3();
-    athelas::par_for(
-        DEFAULT_FLAT_LOOP_PATTERN, "Hydro :: Fill derived", DevExecSpace(),
-        ib.s, ib.e, KOKKOS_CLASS_LAMBDA(const int i) {
-          for (int q = 0; q < nNodes + 2; ++q) {
-            const double rho = 1.0 / basis.basis_eval(evolved, i, idx_tau, q);
-            const double vel = basis.basis_eval(evolved, i, idx_vel, q);
-            const double emt = basis.basis_eval(evolved, i, idx_ener, q);
-
-            const double momentum = rho * vel;
-            const double sie = (emt - 0.5 * vel * vel);
-
-            // This is probably not the cleanest logic, but setups with
-            // ionization enabled and Paczynski disbled are an outlier.
-            eos::EOSLambda lambda;
-            lambda.data[0] = number_density(i, q);
-            lambda.data[1] = ye(i, q);
-            lambda.data[2] = ybar(i, q);
-            lambda.data[3] = sigma1(i, q);
-            lambda.data[4] = sigma2(i, q);
-            lambda.data[5] = sigma3(i, q);
-            lambda.data[6] = e_ion_corr(i, q);
-            lambda.data[7] = derived(i, q, idx_tgas);
-            const double t_gas = derived(i, q, idx_tgas);
-            const double pressure = pressure_from_density_temperature(
-                eos, rho, t_gas, lambda.ptr());
-            const double cs = sound_speed_from_density_temperature_pressure(
-                eos, rho, t_gas, pressure, lambda.ptr());
-
-            derived(i, q, idx_rho) = rho;
-            derived(i, q, idx_momentum) = momentum;
-            derived(i, q, idx_sie) = sie;
-
-            derived(i, q, idx_pressure) = pressure;
-            derived(i, q, idx_cs) = cs;
-          }
-        });
-  } else {
+  if (!ionization_enabled) {
     athelas::par_for(
         DEFAULT_FLAT_LOOP_PATTERN, "Hydro :: Fill derived", DevExecSpace(),
         ib.s, ib.e, KOKKOS_CLASS_LAMBDA(const int i) {
           for (int q = 0; q < nNodes + 2; ++q) {
             const double rho = derived(i, q, idx_rho);
-            const double vel = basis.basis_eval(evolved, i, idx_vel, q);
-            const double emt = basis.basis_eval(evolved, i, idx_ener, q);
+            const double sie = fluid::specific_internal_energy_at_point(
+                phi, evolved, i, q, nNodes, idx_vel, idx_ener);
 
-            const double sie = (emt - 0.5 * vel * vel);
-
-            // This is probably not the cleanest logic, but setups with
-            // ionization enabled and Paczynski disbled are an outlier.
             eos::EOSLambda lambda;
             const double t_gas = derived(i, q, idx_tgas);
             const double pressure = pressure_from_density_temperature(

@@ -4,12 +4,21 @@ import unittest
 
 from regression_test import AthelasRegressionTest, soft_equiv
 
-sys.path.insert(1, "../../scripts/python/")
-import radeq
+sys.path.insert(
+  1,
+  os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "../../scripts/python"
+  ),
+)
+import radeq  # noqa: E402
 
 
 class RadiationEquilibriumTest(AthelasRegressionTest):
-  """Test for the Sod shock tube problem"""
+  """One-zone radiation-matter relaxation.
+
+  The gas energy density at t_end is compared with the solution of the
+  relaxation ODE (scripts/python/radeq.py).
+  """
 
   def __init__(self, methodName="test_radeq", executable_path=None):
     # Get the absolute path to the regression test directory
@@ -22,9 +31,8 @@ class RadiationEquilibriumTest(AthelasRegressionTest):
     build_dir = "build_rad_equilibrium"
     run_dir = "run_rad_equilibrium"
 
-    # Use absolute paths for input and gold files to ensure they can be found
+    # Use an absolute path for the input file to ensure it can be found
     infile = os.path.join(regression_dir, "test_inputs", "rad_equilibrium.lua")
-    goldfile = os.path.join(regression_dir, "goldfiles", "rad_equilibrium.gold")
 
     # If executable_path is provided, use it directly
     if executable_path:
@@ -49,7 +57,6 @@ class RadiationEquilibriumTest(AthelasRegressionTest):
       run_dir=run_dir,
       build_type="Release",
       num_procs=2,
-      goldfile=goldfile,
       upgold=False,
       tolerance=1.0e-5,
       build_required=build_required,
@@ -57,7 +64,7 @@ class RadiationEquilibriumTest(AthelasRegressionTest):
     )
 
   def test_radeq(self):
-    """Test radiation equilibrium simulation against gold standard data."""
+    """Compare the relaxed gas energy density with the ODE solution."""
     self.run_code()
 
     # vars to test

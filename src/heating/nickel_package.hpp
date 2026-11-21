@@ -123,7 +123,7 @@ class NickelHeatingPackage {
     return -rho * kappa_gamma * dz;
   }
 
-  [[nodiscard]] auto min_timestep(const StageData & /*stage_data*/,
+  [[nodiscard]] auto min_timestep(const StageData &stage_data,
                                   const TimeStepInfo & /*dt_info*/) const
       -> double;
 
@@ -139,8 +139,13 @@ class NickelHeatingPackage {
   template <NiHeatingModel Model>
   void fill_diagnostic_heating_rate(const StageData &stage_data) const;
 
+  template <NiHeatingModel Model>
+  [[nodiscard]] auto energy_timestep(const StageData &stage_data) const
+      -> double;
+
   bool active_;
   NiHeatingModel model_;
+  double cfl_;
   AthelasArray3D<double> tau_gamma_; // [nx][node][angle]
   AthelasArray2D<double> int_etau_domega_; // integration of e^-tau dOmega
 

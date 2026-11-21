@@ -94,7 +94,7 @@ deck-level assertions still apply to the merged configuration.
 .. code:: bash
 
    ./athelas -i ../inputs/marshak.lua --mesh.nx=16
-   ./athelas -i ../inputs/marshak.lua --radiation.newton.tol=1e-12
+   ./athelas -i ../inputs/marshak.lua --radiation.newton.inner.rtol=1e-12
    ./athelas -i ../inputs/marshak.lua --physics.gravity=true
    ./athelas -i ../inputs/marshak.lua --time.t_end='2*1e-14'
 
@@ -104,7 +104,7 @@ table or expression values typically need shell-quoting as well:
 .. code:: bash
 
    ./athelas -i ../inputs/sedov.lua --output.history.fn='"sedov_v2.hst"'
-   ./athelas -i ../inputs/sod.lua   --bc.radiation.dirichlet_values_i='{1.1e12, 0.0}'
+   ./athelas -i ../inputs/supernova.lua --ionization.saha_species='{{1, 1}, {2, 4}}'
 
 Later overrides win, so duplicate keys are resolved by the last one on the
 command line.
@@ -132,13 +132,19 @@ Tools are provided for working with the schema.
 Interactive explorer
 ~~~~~~~~~~~~~~~~~~~~
 
-``scripts/python/athelas_tools/src/athelas_src/config_explorer.py`` 
+``athelas-schema-explorer`` (``scripts/python/athelas_tools/src/athelas_tools/config_explorer.py``)
 is a terminal UI for browsing the schema interactively.
 This can be used to explore the available configuration options.
 
+``athelas-schema-to-docs`` regenerates :doc:`schema_reference` from the schema:
+
+.. code-block:: sh
+
+   athelas-schema-to-docs inputs/schema.lua docs/src/schema_reference.rst
+
 
 Formatting
-~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~
 
 The Lua input deck format is managed with `stylua`. The settings are in 
 ``${ATHELAS_ROOT}/.stylua.toml``. Compliance with this format is checked on

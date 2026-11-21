@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
+import argparse
+import importlib.util
 import os
 import sys
 import unittest
-import argparse
-import importlib.util
 
 
 def discover_tests(test_dir):
@@ -34,6 +34,29 @@ def load_test_module(module_name, test_dir):
   return module
 
 
+def suite_from_module(module, executable_path=None):
+  """Create the suite of one module."""
+  if not hasattr(module, "create_test_suite"):
+    return unittest.defaultTestLoader.loadTestsFromModule(module)
+  return module.create_test_suite(executable_path=executable_path)
+
+
+def iter_tests(suite):
+  """Yield the test cases of a suite. Module suites are nested."""
+  for test in suite:
+    if isinstance(test, unittest.TestSuite):
+      yield from iter_tests(test)
+    else:
+      yield test
+
+
+def set_upgold(suite):
+  """Set the upgold flag on every test that compares a gold file."""
+  for test in iter_tests(suite):
+    if hasattr(test, "upgold"):
+      test.upgold = True
+
+
 def create_test_suite(test_modules, test_dir, executable_path=None):
   """
   Create a test suite from the given test modules.
@@ -48,14 +71,7 @@ def create_test_suite(test_modules, test_dir, executable_path=None):
   for module_name in test_modules:
     module = load_test_module(module_name, test_dir)
 
-    # Check if the module has a create_test_suite function
-    if hasattr(module, "create_test_suite"):
-      module_suite = module.create_test_suite(executable_path=executable_path)
-      suite.addTest(module_suite)
-    else:
-      # If not, try to load all tests from the module
-      module_suite = unittest.defaultTestLoader.loadTestsFromModule(module)
-      suite.addTest(module_suite)
+    suite.addTest(suite_from_module(module, executable_path))
 
   return suite
 
@@ -102,18 +118,10 @@ def main():
     # Load and run the specified test
     module = load_test_module(args.test, test_dir)
 
-    # If the module has a create_test_suite function, use it
-    if hasattr(module, "create_test_suite"):
-      suite = module.create_test_suite(executable_path=args.executable)
-    else:
-      # Otherwise, load all tests from the module
-      suite = unittest.defaultTestLoader.loadTestsFromModule(module)
+    suite = suite_from_module(module, args.executable)
 
-    # Set upgold flag if requested
     if args.upgold:
-      for test in suite:
-        if hasattr(test, "upgold"):
-          test.upgold = True
+      set_upgold(suite)
 
     runner = unittest.TextTestRunner(verbosity=2)
     result = runner.run(suite)
@@ -124,11 +132,8 @@ def main():
     test_modules, test_dir, executable_path=args.executable
   )
 
-  # Set upgold flag if requested
   if args.upgold:
-    for test in suite:
-      if hasattr(test, "upgold"):
-        test.upgold = True
+    set_upgold(suite)
 
   runner = unittest.TextTestRunner(verbosity=2)
   result = runner.run(suite)

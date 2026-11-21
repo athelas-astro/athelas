@@ -40,12 +40,25 @@ class OneZoneIonizationTest(AthelasRegressionTest):
       executable = "athelas"
       build_required = True
 
-    # vars to test
+    # The deck's relative atomic-data paths depend on the run directory.
+    # Override them with absolute paths.
+    data_dir = os.path.join(src_dir, "data")
+    fn_ion = os.path.join(data_dir, "atomic_data_ionization.dat")
+    fn_deg = os.path.join(data_dir, "atomic_data_degeneracy_factors.dat")
+    data_overrides = [
+      f'--ionization.fn_ionization="{fn_ion}"',
+      f'--ionization.fn_degeneracy="{fn_deg}"',
+    ]
+
+    # vars to test. The evolved state of this static zone is fixed by the
+    # initial condition; the ionization fields check the Saha solve itself.
     varlist = [
       "mesh/r",
       "mesh/dr",
       "fields/evolved",
-      "ionization/ionization_fractions",
+      "ionization/zbar",
+      "ionization/free_ye",
+      "ionization/e_ion_corr",
     ]
 
     # Initialize the parent class with test-specific parameters
@@ -64,15 +77,13 @@ class OneZoneIonizationTest(AthelasRegressionTest):
       tolerance=1.0e-5,
       build_required=build_required,
       compression_factor=1,
+      extra_args=data_overrides,
     )
 
   def test_one_zone_ionization(self):
     """Test One zone ionization simulation against gold standard data."""
     self.run_code()
     self.assertTrue(self.compare_gold())
-    if self.upgold:
-      print(f"Gold file {self.goldfile} successfully updated!")
-    self.assertTrue(True)
 
 
 def create_test_suite(executable_path=None):

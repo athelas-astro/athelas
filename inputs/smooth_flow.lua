@@ -15,7 +15,7 @@ config.mesh = {
   nx = 2048,
   xl = -1.0,
   xr = 1.0,
-  grid_type = "uniform",
+  type = "uniform",
 }
 
 config.physics = {
@@ -53,9 +53,9 @@ config.output = {
   },
 }
 
-config.fluid = {
-  limiter = {
-    enabled = false,
+config.limiter = {
+  slope = {
+    fluid = { enabled = false },
   },
 }
 

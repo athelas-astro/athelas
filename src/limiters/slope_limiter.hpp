@@ -2,35 +2,31 @@
  * @file slope_limiter.hpp
  * --------------
  *
- * @brief Specific slope limiter classes that implement the
- *        SlopeLimiterBase interface
+ * @brief Slope limiter classes and the SlopeLimiter variant.
  *
- * @details Defines specific slope limiter implementations that
- *          inherit from the SlopeLimiterBase template class.
+ * @details The limiters are:
+ *          - TVDMinmod: TVD(B) minmod limiter
+ *          - MomentLimiter: hierarchical moment limiter (Krivodonova 2007)
+ *          - WENO: compact WENO limiter (experimental)
+ *          - Unlimited: no-op limiter for a disabled system
  *
- *          We implement the following limiters:
- *          - WENO: Weighted Essentially Non-Oscillatory limiter
- *          - TVDMinmod: Total Variation Diminishing Minmod limiter
- *
- *          Both limiters support:
- *          - Characteristic decomposition
- *          - Troubled Cell Indicator (TCI)
- *
- * TODO(astrobarker): clean up nvars / vars business
+ *          The active limiters support characteristic limiting and the
+ *          troubled-cell mask that LimiterSuite provides. LimiterSuite selects
+ *          the variables and calls the limiters via std::visit.
  */
 
 #pragma once
 
 #include <variant>
 
+#include "basis/nodal_basis.hpp"
 #include "eos/eos_variant.hpp"
 #include "interface/state.hpp"
 #include "limiters/characteristic_decomposition.hpp"
-#include "limiters/slope_limiter_base.hpp"
 
 namespace athelas {
 
-class WENO : public SlopeLimiterBase<WENO> {
+class WENO {
  public:
   WENO() = default;
   WENO(const bool enabled, const Mesh *mesh, IndexRange &vb, const int order,
@@ -41,8 +37,10 @@ class WENO : public SlopeLimiterBase<WENO> {
         gamma_l_(gamma_l), gamma_r_(gamma_r), weno_p_(weno_p),
         characteristic_(characteristic), tci_opt_(tci_opt), tci_val_(tci_val),
         vb_(vb), modified_polynomial_("modified_polynomial",
-                                      mesh->n_elements() + 2, nvars_, order),
+                                      mesh->n_elements() + 2, 3, order),
         u_k_("modal coefficients", mesh->n_elements() + 2, order, vb.size()),
+        u_k_unlimited_("unlimited modal coefficients", mesh->n_elements() + 2,
+                       order, vb.size()),
         D_("TCI", mesh->n_elements() + 2),
         limited_cell_("LimitedCell", mesh->n_elements() + 2) {
     if (characteristic) {
@@ -50,19 +48,19 @@ class WENO : public SlopeLimiterBase<WENO> {
                                   nvars_);
       R_inv_ = AthelasArray3D<double>("invR Matrix", mesh->n_elements() + 2,
                                       nvars_, nvars_);
-      U_c_T_ = AthelasArray2D<double>("U_c_T", mesh->n_elements() + 2, nvars_);
-      w_c_T_ = AthelasArray2D<double>("w_c_T", mesh->n_elements() + 2, nvars_);
       mult_ = AthelasArray2D<double>("Mult", mesh->n_elements() + 2, nvars_);
     }
   }
 
   void apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
                            const basis::NodalBasis &basis, const eos::EOS &eos,
-                           AthelasArray2D<double> lambda_cell);
+                           AthelasArray2D<double> lambda_cell,
+                           AthelasArray1D<double> troubled_cells = {});
   [[nodiscard]] auto uses_characteristics() const -> bool {
-    return enabled_ && characteristic_ && order_ > 1;
+    return enabled_ && characteristic_ && order_ > 1 &&
+           nvars_ <= static_cast<int>(max_characteristic_vars) &&
+           order_ <= static_cast<int>(max_characteristic_modes);
   }
-  [[nodiscard]] auto get_limited(int ix) const -> int;
   [[nodiscard]] auto limited() const -> AthelasArray1D<int>;
 
  private:
@@ -86,19 +84,16 @@ class WENO : public SlopeLimiterBase<WENO> {
   // --- Slope limiter quantities ---
 
   AthelasArray3D<double> u_k_;
-  AthelasArray2D<double> U_c_T_;
+  AthelasArray3D<double> u_k_unlimited_;
 
-  // characteristic forms
-  AthelasArray2D<double> w_c_T_;
-
-  // matrix mult scratch scape
+  // matrix multiplication scratch space
   AthelasArray2D<double> mult_;
 
   AthelasArray1D<double> D_;
   AthelasArray1D<int> limited_cell_;
 };
 
-class TVDMinmod : public SlopeLimiterBase<TVDMinmod> {
+class TVDMinmod {
  public:
   TVDMinmod() = default;
   TVDMinmod(const bool enabled, const Mesh *mesh, IndexRange &vb,
@@ -121,13 +116,13 @@ class TVDMinmod : public SlopeLimiterBase<TVDMinmod> {
   }
   void apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
                            const basis::NodalBasis &basis, const eos::EOS &eos,
-                           AthelasArray2D<double> lambda_cell);
+                           AthelasArray2D<double> lambda_cell,
+                           AthelasArray1D<double> troubled_cells = {});
   [[nodiscard]] auto uses_characteristics() const -> bool {
     return enabled_ && characteristic_ && order_ > 1 &&
            nvars_ <= static_cast<int>(max_characteristic_vars) &&
            order_ <= static_cast<int>(max_characteristic_modes);
   }
-  [[nodiscard]] auto get_limited(int ix) const -> int;
   [[nodiscard]] auto limited() const -> AthelasArray1D<int>;
 
  private:
@@ -159,7 +154,7 @@ class TVDMinmod : public SlopeLimiterBase<TVDMinmod> {
 // Limits the highest mode first and descends one mode at a time, stopping the
 // cascade as soon as a mode is left unchanged. The j=1 (slope) step reduces to
 // the TVDMinmod slope limiter, so the same b_tvd / m_tvb controls apply.
-class MomentLimiter : public SlopeLimiterBase<MomentLimiter> {
+class MomentLimiter {
  public:
   MomentLimiter() = default;
   MomentLimiter(const bool enabled, const Mesh *mesh, IndexRange &vb,
@@ -185,13 +180,13 @@ class MomentLimiter : public SlopeLimiterBase<MomentLimiter> {
   }
   void apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
                            const basis::NodalBasis &basis, const eos::EOS &eos,
-                           AthelasArray2D<double> lambda_cell);
+                           AthelasArray2D<double> lambda_cell,
+                           AthelasArray1D<double> troubled_cells = {});
   [[nodiscard]] auto uses_characteristics() const -> bool {
     return enabled_ && characteristic_ && order_ > 1 &&
            nvars_ <= static_cast<int>(max_characteristic_vars) &&
            order_ <= static_cast<int>(max_characteristic_modes);
   }
-  [[nodiscard]] auto get_limited(int ix) const -> int;
   [[nodiscard]] auto limited() const -> AthelasArray1D<int>;
 
  private:
@@ -221,14 +216,14 @@ class MomentLimiter : public SlopeLimiterBase<MomentLimiter> {
 };
 
 // A default no-op limiter used when limiting is disabled.
-class Unlimited : public SlopeLimiterBase<Unlimited> {
+class Unlimited {
  public:
   Unlimited() = default;
   void apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
                            const basis::NodalBasis &basis, const eos::EOS &eos,
-                           AthelasArray2D<double> lambda_cell);
+                           AthelasArray2D<double> lambda_cell,
+                           AthelasArray1D<double> troubled_cells = {});
   [[nodiscard]] auto uses_characteristics() const -> bool { return false; }
-  [[nodiscard]] auto get_limited(int ix) const -> int;
   [[nodiscard]] auto limited() const -> AthelasArray1D<int>;
 
  private:
@@ -250,7 +245,8 @@ void fill_cell_average_lambda(AthelasArray2D<double> lambda_cell,
 inline void apply_slope_limiter(SlopeLimiter *limiter, AthelasArray3D<double> U,
                                 const StageData &stage_data,
                                 const basis::NodalBasis &basis,
-                                const eos::EOS &eos) {
+                                const eos::EOS &eos,
+                                AthelasArray1D<double> troubled_cells = {}) {
   const auto &mesh = stage_data.mesh();
   AthelasArray2D<double> lambda_cell;
   const bool needs_lambda = std::visit(
@@ -264,19 +260,11 @@ inline void apply_slope_limiter(SlopeLimiter *limiter, AthelasArray3D<double> U,
     fill_cell_average_lambda(lambda_cell, stage_data, mesh);
   }
   std::visit(
-      [&U, &mesh, &basis, &eos, &lambda_cell](auto &limiter) {
-        limiter.apply_slope_limiter(U, mesh, basis, eos, lambda_cell);
+      [&U, &mesh, &basis, &eos, &lambda_cell, &troubled_cells](auto &limiter) {
+        limiter.apply_slope_limiter(U, mesh, basis, eos, lambda_cell,
+                                    troubled_cells);
       },
       *limiter);
-}
-KOKKOS_INLINE_FUNCTION auto get_limited(SlopeLimiter *limiter, const int ix)
-    -> int {
-  return std::visit([&ix](auto &limiter) { return limiter.get_limited(ix); },
-                    *limiter);
-}
-KOKKOS_INLINE_FUNCTION auto limited(SlopeLimiter *limiter)
-    -> AthelasArray1D<int> {
-  return std::visit([](auto &limiter) { return limiter.limited(); }, *limiter);
 }
 
 } // namespace athelas

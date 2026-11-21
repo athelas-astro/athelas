@@ -22,21 +22,28 @@ static auto read_1d_double_dataset(H5::H5File &file, const std::string &path)
   return v;
 }
 
-auto load_opacity_table(const std::string &filename) -> DataBox {
-  std::print("# Building opacity table...");
+auto load_opacity_table(const std::string &filename, const std::string &group)
+    -> DataBox {
+  std::print("# Building {} opacity table...", group);
   OpacityTable tab;
 
   // Open file
   H5::H5File file(filename, H5F_ACC_RDONLY);
 
+  const std::string base = "opacity/" + group + "/table";
+  if (!file.nameExists("opacity/" + group)) {
+    throw_athelas_error("Opacity file '" + filename + "' has no '" + group +
+                        "' group.");
+  }
+
   // Read axes
-  tab.X = read_1d_double_dataset(file, "opacity/rosseland/table/X");
-  tab.Z = read_1d_double_dataset(file, "opacity/rosseland/table/Z");
-  tab.logT = read_1d_double_dataset(file, "opacity/rosseland/table/logT");
-  tab.logR = read_1d_double_dataset(file, "opacity/rosseland/table/logR");
+  tab.X = read_1d_double_dataset(file, base + "/X");
+  tab.Z = read_1d_double_dataset(file, base + "/Z");
+  tab.logT = read_1d_double_dataset(file, base + "/logT");
+  tab.logR = read_1d_double_dataset(file, base + "/logR");
 
   // Open kappa dataset
-  H5::DataSet dset = file.openDataSet("opacity/rosseland/table/logkappa");
+  H5::DataSet dset = file.openDataSet(base + "/logkappa");
   H5::DataSpace file_space = dset.getSpace();
 
   int rank = file_space.getSimpleExtentNdims();

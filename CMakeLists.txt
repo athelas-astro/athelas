@@ -127,8 +127,10 @@ set( ATHELAS_SOURCES
   "src/driver.cpp"
   "src/composition/compdata.cpp"
   "src/composition/composition.cpp"
+  "src/composition/mixing.cpp"
   "src/composition/saha.cpp"
   "src/pgen/advection.cpp"
+  "src/pgen/barenblatt.cpp"
   "src/pgen/ejecta_csm.cpp"
   "src/pgen/gas_collapse.cpp"
   "src/pgen/hydrostatic_balance.cpp"
@@ -139,11 +141,14 @@ set( ATHELAS_SOURCES
   "src/pgen/one_zone_ionization.cpp"
   "src/pgen/problem_in.cpp"
   "src/pgen/progenitor.cpp"
+  "src/pgen/progenitor_profile.cpp"
   "src/pgen/rad_advection.cpp"
+  "src/pgen/rad_diffusion.cpp"
   "src/pgen/rad_equilibrium.cpp"
+  "src/pgen/rad_linear_wave.cpp"
   "src/pgen/rad_shock.cpp"
   "src/pgen/rad_shock_steady.cpp"
-  "src/pgen/rad_wave.cpp"
+  "src/pgen/rad_smooth_flow.cpp"
   "src/pgen/sedov.cpp"
   "src/pgen/shockless_noh.cpp"
   "src/pgen/shu_osher.cpp"
@@ -164,6 +169,10 @@ set( ATHELAS_SOURCES
   "src/history/history.cpp"
   "src/interface/params.cpp"
   "src/radiation/imex_radhydro_package.cpp"
+  "src/radiation/implicit_moments_solver.cpp"
+  "src/radiation/implicit_moments_outer.cpp"
+  "src/radiation/radiation_operator.cpp"
+  "src/radiation/implicit_moments_solver_report.cpp"
   "src/radiation/implicit_moments_package.cpp"
   "src/geometry/geometry_package.cpp"
   "src/geometry/mesh.cpp"
@@ -174,6 +183,7 @@ set( ATHELAS_SOURCES
   "src/math/linear_algebra.cpp"
   "src/math/quadrature.cpp"
   "src/limiters/bound_enforcing_limiter.cpp"
+  "src/limiters/limiter_suite.cpp"
   "src/limiters/slope_limiter_unlimited.cpp"
   "src/limiters/slope_limiter_utilities.cpp"
   "src/limiters/slope_limiter_tvdminmod.cpp"
@@ -353,6 +363,8 @@ include_directories(${LUA_INCLUDE_DIR})
 add_subdirectory(external/sol2)
 
 # embed Lua schema into binary
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/inputs/schema.lua")
 file(READ "${CMAKE_SOURCE_DIR}/inputs/schema.lua" ATHELAS_SCHEMA_LUA_CONTENT)
 configure_file(lua_schema.hpp.in lua_schema.hpp @ONLY)
 

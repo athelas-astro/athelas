@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <vector>
 
 #include "atom/atom.hpp"
 #include "interface/params.hpp"
@@ -9,55 +10,66 @@
 namespace athelas::atom {
 
 /**
- * @struct SahaSolver
- * @brief Tag for Saha solver
- * Linear: standard
- * Log: Rewrites as log-sum-exp
- */
-enum class SahaSolver { Linear, Log };
-
-/**
  * @class IonizationState
- * @brief class for holding ionization state. We store here the ionization
- * fractions of species, an AtomicData object (see atom.hpp), the mean
- * ionizaiton state ybar, and several quantities needed in the
- * Paczynski eos for ionization corrections.
+ * @brief Holds atomic data and the ionization aggregates used by the
+ * Paczynski EOS.
  */
 class IonizationState {
  public:
-  IonizationState(int nX, int nNodes, int n_species, int n_states,
-                  int saha_ncomps, const std::string &fn_ionization,
-                  const std::string &fn_degeneracy, const std::string &solver);
+  // charge and neutron_number describe the composition species. The Saha
+  // selectors {saha_charge, saha_atomic_mass} pick the specific species.
+  IonizationState(int nX, int nNodes, AthelasArray1D<int> charge,
+                  AthelasArray1D<int> neutron_number,
+                  std::vector<int> saha_charge,
+                  std::vector<int> saha_atomic_mass,
+                  const std::string &fn_ionization,
+                  const std::string &fn_degeneracy);
 
-  [[nodiscard]] auto ionization_fractions() const noexcept
-      -> AthelasArray4D<double>;
   [[nodiscard]] auto atomic_data() const noexcept -> AtomicData *;
   [[nodiscard]] auto zbar() const noexcept -> AthelasArray3D<double>;
+  [[nodiscard]] auto free_ye() const noexcept -> AthelasArray2D<double>;
   [[nodiscard]] auto ybar() const noexcept -> AthelasArray2D<double>;
   [[nodiscard]] auto e_ion_corr() const noexcept -> AthelasArray2D<double>;
-  [[nodiscard]] auto saha_factor() const noexcept -> AthelasArray1D<double>;
-  [[nodiscard]] auto ln_i() const noexcept -> AthelasArray1D<double>;
   [[nodiscard]] auto sigma1() const noexcept -> AthelasArray2D<double>;
   [[nodiscard]] auto sigma2() const noexcept -> AthelasArray2D<double>;
   [[nodiscard]] auto sigma3() const noexcept -> AthelasArray2D<double>;
-  [[nodiscard]] auto ncomps() const noexcept -> int;
-  [[nodiscard]] auto solver() const noexcept -> SahaSolver;
+  [[nodiscard]] auto detailed_species() const noexcept -> AthelasArray1D<int>;
+  [[nodiscard]] auto mean_z_four_thirds() const noexcept
+      -> AthelasArray1D<double>;
+  [[nodiscard]] auto mean_log_density_scale() const noexcept
+      -> AthelasArray1D<double>;
+  [[nodiscard]] auto saha_factor_count() const noexcept -> int;
+  // The coupled temperature/Saha solve records its first failure here.
+  static constexpr int temperature_failure_size = 4;
+  // temperature_failure_values(): density, target, warm start, bracket low,
+  // bracket high, residual low, residual high.
+  static constexpr int temperature_failure_value_count = 7;
+  [[nodiscard]] auto temperature_failure() const noexcept
+      -> AthelasArray1D<int>;
+  [[nodiscard]] auto temperature_failure_values() const noexcept
+      -> AthelasArray1D<double>;
 
  private:
-  int saha_ncomps_;
-  AthelasArray4D<double>
-      ionization_fractions_; // [nX][nNodes][n_species][max_charge+1]
+  std::vector<int> saha_charge_;
+  std::vector<int> saha_atomic_mass_;
+  AthelasArray1D<int> detailed_species_;
+  AthelasArray1D<double> mean_z_four_thirds_;
+  AthelasArray1D<double> mean_log_density_scale_;
+  AthelasArray1D<int> temperature_failure_;
+  AthelasArray1D<double> temperature_failure_values_;
+  int saha_factor_count_{0};
   std::unique_ptr<AtomicData> atomic_data_;
-  SahaSolver solver_;
+
+  void configure_species(AthelasArray1D<int> charge,
+                         AthelasArray1D<int> neutron_number);
 
   AthelasArray3D<double> zbar_;
 
   // Derived quantities for Paczynski, stored nodally
+  AthelasArray2D<double> free_ye_; // free electrons per baryon
   AthelasArray2D<double> ybar_; // mean ionization fraction
   AthelasArray2D<double>
-      e_ion_corr_; // ionization correction to internal energy
-  AthelasArray1D<double> saha_f_; // temperature dependent Saha terms
-  AthelasArray1D<double> ln_i_; // ln(i) for ionization state i
+      e_ion_corr_; // ionization energy relative to neutral atoms
   AthelasArray2D<double> sigma1_;
   AthelasArray2D<double> sigma2_;
   AthelasArray2D<double> sigma3_;

@@ -45,7 +45,8 @@ enum class MethodID {
   IMEX_SSPRK22_DIRK,
   IMEX_SSPRK33_DIRK,
   IMEX_ARK32_ESDIRK,
-  IMEX_PDARS_ESDIRK // Chu 2019 PD-ARS
+  IMEX_PDARS_ESDIRK, // Chu 2019 PD-ARS
+  IMEX_ARS222 // Ascher, Ruuth & Spiteri 1997 ARS(2,2,2)
 };
 
 auto string_to_id(const std::string &method_name) -> MethodID;

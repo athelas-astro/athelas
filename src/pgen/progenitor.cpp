@@ -6,10 +6,9 @@
  *
  * This one is the most involved of all pgens.
  *
- * Mass fractions are renormalized. This helps to maintain
- * conservation. Errors can be accumulated 1) in the construction of the
- * profile, 2) in the interpolation from the progenitor mesh to Athelas's mesh,
- * and 3) when Ni56 is placed by hand.
+ * Hydrodynamic fields are projected from a piecewise-linear radial profile.
+ * Density and partial densities rho X_k are projected conservatively against
+ * the discrete spherical mass measure used by the evolution.
  *
  * NOTE: Currently injected ni56 is distributed uniformly out to a
  * prescribed mass.
@@ -21,21 +20,29 @@
 
 #include "pgen/progenitor.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
+#include <print>
+#include <vector>
 
 #include "Kokkos_Core.hpp"
 #include "basic_types.hpp"
 #include "composition/composition.hpp"
+#include "composition/mixing.hpp"
 #include "composition/saha.hpp"
 #include "constants.hpp"
 #include "eos/eos_variant.hpp"
 #include "error.hpp"
+#include "geometry/coordinate_provider.hpp"
 #include "geometry/mesh.hpp"
 #include "interface/state.hpp"
 #include "io/parser.hpp"
 #include "kokkos_abstraction.hpp"
 #include "limiters/bound_enforcing_limiter.hpp"
 #include "math/interp.hpp"
+#include "pgen/progenitor_profile.hpp"
 #include "radiation/rad_utilities.hpp"
 
 namespace athelas::pgen::progenitor {
@@ -47,7 +54,11 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   using math::interp::find_closest_cell;
   using math::interp::linterp;
   // If we ever add columns to the hydro profile, change this.
-  constexpr int NUM_COLS_HYDRO = 6;
+  // Hydro profile columns, in order:
+  //   mass, radius, density, velocity, pressure, temperature, luminosity.
+  constexpr int NUM_COLS_HYDRO = 7;
+  constexpr int IDX_COL_MASS = 0;
+  constexpr int IDX_COL_RADIUS = 1;
 
   // Perform a number of sanity checks
   athelas_requires(pin->param()->get<std::string>("eos.type") == "paczynski",
@@ -67,34 +78,38 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
       pin->param()->get<std::string>("ionization.fn_ionization");
   const auto fn_deg =
       pin->param()->get<std::string>("ionization.fn_degeneracy");
-  const auto saha_ncomps = pin->param()->get<int>("ionization.ncomps");
+  const auto saha_charge =
+      pin->param()->get<std::vector<int>>("ionization.saha_charge");
+  const auto saha_atomic_mass =
+      pin->param()->get<std::vector<int>>("ionization.saha_atomic_mass");
   const auto ni_injection_mass =
       pin->param()->get<double>("problem.params.ni_mass", 0.0);
   const auto ni_injection_bndry =
       pin->param()->get<double>("problem.params.ni_boundary", 0.0);
   const auto rad_enabled = pin->param()->get<bool>("physics.radiation.enabled");
+  const auto ni_heating_enabled =
+      pin->param()->get<bool>("physics.heating.nickel.enabled", false);
 
-  // sanity checks
+  // more sanity checks
   athelas_requires(ni_injection_mass >= 0.0 && ni_injection_bndry >= 0.0,
                    "The nickel injection mass and boundary must be >= 0.0!");
+  athelas_requires(
+      ni_injection_mass == 0.0 || ni_injection_bndry > 0.0,
+      "A positive nickel injection mass requires a positive boundary!");
 
   bool inject_ni = false;
   if (ni_injection_mass > 0.0 && ni_injection_bndry > 0.0) {
     inject_ni = true;
   }
 
-  athelas_requires(saha_ncomps <= ncomps,
-                   "The 'supernova' problem requires [ionization.ncomps] <= "
-                   "[composition.ncomps]!");
-
   // check if we want to do a mass cut
   double mass_cut = 0.0;
   if (pin->param()->contains("problem.params.mass_cut")) {
     mass_cut = pin->param()->get<double>("problem.params.mass_cut");
     athelas_requires(mass_cut >= 0.0, "The mass cut cannot be negative!");
-    if (mass_cut > ni_injection_bndry && inject_ni) {
+    if (mass_cut >= ni_injection_bndry && inject_ni) {
       throw_athelas_error(
-          "The mass cut should be smaller than the nickel injection boundary!");
+          "The mass cut must be smaller than the nickel injection boundary!");
     }
   } else {
     athelas_warning(
@@ -103,9 +118,9 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
         "input profile. If not, bad things may happen.");
   }
 
-  static const int nNodes = mesh->n_nodes();
-  static const int nx = mesh->n_elements();
-  static const IndexRange ib(mesh->domain<Domain::Interior>());
+  const int nNodes = mesh->n_nodes();
+  const int nx = mesh->n_elements();
+  const IndexRange ib(mesh->domain<Domain::Interior>());
 
   auto evolved = mesh_state(0).get_field("evolved");
   auto derived = mesh_state(0).get_field("derived");
@@ -137,123 +152,167 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
     throw_athelas_error("Error reading hydro profile!");
   }
 
-  // Safety check on the structure of the profile.
-  const size_t num_columns_hydro = hydro_data->rows[0].size();
-  if (num_columns_hydro != NUM_COLS_HYDRO) {
-    throw_athelas_error("Wrong number of columns in hydro profile!");
+  if (hydro_data->rows.size() < 2) {
+    throw_athelas_error(
+        "The hydro profile must contain at least two data rows!");
   }
 
-  auto [radius_star, density_star, velocity_star, pressure_star,
+  for (const auto &row : hydro_data->rows) {
+    if (row.size() != NUM_COLS_HYDRO) {
+      throw_athelas_error("Every hydro profile row must contain exactly seven "
+                          "columns: mass, radius, density, velocity, "
+                          "pressure, temperature, luminosity!");
+    }
+  }
+
+  auto [mass_star, radius_star, density_star, velocity_star, pressure_star,
         temperature_star, luminosity_star] =
-      io::get_columns_by_indices<double, double, double, double, double,
-                                 double>(*hydro_data, 0, 1, 2, 3, 4, 5);
+      io::get_columns_by_indices<double, double, double, double, double, double,
+                                 double>(*hydro_data, IDX_COL_MASS,
+                                         IDX_COL_RADIUS, 2, 3, 4, 5, 6);
+
+  for (size_t i = 0; i < mass_star.size(); ++i) {
+    if (!std::isfinite(mass_star[i]) || mass_star[i] < 0.0) {
+      throw_athelas_error(
+          "Hydro profile enclosed mass must be finite and nonnegative!");
+    }
+    if (i > 0 && !(mass_star[i] > mass_star[i - 1])) {
+      throw_athelas_error(
+          "Hydro profile enclosed mass must be strictly increasing!");
+    }
+  }
+
+  // Radius at a tabulated enclosed mass. Interpolates r^3 linearly in m
+  const grid::CoordinateProvider mass_coordinate(
+      std::vector<double>(radius_star.begin(), radius_star.end()),
+      std::vector<double>(mass_star.begin(), mass_star.end()),
+      grid::RadiusInterp::CubedRadius);
+
+  // safe wrapper around CoordinateProvider::radius_at_value
+  const auto radius_at_tabulated_mass = [&](const double target_mass,
+                                            const char *what) {
+    if (!(target_mass < mass_star.back())) {
+      throw_athelas_error(std::string(what) +
+                          " exceeds the progenitor's total mass!");
+    }
+    return mass_coordinate.radius_at_value(target_mass);
+  };
 
   const double rstar = radius_star.back();
   const int n_zones_prog = static_cast<int>(radius_star.size());
 
+  // Sanity checking hydro profile.
+  for (int i = 0; i < n_zones_prog; ++i) {
+    const bool finite =
+        std::isfinite(density_star[i]) && std::isfinite(velocity_star[i]) &&
+        std::isfinite(pressure_star[i]) && std::isfinite(temperature_star[i]) &&
+        std::isfinite(luminosity_star[i]);
+    if (!finite || density_star[i] <= 0.0 || pressure_star[i] <= 0.0 ||
+        temperature_star[i] <= 0.0) {
+      throw_athelas_error(
+          "Hydro profile values must be finite, with positive density, "
+          "pressure, and temperature!");
+    }
+  }
+
   // Create Kokkos views
   AthelasArray1D<double> radius_view("progenitor radius", n_zones_prog);
-  AthelasArray1D<double> density_view("progenitor density", n_zones_prog);
-  AthelasArray1D<double> velocity_view("progenitor velocity", n_zones_prog);
-  AthelasArray1D<double> pressure_view("progenitor pressure", n_zones_prog);
-  AthelasArray1D<double> temperature_view("progenitor temperature",
-                                          n_zones_prog);
   AthelasArray1D<double> luminosity_view("progenitor luminosity", n_zones_prog);
 
   // Create host mirrors for data transfer
   auto radius_host = Kokkos::create_mirror_view(radius_view);
-  auto density_host = Kokkos::create_mirror_view(density_view);
-  auto velocity_host = Kokkos::create_mirror_view(velocity_view);
-  auto pressure_host = Kokkos::create_mirror_view(pressure_view);
-  auto temperature_host = Kokkos::create_mirror_view(temperature_view);
   auto luminosity_host = Kokkos::create_mirror_view(luminosity_view);
 
   // Copy data from vectors to host mirrors
   for (int i = 0; i < n_zones_prog; ++i) {
     radius_host(i) = radius_star[i];
-    density_host(i) = density_star[i];
-    velocity_host(i) = velocity_star[i];
-    pressure_host(i) = pressure_star[i];
-    temperature_host(i) = temperature_star[i];
     luminosity_host(i) = luminosity_star[i];
   }
 
   // Deep copy from host to device
   Kokkos::deep_copy(radius_view, radius_host);
-  Kokkos::deep_copy(density_view, density_host);
-  Kokkos::deep_copy(velocity_view, velocity_host);
-  Kokkos::deep_copy(pressure_view, pressure_host);
-  Kokkos::deep_copy(temperature_view, temperature_host);
   Kokkos::deep_copy(luminosity_view, luminosity_host);
 
-  // Initialize nodal values
-  // Here we construct nodal density and temperature.
-  // This is where we deal with the mass cut.
-  // We also need to re-build the mesh
-
-  // We're going to do this on host for simplicity.
-  int idx_cut = 0;
-  double r_cut = radius_host[0];
+  // Reconstruct the mass coordinate from the piecewise-linear density profile.
+  double r_cut = radius_star.front();
   if (mass_cut != 0.0) {
-    auto &mass_cut_ref =
-        pin->param()->get_mutable_ref<double>("problem.params.mass_cut");
     const double requested_mass_cut = mass_cut;
-    double mass_enc = 0.0;
-    double dm = 0.0;
-    bool found_mass_cut = false;
-    for (int i = 0; i < n_zones_prog - 1; ++i) {
-      dm = constants::FOUR_THIRDS_PI * density_host(i) *
-           (std::pow(radius_host(i + 1), 3.0) - std::pow(radius_host(i), 3.0)) /
-           constants::M_sun;
-      mass_enc += dm;
-      if (mass_enc >= requested_mass_cut) {
-        idx_cut = i;
-        r_cut = linterp(mass_enc - dm, mass_enc, radius_host(idx_cut),
-                        radius_host(idx_cut + 1), requested_mass_cut);
-        mass_cut_ref = requested_mass_cut;
-        found_mass_cut = true;
-        break;
-      }
-    }
-    if (!found_mass_cut) {
-      throw_athelas_error("Requested mass cut exceeds progenitor mass!");
-    }
+    r_cut = radius_at_tabulated_mass(requested_mass_cut * constants::M_sun,
+                                     "The requested mass cut");
   }
 
-  // --- Rebuild the mesh after making the mass cut. ---
+  // Report where the cut actually landed.
+  RadialProfile radial_profile(radius_star);
+  if (mass_cut != 0.0) {
+    const double rho_cut = radial_profile.evaluate(density_star, r_cut);
+    const double t_cut = radial_profile.evaluate(temperature_star, r_cut);
+    if (!(r_cut < rstar)) {
+      throw_athelas_error("The mass cut removes the entire star!");
+    }
+    std::println("# Progenitor mass cut: {:.4f} Msun at r = {:.6e} cm "
+                 "(rho = {:.4e} g/cm^3, T = {:.4e} K); {:.4f} Msun remains.",
+                 mass_cut, r_cut, rho_cut, t_cut,
+                 (mass_star.back() - (mass_cut * constants::M_sun)) /
+                     constants::M_sun);
+  }
+
+  // --- Rebuild the mesh! ---
   auto &xl = pin->param()->get_mutable_ref<double>("mesh.xl");
   auto &xr = pin->param()->get_mutable_ref<double>("mesh.xr");
   xl = r_cut;
   xr = rstar;
-  auto newgrid = Mesh(pin);
+
+  // Install the mass coordinate CoordinateProvider to the mesh
+  auto newgrid = Mesh(pin, mass_coordinate);
   *mesh = newgrid;
 
   auto r = mesh->nodal_grid();
+  const auto r_h =
+      Kokkos::create_mirror_view_and_copy(HostMemSpace(), mesh->nodal_grid());
+  const auto nodes_h =
+      Kokkos::create_mirror_view_and_copy(HostMemSpace(), mesh->nodes());
+  const auto weights_h =
+      Kokkos::create_mirror_view_and_copy(HostMemSpace(), mesh->weights());
+  std::vector<double> nodes(nNodes);
+  std::vector<double> weights(nNodes);
+  for (int q = 0; q < nNodes; ++q) {
+    nodes[q] = nodes_h(q);
+    weights[q] = weights_h(q);
+  }
 
-  // --- Interpolate density, pressure, temperature at nodes & interfaces. ---
-  athelas::par_for(
-      DEFAULT_FLAT_LOOP_PATTERN, "Pgen :: Supernova (1)", DevExecSpace(), ib.s,
-      ib.e, KOKKOS_LAMBDA(const int i) {
-        for (int q = 0; q < nNodes + 2; q++) {
+  auto derived_h = Kokkos::create_mirror_view_and_copy(HostMemSpace(), derived);
+  for (int i = ib.s; i <= ib.e; ++i) {
+    const double r_left = r_h(i, 0);
+    const double r_right = r_h(i, nNodes + 1);
+    // Match the source's spherical moments to the our DG quadrature.
+    auto density_projected = radial_profile.project_spherical(
+        r_left, r_right, nodes, [&](const double rq) {
+          return radial_profile.evaluate(density_star, rq);
+        });
+    auto pressure_projected = radial_profile.project_spherical(
+        r_left, r_right, nodes, [&](const double rq) {
+          return radial_profile.evaluate(pressure_star, rq);
+        });
+    auto temperature_projected = radial_profile.project_spherical(
+        r_left, r_right, nodes, [&](const double rq) {
+          return radial_profile.evaluate(temperature_star, rq);
+        });
 
-          const double r_athelas = r(i, q);
-          const int index_left =
-              std::min(find_closest_cell(radius_view, r_athelas, n_zones_prog),
-                       n_zones_prog - 2);
-          derived(i, q, idx_density) =
-              linterp(radius_view(index_left), radius_view(index_left + 1),
-                      density_view(index_left), density_view(index_left + 1),
-                      r_athelas);
-          derived(i, q, idx_pressure) =
-              linterp(radius_view(index_left), radius_view(index_left + 1),
-                      pressure_view(index_left), pressure_view(index_left + 1),
-                      r_athelas);
-          derived(i, q, idx_tgas) =
-              linterp(radius_view(index_left), radius_view(index_left + 1),
-                      temperature_view(index_left),
-                      temperature_view(index_left + 1), r_athelas);
-        }
-      });
+    constexpr double POSITIVE_FLOOR = 16.0 * std::numeric_limits<double>::min();
+    limit_positive_spherical(density_projected, r_left, r_right, nodes, weights,
+                             POSITIVE_FLOOR);
+    limit_positive_spherical(pressure_projected, r_left, r_right, nodes,
+                             weights, POSITIVE_FLOOR);
+    limit_positive_spherical(temperature_projected, r_left, r_right, nodes,
+                             weights, POSITIVE_FLOOR);
+
+    for (int q = 0; q < nNodes; ++q) {
+      derived_h(i, q + 1, idx_density) = density_projected[q];
+      derived_h(i, q + 1, idx_pressure) = pressure_projected[q];
+      derived_h(i, q + 1, idx_tgas) = temperature_projected[q];
+    }
+  }
+  Kokkos::deep_copy(derived, derived_h);
 
   // Phase 2: Everything else
   const auto &eos = mesh_state.eos();
@@ -272,7 +331,19 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
     throw_athelas_error("Error reading composition profile!");
   }
 
-  // check that the number of species in the profile matches the input deck
+  // Sanity checking compositional profile
+  if (comps_data->rows.size() != static_cast<size_t>(n_zones_prog + 2)) {
+    throw_athelas_error(
+        "The composition profile must contain two isotope metadata rows "
+        "followed by one row per hydro zone!");
+  }
+  for (const auto &row : comps_data->rows) {
+    if (row.size() != static_cast<size_t>(ncomps)) {
+      throw_athelas_error(
+          "Every composition profile row must match [composition.ncomps]!");
+    }
+  }
+
   const int num_columns_comps = static_cast<int>(comps_data->rows[0].size());
   if (num_columns_comps != ncomps) {
     throw_athelas_error(
@@ -283,57 +354,54 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
         std::to_string(ncomps) + " in the input deck!");
   }
 
-  // First, load the leading two rows containing isotope info.
-  // We also check for and store the species indices of Ni/Co/Fe 56
-  // Also grab, if present, index for neutrons. Grab max charge.
-  int max_charge = 0;
+  // First, load the leading two rows containing isotope info, and note which
+  // of neutrons and Ni/Co/Fe 56 are present. The species indexer is filled
+  // once, after the neutron swap below.
+  int ind_neut = -1;
   bool neut_present = false;
   bool ni56_present = false;
   bool co56_present = false;
   bool fe56_present = false;
   for (int e = 0; e < ncomps; ++e) {
-    auto data = io::get_column_by_index<int>(*comps_data, e);
-    species_h(e) = data[0];
-    neutron_number_h(e) = data[1];
-    inv_atomic_mass_h(e) = 1.0 / (data[0] + data[1]);
+    // Rows 0 and 1 hold Z and N.
+    const auto z = io::convert_field<int>(comps_data->rows[0][e], 0, e);
+    const auto n = io::convert_field<int>(comps_data->rows[1][e], 1, e);
+    species_h(e) = z;
+    neutron_number_h(e) = n;
+    if (z < 0 || n < 0 || z + n <= 0) {
+      throw_athelas_error(
+          "Composition isotope metadata require Z >= 0, N >= 0, and A > 0!");
+    }
+    inv_atomic_mass_h(e) = 1.0 / static_cast<double>(z + n);
 
     // We need to store the element index of Ni56, Co56, Fe56
     // in the species indexer. If you need to track other specific
     // species, this might be a good place to do it.
     if (species_h(e) == 0 && neutron_number_h(e) == 1) {
-      species_indexer->add("neut", e);
+      ind_neut = e;
       neut_present = true;
     }
     if (species_h(e) == 28 && neutron_number_h(e) == 28) {
-      species_indexer->add("ni56", e);
       ni56_present = true;
     }
     if (species_h(e) == 27 && neutron_number_h(e) == 29) {
-      species_indexer->add("co56", e);
       co56_present = true;
     }
     if (species_h(e) == 26 && neutron_number_h(e) == 30) {
-      species_indexer->add("fe56", e);
       fe56_present = true;
     }
-    if (e == ncomps - 1) {
-      max_charge = data[0];
-    }
   }
-  if (!ni56_present || !co56_present || !fe56_present) {
-    throw_athelas_error("All of Ni/Co/Fe 56 are required to be present in "
-                        "the composition profile!");
-  }
-  if (max_charge == 0) {
+  if (inject_ni && !ni56_present) {
     throw_athelas_error(
-        "Something weird possibly happening in supernova pgen -- max charge "
-        "of species thought to be 0. Crashing out.");
+        "Ni56 must be present when progenitor nickel injection is requested!");
   }
-
-  // TODO(astrobarker): should probably just make a host view directly.
-  AthelasArray2D<double> comps_star("progenitor composition", n_zones_prog,
-                                    ncomps);
-  auto comps_star_host = Kokkos::create_mirror_view(comps_star);
+  if (ni_heating_enabled && (!ni56_present || !co56_present || !fe56_present)) {
+    throw_athelas_error("All of Ni/Co/Fe 56 are required to be present in "
+                        "the composition profile when nickel heating is "
+                        "enabled!");
+  }
+  std::vector<std::vector<double>> composition_star(
+      ncomps, std::vector<double>(n_zones_prog, 0.0));
 
   // backwards loop ordering, but reduces loads
   for (int e = 0; e < ncomps; ++e) {
@@ -341,14 +409,33 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
     // loop over zones offset by 2 -- first two rows are isotope info.
     for (int i = 2; i < n_zones_prog + 2; ++i) {
       const size_t i_cell = i - 2;
-      comps_star_host(i_cell, e) = data[i];
+      const double value = data[i];
+      if (!std::isfinite(value) || value < 0.0) {
+        throw_athelas_error(
+            "Composition mass fractions must be finite and nonnegative!");
+      }
+      composition_star[e][i_cell] = value;
+    }
+  }
+
+  for (int i = 0; i < n_zones_prog; ++i) {
+    double sum = 0.0;
+    for (int e = 0; e < ncomps; ++e) {
+      sum += composition_star[e][i];
+    }
+    if (!std::isfinite(sum) || !(sum > 0.0)) {
+      throw_athelas_error(
+          "Every composition row must have a finite positive mass-fraction "
+          "sum!");
+    }
+    for (int e = 0; e < ncomps; ++e) {
+      composition_star[e][i] /= sum;
     }
   }
 
   // Now we make sure that if neutrons are in our composition data
   // then they are the first species.
   if (neut_present) {
-    const int ind_neut = species_indexer->get<int>("neut");
     if (ind_neut != 0) {
       species_h(ind_neut) = species_h(0);
       species_h(0) = 0; // Z
@@ -359,55 +446,157 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
 
       for (int i = 2; i < n_zones_prog + 2; ++i) {
         const size_t i_cell = i - 2;
-        double x_0 = comps_star_host(i_cell, 0);
-        comps_star_host(i_cell, 0) = comps_star_host(i_cell, ind_neut);
-        comps_star_host(i_cell, ind_neut) = x_0;
+        std::swap(composition_star[0][i_cell],
+                  composition_star[ind_neut][i_cell]);
       }
     }
   }
+  // Record the tracked indices, after the optional neutron swap.
+  for (int e = 0; e < ncomps; ++e) {
+    if (species_h(e) == 0 && neutron_number_h(e) == 1) {
+      species_indexer->add("neut", e);
+    } else if (species_h(e) == 28 && neutron_number_h(e) == 28) {
+      species_indexer->add("ni56", e);
+    } else if (species_h(e) == 27 && neutron_number_h(e) == 29) {
+      species_indexer->add("co56", e);
+    } else if (species_h(e) == 26 && neutron_number_h(e) == 30) {
+      species_indexer->add("fe56", e);
+    }
+  }
 
-  // Handle Ni56 injection
+  int ind_ni = -1;
+  int ind_co = -1;
+  double r_ni_boundary = r_cut;
+  double injected_ni_fraction = 0.0;
   if (inject_ni) {
-    const int ind_ni = species_indexer->get<int>("ni56");
-    int ncells_spread = 0;
-    double mass_enc = 0.0;
-    for (int i = 0; i < n_zones_prog - 1; ++i) {
-      mass_enc += constants::FOURPI * density_host(i) * radius_host(i) *
-                  radius_host(i) * (radius_host(i + 1) - radius_host(i)) /
-                  constants::M_sun;
-      if (mass_enc > ni_injection_bndry) {
-        break;
-      }
-      ncells_spread++;
+    ind_ni = species_indexer->get<int>("ni56");
+    if (species_indexer->contains("co56")) {
+      ind_co = species_indexer->get<int>("co56");
     }
-
-    for (int i = 2; i < n_zones_prog + 2; ++i) {
-      const int i_cell = i - 2;
-      if (i_cell <= ncells_spread) {
-        comps_star_host(i_cell, ind_ni) =
-            ni_injection_mass / (ni_injection_bndry - mass_cut);
-      } else {
-        // Should we just set it to 0.0? Will cause problems if ever we
-        // do ionization of ni56.
-        comps_star_host(i_cell, ind_ni) = math::utils::small();
-      }
-    }
+    // The inner edge of the material, in solar masses. Without a mass cut the
+    // profile is already cut, and it starts at its first mass.
+    const double inner_mass =
+        (mass_cut != 0.0) ? mass_cut : mass_star.front() / constants::M_sun;
+    athelas_requires(ni_injection_bndry > inner_mass,
+                     "The nickel injection boundary must lie outside the "
+                     "inner edge of the profile!");
+    const double injection_region_mass = ni_injection_bndry - inner_mass;
+    athelas_requires(
+        ni_injection_mass <= injection_region_mass,
+        "The prescribed nickel mass cannot exceed the injection-region mass!");
+    injected_ni_fraction = ni_injection_mass / injection_region_mass;
+    r_ni_boundary = radius_at_tabulated_mass(
+        ni_injection_bndry * constants::M_sun, "The nickel injection boundary");
   }
 
-  // --- Interpolate mass fractions onto our mesh. ---
-  // TODO(astrobarker): this can be device side.
+  std::vector<double> composition_knots = radius_star;
+  if (inject_ni && r_ni_boundary > radius_star.front() &&
+      r_ni_boundary < radius_star.back()) {
+    composition_knots.push_back(r_ni_boundary);
+    std::ranges::sort(composition_knots);
+    composition_knots.erase(
+        std::unique(composition_knots.begin(), composition_knots.end()),
+        composition_knots.end());
+  }
+  const RadialProfile composition_profile(std::move(composition_knots));
+
+  // With nickel injection, the injected 56Ni is the only radioactive
+  // material. The progenitor's 56Ni and 56Co are removed everywhere: in a
+  // pre-collapse model they are NSE/QSE abundances of the silicon shell,
+  // which the shock burns again, so the ejecta contain no 56Co at t = 0.
+  // The other species are rescaled to fill the remainder.
+  const auto source_fraction = [&](const int species_index, const double rq) {
+    const double original =
+        radial_profile.evaluate(composition_star[species_index], rq);
+    if (!inject_ni) {
+      return original;
+    }
+
+    const double original_ni =
+        radial_profile.evaluate(composition_star[ind_ni], rq);
+    const double original_co =
+        (ind_co >= 0) ? radial_profile.evaluate(composition_star[ind_co], rq)
+                      : 0.0;
+    const bool inside_injection = rq <= r_ni_boundary;
+    const double target_ni = inside_injection ? injected_ni_fraction : 0.0;
+    if (species_index == ind_ni) {
+      return target_ni;
+    }
+    if (species_index == ind_co) {
+      return 0.0;
+    }
+    const double non_radioactive = 1.0 - original_ni - original_co;
+    if (!(non_radioactive > 0.0)) {
+      if (target_ni == 1.0) {
+        return 0.0;
+      }
+      throw_athelas_error("Cannot replace nickel and cobalt in a pure "
+                          "Ni/Co progenitor composition!");
+    }
+    return original * (1.0 - target_ni) / non_radioactive;
+  };
+
+  // Project rho X_k against the same spherical measure as the density, so
+  // each species' mass is conserved by the remap.
+  // The dominant species gets reconstuted and absorbs any error.
   auto mass_fractions_h =
       Kokkos::create_mirror_view(mesh_state.mass_fractions("evolved"));
-  auto r_h = Kokkos::create_mirror_view(r);
+  int n_closure_rescaled = 0;
+  double worst_closure_overshoot = 0.0;
   for (int i = ib.s; i <= ib.e; ++i) {
+    const double r_left = r_h(i, 0);
+    const double r_right = r_h(i, nNodes + 1);
+    std::vector<std::vector<double>> partial_density(
+        ncomps, std::vector<double>(nNodes, 0.0));
+    std::vector<double> species_mass(ncomps, 0.0);
     for (int e = 0; e < ncomps; ++e) {
-      // loop over nodes on an element, interpolate to nodal positions
+      partial_density[e] = composition_profile.project_spherical(
+          r_left, r_right, nodes, [&](const double rq) {
+            return radial_profile.evaluate(density_star, rq) *
+                   source_fraction(e, rq);
+          });
       for (int q = 0; q < nNodes; ++q) {
         const double rq = r_h(i, q + 1);
-        const int idx = find_closest_cell(radius_host, rq, n_zones_prog);
-        mass_fractions_h(i, q, e) =
-            linterp(radius_host(idx), radius_host(idx + 1),
-                    comps_star_host(idx, e), comps_star_host(idx + 1, e), rq);
+        species_mass[e] +=
+            weights[q] * (r_right - r_left) * rq * rq * partial_density[e][q];
+      }
+    }
+
+    const int closure_species = static_cast<int>(
+        std::max_element(species_mass.begin(), species_mass.end()) -
+        species_mass.begin());
+    for (int q = 0; q < nNodes; ++q) {
+      const double rho_q = derived_h(i, q + 1, idx_density);
+      // A high-order projection of a steep composition interface can
+      // undershoot, so clamp before closing.
+      double other_partial_density = 0.0;
+      for (int e = 0; e < ncomps; ++e) {
+        if (e != closure_species) {
+          partial_density[e][q] = std::max(0.0, partial_density[e][q]);
+          other_partial_density += partial_density[e][q];
+        }
+      }
+
+      const double residual = rho_q - other_partial_density;
+      if (residual >= 0.0) {
+        partial_density[closure_species][q] = residual;
+      } else {
+        // Zero the species and rescale the rest to sum to rho, which
+        // keeps the node on the simplex at the cost of the projected masses.
+        partial_density[closure_species][q] = 0.0;
+        ++n_closure_rescaled;
+        worst_closure_overshoot =
+            std::max(worst_closure_overshoot, -residual / rho_q);
+        const double rescale = rho_q / other_partial_density;
+        for (int e = 0; e < ncomps; ++e) {
+          if (e != closure_species) {
+            partial_density[e][q] *= rescale;
+          }
+        }
+      }
+
+      for (int e = 0; e < ncomps; ++e) {
+        mass_fractions_h(i, q, e) = partial_density[e][q] / rho_q;
       }
     }
   }
@@ -419,97 +608,89 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
 
   std::shared_ptr<atom::IonizationState> ionization_state =
       std::make_shared<atom::IonizationState>(
-          mesh->n_elements() + 2, nNodes, ncomps, max_charge + 1, saha_ncomps,
-          fn_ionization, fn_deg,
-          pin->param()->get<std::string>("ionization.solver"));
+          mesh->n_elements() + 2, nNodes, species, neutron_number, saha_charge,
+          saha_atomic_mass, fn_ionization, fn_deg);
 
-  // If we want to default the ionization fractions to anything other
-  // than 0, we can do it below. i.e., for species that we are not doing
-  // Saha solves, what is their default ionization state?
-  // This can probably be removed. (Zbar must be initialized)
-  auto ionization_states = ionization_state->ionization_fractions();
-  auto zbar = ionization_state->zbar();
-  athelas::par_for(
-      DEFAULT_FLAT_LOOP_PATTERN, "Pgen :: Supernova :: Default Ionization",
-      DevExecSpace(), ib.s - 1, ib.e + 1, KOKKOS_LAMBDA(const int i) {
-        for (int q = 0; q < nNodes + 2; ++q) {
-          for (int elem = 0; elem < ncomps; ++elem) {
-            const int Z = charges(elem);
-            if (Z == 0) {
-              continue;
-            }
-
-            ionization_states(i, q, elem, Z) = 1.0;
-            zbar(i, q, elem) = Z;
-          }
-        }
-      });
-
-  // Renormalize mass fractions. We try to enforce nodal conservation.
-  // I compute the sum of all mass fractions on every nodal location
-  // and then use it to renormalize the cell average of each species.
-  // We demand that the mass fractions of ni56 remain unchanged. The
-  // normalization factor is (1 - X_Ni) / (Sum_X - X_Ni) and applied
-  // to all species except Ni56.
-  const int ind_ni = species_indexer->get<int>("ni56");
-  athelas::par_for(
-      DEFAULT_FLAT_LOOP_PATTERN,
-      "Pgen :: Supernova :: Renormalize mass fractions", DevExecSpace(), ib.s,
-      ib.e, 0, nNodes - 1, KOKKOS_LAMBDA(const int i, const int q) {
-        double sum_x = 0.0;
-        for (int e = 0; e < ncomps; ++e) {
-          const double x_q = mass_fractions(i, q, e);
-          sum_x += x_q;
-        }
-
-        // Normalize all species except Ni56
-        const double x_ni = mass_fractions(i, q, ind_ni);
-        for (int e = 0; e < ncomps; ++e) {
-          if (e != ind_ni) {
-            mass_fractions(i, q, e) *= (1.0 - x_ni) / (sum_x - x_ni);
-          }
-        }
-      });
+  if (n_closure_rescaled > 0) {
+    std::println(
+        "# Progenitor composition: rescale fired at {} of {} nodes; "
+        "worst overshoot {:.3e} of rho. The projected species masses are not "
+        "conserved at those nodes.",
+        n_closure_rescaled, (ib.e - ib.s + 1) * nNodes,
+        worst_closure_overshoot);
+  }
 
   mesh_state.setup_composition(comps);
   mesh_state.setup_ionization(ionization_state);
 
-  // Set the specific volume
-  athelas::par_for(
-      DEFAULT_FLAT_LOOP_PATTERN, "Pgen :: Supernova :: Tau", DevExecSpace(),
-      ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
-        for (int q = 0; q < nNodes; ++q) {
-          evolved(i, q, idx_tau) = 1.0 / derived(i, q + 1, idx_density);
-        }
-      });
+  auto evolved_h = Kokkos::create_mirror_view_and_copy(HostMemSpace(), evolved);
+  for (int i = ib.s; i <= ib.e; ++i) {
+    const double r_left = r_h(i, 0);
+    const double r_right = r_h(i, nNodes + 1);
+    auto velocity_projected = radial_profile.project_spherical(
+        r_left, r_right, nodes, [&](const double rq) {
+          return radial_profile.evaluate(velocity_star, rq);
+        });
+    for (int q = 0; q < nNodes; ++q) {
+      evolved_h(i, q, idx_tau) = 1.0 / derived_h(i, q + 1, idx_density);
+      evolved_h(i, q, idx_vel) = velocity_projected[q];
+    }
+  }
+  Kokkos::deep_copy(evolved, evolved_h);
 
-  // Finally, interpolate the remaining radhydro variables.
+  // Finally, initialize the remaining radhydro variables.
   // For the fluid energy we use the progenitor pressure and invert
   // the eos to get a specific internal energy. This helps maintain
   // any pressure based structure. We do the radiation energy at the end,
   // once we have recomputed the gas temperature
-  athelas::par_for(
-      DEFAULT_FLAT_LOOP_PATTERN, "Pgen :: Supernova :: Velocity",
-      DevExecSpace(), ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
-        for (int q = 0; q < nNodes; ++q) {
-          const double rq = r(i, q + 1);
-          const int idx = find_closest_cell(radius_view, rq, n_zones_prog);
-          evolved(i, q, idx_vel) =
-              linterp(radius_view(idx), radius_view(idx + 1),
-                      velocity_view(idx), velocity_view(idx + 1), rq);
-        }
-      });
-
   // We go ahead and form the basis here now that the mesh is constructed.
   // I don't particularly like this pattern, but as it stands the basis is
   // needed in the Saha solves to come.
   mesh->compute_mass_measure(evolved);
+
+  // If boxcar smoothing is enabled, do it here.
+  auto sd0 = mesh_state(0);
+  if (pin->param()->get<bool>("boxcar.enabled")) {
+    composition::mixing::boxcar_mix(
+        sd0, *mesh, pin->param()->get<double>("boxcar.delta_m"),
+        pin->param()->get<int>("boxcar.passes"),
+        pin->param()->get<bool>("boxcar.renormalize_totals"),
+        composition::mixing::parse_boxcar_method(
+            pin->param()->get<std::string>("boxcar.method")));
+  }
+
+  const auto cell_mass_h =
+      Kokkos::create_mirror_view_and_copy(HostMemSpace(), mesh->mass());
+  // Ejecta mass three ways:
+  //   grid               the cell masses of the remapped state
+  //   integrated source  the piecewise-linear source density integrated in r
+  //   tabulated          the profile's own enclosed-mass column
+  double grid_ejecta_mass = 0.0;
+  for (int i = ib.s; i <= ib.e; ++i) {
+    grid_ejecta_mass += constants::FOURPI * cell_mass_h(i);
+  }
+  const double integrated_ejecta_mass =
+      radial_profile.spherical_mass(density_star, r_cut, rstar);
+  const double tabulated_mass_cut =
+      (mass_cut != 0.0) ? mass_cut * constants::M_sun : mass_star.front();
+  const double tabulated_ejecta_mass = mass_star.back() - tabulated_mass_cut;
+  std::println("# Progenitor remap: r_cut={:.9e} cm, ejecta [Msun]: "
+               "grid={:.12e}, integrated source={:.12e}, tabulated={:.12e}",
+               r_cut, grid_ejecta_mass / constants::M_sun,
+               integrated_ejecta_mass / constants::M_sun,
+               tabulated_ejecta_mass / constants::M_sun);
+
+  if (inject_ni) {
+    std::println("# Progenitor remap: Ni56={:.12e} Msun through m={:.12e} Msun",
+                 ni_injection_mass, ni_injection_bndry);
+  }
+
   auto basis_tmp = std::make_unique<basis::NodalBasis>(
       derived, mesh, nNodes, pin->param()->get<int>("mesh.nx"));
   mesh_state.setup_basis(std::move(basis_tmp));
 
-  // There is one subtelty that must be taken care of:
-  // We have interpolated pressure, density, temperature etc onto element
+  // There is one subtlety that must be taken care of:
+  // We have projected pressure, density, temperature etc onto element
   // interfaces. Those values are not guaranteed to be consistent with the
   // basis representation. Imagine a first order element: the interface values
   // on the element must equal the cell center value. This must be enforced
@@ -535,23 +716,17 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
       });
 
   // Compute necessary terms for using the Paczynski eos
-  auto sd0 = mesh_state(0);
-  bel::limit_mass_fractions(sd0, *mesh);
+  bel::limit_mass_fractions(sd0.mass_fractions("evolved"),
+                            bel::LimiterContext::from(sd0));
   atom::fill_derived_comps(sd0, mesh);
 
   // Perform an eos inversion using the progenitor pressure for
   // the updated temperature. It is coupled to a Saha solver for the
   // ionization state.
-  if (ionization_state->solver() == atom::SahaSolver::Linear) {
-    atom::compute_temperature_with_saha<eos::EOSInversion::Pressure,
-                                        atom::SahaSolver::Linear>(sd0, *mesh);
-  }
-  if (ionization_state->solver() == atom::SahaSolver::Log) {
-    atom::compute_temperature_with_saha<eos::EOSInversion::Pressure,
-                                        atom::SahaSolver::Log>(sd0, *mesh);
-  }
+  atom::compute_temperature_with_saha<eos::EOSInversion::Pressure>(sd0, *mesh);
 
   auto number_density = comps->number_density();
+  auto free_ye = ionization_state->free_ye();
   auto ybar = ionization_state->ybar();
   auto e_ion_corr = ionization_state->e_ion_corr();
   auto sigma1 = ionization_state->sigma1();
@@ -564,14 +739,15 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
           const double temperature_q = derived(i, q + 1, idx_tgas);
           const double vel = evolved(i, q, idx_vel);
           eos::EOSLambda lambda;
-          lambda.data[0] = number_density(i, q + 1);
-          lambda.data[1] = ye(i, q + 1);
-          lambda.data[2] = ybar(i, q + 1);
-          lambda.data[3] = sigma1(i, q + 1);
-          lambda.data[4] = sigma2(i, q + 1);
-          lambda.data[5] = sigma3(i, q + 1);
-          lambda.data[6] = e_ion_corr(i, q + 1);
-          lambda.data[7] = temperature_q;
+          namespace lam = eos::paczynski_lambda;
+          lambda.data[lam::number_density] = number_density(i, q + 1);
+          lambda.data[lam::free_ye] = free_ye(i, q + 1);
+          lambda.data[lam::ybar] = ybar(i, q + 1);
+          lambda.data[lam::sigma1] = sigma1(i, q + 1);
+          lambda.data[lam::sigma2] = sigma2(i, q + 1);
+          lambda.data[lam::sigma3] = sigma3(i, q + 1);
+          lambda.data[lam::e_ion_corr] = e_ion_corr(i, q + 1);
+          lambda.data[eos::EOS_LAMBDA_TEMPERATURE] = temperature_q;
           evolved(i, q, idx_ener) = eos::sie_from_density_temperature(
                                         eos, 1.0 / evolved(i, q, idx_tau),
                                         temperature_q, lambda.ptr()) +

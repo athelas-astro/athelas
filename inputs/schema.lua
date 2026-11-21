@@ -64,10 +64,27 @@ schema.mesh = {
     required = true,
     doc = "Right boundary of the domain. Must be > xl.",
   },
-  grid_type = {
+  type = {
     type = "string",
     required = true,
-    doc = "Grid spacing type. Options: 'uniform', 'logarithmic'.",
+    doc = "How the domain is subdivided. Options: 'uniform', 'logarithmic', 'tanh'. Orthogonal to variable: any type may be applied to any variable.",
+  },
+  variable = {
+    type = "string",
+    default = "radius",
+    doc = "Which monotone quantity the grid faces are placed in. Options: 'radius', 'mass'. Any value other than 'radius' requires a problem generator that installs a coordinate provider.",
+  },
+  tanh = {
+    inner = {
+      type = "double",
+      default = 0.0,
+      doc = "Tanh grading strength toward the inner boundary. 0 disables.",
+    },
+    outer = {
+      type = "double",
+      default = 0.0,
+      doc = "Tanh grading strength toward the outer boundary. 0 disables.",
+    },
   },
 }
 
@@ -138,6 +155,26 @@ schema.time = {
     required = true,
     doc = "Time integration method. E.g. 'IMEX_SSPRK11', 'IMEX_ARK32_ESDIRK'.",
   },
+  max_step_retries = {
+    type = "int",
+    default = 6,
+    doc = "Maximum number of times a step whose implicit solve fails at any stage is rejected and retried at a smaller dt before the run aborts. 0 disables retries. Must be >= 0.",
+  },
+  rejection_cap_factor = {
+    type = "double",
+    default = 0.8,
+    doc = "After a rejected step at dt_fail, later steps are capped at this fraction of dt_fail. The cap relaxes by rejection_cap_relax per accepted step. Must be in (0, 1]; 1 disables the cap.",
+  },
+  rejection_cap_relax = {
+    type = "double",
+    default = 1.01,
+    doc = "Factor by which the rejection cap on dt grows after each accepted step. Must be >= 1.",
+  },
+  step_retry_factor = {
+    type = "double",
+    default = 0.5,
+    doc = "Factor applied to dt on each step retry. The retry dt is also capped at rejection_cap_factor times the failed dt, so dt shrinks by the smaller of the two factors. Must be in (0, 1).",
+  },
 }
 
 -- -------------------------
@@ -154,6 +191,11 @@ schema.eos = {
     default = 1.4,
     doc = "Adiabatic index. Default: 1.4.",
   },
+  temperature_floor = {
+    type = "double",
+    default = 500.0,
+    doc = "Lower end of the Paczynski EOS temperature domain [K]. Must be > 0. Default: 500.",
+  },
   k = {
     type = "double",
     required = { when = "eos.type", equals = "polytropic" },
@@ -167,62 +209,134 @@ schema.eos = {
 }
 
 -- -------------------------
--- fluid
+-- limiter
 -- -------------------------
-schema.fluid = {
-  limiter = {
-    enabled = {
-      type = "bool",
-      default = true,
-      doc = "Enable slope limiter for fluid.",
-    },
-    type = {
+schema.limiter = {
+  slope = {
+    method = {
       type = "string",
       default = "minmod",
-      doc = "Limiter type. Options: 'minmod', 'moment', 'weno [experimental]'.",
-    },
-    b_tvd = {
-      type = "double",
-      default = 1.0,
-      doc = "TVD parameter b. Used with minmod limiter.",
-    },
-    m_tvb = {
-      type = "double",
-      default = 0.0,
-      doc = "TVB parameter M. Used with minmod limiter.",
-    },
-    tci_opt = {
-      type = "bool",
-      default = false,
-      doc = "Enable troubled-cell indicator.",
-    },
-    tci_val = {
-      type = "double",
-      required = { when = "fluid.limiter.tci_opt", is_true = true },
-      doc = "Troubled-cell indicator threshold.",
+      options = { "minmod", "moment", "weno" },
+      doc = "Slope limiter method. Options: 'minmod', 'moment', 'weno' (experimental).",
     },
     characteristic = {
       type = "bool",
       default = false,
-      doc = "Enable characteristic limiting.",
+      doc = "Limit the active system in characteristic variables.",
     },
-    gamma_i = {
-      type = "double",
-      required = { when = "fluid.limiter.type", equals = "weno" },
-      doc = "WENO central weight. Required for WENO limiter.",
+    fluid = {
+      enabled = {
+        type = "bool",
+        default = true,
+        doc = "Include the fluid variables in slope limiting.",
+      },
     },
-    gamma_l = {
-      type = "double",
-      doc = "WENO left weight. Inferred from gamma_i if omitted.",
+    radiation = {
+      enabled = {
+        type = "bool",
+        default = true,
+        doc = "Include the radiation variables in slope limiting when radiation physics is active.",
+      },
     },
-    gamma_r = {
-      type = "double",
-      doc = "WENO right weight. Inferred from gamma_i if omitted.",
+    troubled_cell = {
+      enabled = {
+        type = "bool",
+        default = false,
+        doc = "Enable one shared troubled-cell mask for the active slope-limiter system.",
+      },
+      method = {
+        type = "string",
+        default = "fu_shu",
+        options = { "fu_shu" },
+        doc = "Troubled-cell method. The supported value is 'fu_shu'.",
+      },
+      threshold = {
+        type = "double",
+        default = 0.05,
+        doc = "Fu-Shu troubled-cell threshold.",
+      },
     },
-    weno_r = {
-      type = "double",
-      default = 2.0,
-      doc = "WENO smoothness exponent. Must be > 0.",
+    minmod = {
+      b_tvd = {
+        type = "double",
+        default = 1.0,
+        doc = "Minmod TVD parameter b.",
+      },
+      m_tvb = {
+        type = "double",
+        default = 0.0,
+        doc = "Minmod TVB parameter M.",
+      },
+    },
+    moment = {
+      b_tvd = {
+        type = "double",
+        default = 1.0,
+        doc = "Moment-limiter TVD parameter b.",
+      },
+      m_tvb = {
+        type = "double",
+        default = 0.0,
+        doc = "Moment-limiter TVB parameter M.",
+      },
+    },
+    weno = {
+      gamma_i = {
+        type = "double",
+        default = 0.998,
+        doc = "WENO central weight.",
+      },
+      gamma_l = {
+        type = "double",
+        default = 0.001,
+        doc = "WENO left weight.",
+      },
+      gamma_r = {
+        type = "double",
+        default = 0.001,
+        doc = "WENO right weight.",
+      },
+      exponent = {
+        type = "double",
+        default = 2.0,
+        doc = "WENO smoothness exponent.",
+      },
+    },
+  },
+  bound = {
+    fluid = {
+      enabled = {
+        type = "bool",
+        default = true,
+        doc = "Enable fluid Zhang-Shu bound enforcement.",
+      },
+      specific_volume_floor = {
+        type = "double",
+        default = 1.0e-30,
+        doc = "Minimum specific volume.",
+      },
+      specific_internal_energy_margin = {
+        type = "double",
+        default = 0.0,
+        doc = "Nonnegative margin added to the EOS minimum specific internal energy.",
+      },
+    },
+    radiation = {
+      enabled = {
+        type = "bool",
+        default = true,
+        doc = "Enable radiation Zhang-Shu bound enforcement when radiation physics is active.",
+      },
+      specific_energy_floor = {
+        type = "double",
+        default = 1.0e-13,
+        doc = "Minimum specific radiation energy.",
+      },
+      flux_factor_max = {
+        type = "double",
+        default = 1.0 - 1.0e-6,
+        doc = "Maximum radiation flux factor. Must be in (0, 1).",
+      },
     },
   },
 }
@@ -236,16 +350,42 @@ schema.radiation = {
     required = { when = "physics.radiation", is_true = true },
     doc = "Spatial discretization of the transport term. Options: 'implicit' or 'explicit'.",
   },
-  ap_coefficient = {
+  model = {
+    type = "string",
+    default = "m1",
+    options = { "m1", "m1_sipg" },
+    doc = "Radiation transport model. 'm1' uses the pure M1 operator. 'm1_sipg' (the hybrid M1-SIPG model) requires radiation.discretization = 'implicit'; it fades the M1 nonequilibrium energy flux by the thick weight theta and supplies the diffusion limit with a complete SIPG operator.",
+  },
+  thick_flux_limiter = {
+    type = "bool",
+    default = true,
+    doc = "Thick-limit flux limiter for radiation.model = 'm1_sipg'.",
+  },
+  llf_damping_coefficient = {
     type = "double",
     default = 0.0,
-    doc = "Coefficient C in the AP LLF damping factor 1 / (1 + C tau). C = 0 recovers standard LLF (no damping); C > 0 enables the optical-depth correction. Must be >= 0.",
+    doc = "Coefficient C in the LLF damping factor 1 / (1 + C tau). Implicit transport requires C = 0.",
+  },
+  sipg_thick_exponent = {
+    type = "int",
+    default = 2,
+    doc = "Exponent m in the SIPG thick weight theta = tau^m / (1 + tau^m). Must be >= 2.",
+  },
+  sipg_penalty = {
+    type = "double",
+    default = 1.0,
+    doc = "Penalty constant C_pen in the SIPG interior penalty. Must be > 0.",
   },
   timestep = {
     max_fractional_change_e = {
       type = "double",
       required = { when = "radiation.discretization", equals = "implicit" },
-      doc = "Maximum allowed fractional change in radiation energy. Timestep control for implicit transport.",
+      doc = "Maximum allowed fractional change in cell-average radiation energy. Timestep control for implicit transport.",
+    },
+    max_fractional_change_e_mode = {
+      type = "double",
+      default = 0.2,
+      doc = "Maximum allowed change in the nonconstant radiation-energy polynomial, normalized by the cell-average energy scale.",
     },
     energy_change_scale = {
       type = "double",
@@ -259,75 +399,88 @@ schema.radiation = {
     },
   },
   newton = {
-    max_iter = {
+    report_statistics = {
+      type = "bool",
+      default = false,
+      doc = "Print inner Newton and outer Picard diagnostics to stderr.",
+    },
+    check_jacobian = {
+      type = "bool",
+      default = false,
+      doc = "Run and print the finite-difference Jacobian diagnostic. This adds residual evaluations and is not suitable for production runs.",
+    },
+    p0_max_resolves = {
       type = "int",
-      default = 10,
-      doc = "Maximum Newton iterations for implicit transport solve.",
+      default = 4,
+      doc = "Maximum re-solves of one implicit stage with order reduction. 0 disables order reduction.",
     },
-    tol = {
-      type = "double",
-      default = 1.0e-8,
-      doc = "Convergence tolerance for implicit transport Newton iteration.",
+    p0_lifetime = {
+      type = "int",
+      default = 32,
+      doc = "Number of implicit stages that a cell stays P0 after order reduction. A cell flagged again after its flag expires is reduced again.",
     },
-    atol = {
-      type = "double",
-      default = 0.0,
-      doc = "Absolute residual tolerance for the implicit transport Newton iteration. Accepts the solve when the residual norm falls below this value regardless of relative reduction. 0 disables.",
+    outer = {
+      max_iter = {
+        type = "int",
+        default = 16,
+        doc = "Maximum outer Picard iterations.",
+      },
+      rtol = {
+        type = "double",
+        default = 5.0e-3,
+        doc = "Tolerance for the largest scaled full residual.",
+      },
+      atol = {
+        type = "double",
+        default = 0.0,
+        doc = "Absolute scaled residual tolerance added to outer.rtol.",
+      },
     },
-  },
-  limiter = {
-    enabled = {
-      type = "bool",
-      default = true,
-      doc = "Enable slope limiter for radiation.",
-    },
-    type = {
-      type = "string",
-      default = "minmod",
-      doc = "Limiter type. Options: 'minmod', 'moment', 'weno [experimental]'.",
-    },
-    b_tvd = {
-      type = "double",
-      default = 1.0,
-      doc = "TVD parameter b. Used with minmod limiter.",
-    },
-    m_tvb = {
-      type = "double",
-      default = 0.0,
-      doc = "TVB parameter M. Used with minmod limiter.",
-    },
-    tci_opt = {
-      type = "bool",
-      default = false,
-      doc = "Enable troubled-cell indicator.",
-    },
-    tci_val = {
-      type = "double",
-      required = { when = "radiation.limiter.tci_opt", is_true = true },
-      doc = "Troubled-cell indicator threshold.",
-    },
-    characteristic = {
-      type = "bool",
-      default = false,
-      doc = "Enable characteristic limiting. Currently unsupported for radiation.",
-    },
-    gamma_i = {
-      type = "double",
-      required = { when = "radiation.limiter.type", equals = "weno" },
-      doc = "WENO central weight. Required for WENO limiter.",
-    },
-    gamma_l = {
-      type = "double",
-      doc = "WENO left weight. Inferred from gamma_i if omitted.",
-    },
-    gamma_r = {
-      type = "double",
-      doc = "WENO right weight. Inferred from gamma_i if omitted.",
-    },
-    weno_r = {
-      type = "double",
-      default = 2.0,
-      doc = "WENO smoothness exponent. Must be > 0.",
+    inner = {
+      max_iter = {
+        type = "int",
+        default = 16,
+        doc = "Maximum inner Newton iterations for each outer Picard iteration.",
+      },
+      rtol = {
+        type = "double",
+        default = 1.0e-6,
+        doc = "Minimum relative tolerance for the scaled residual for the inner Newton Raphson.",
+      },
+      rtol_max = {
+        type = "double",
+        doc = "Initial and maximum inner relative tolerance. If omitted, it equals rtol and disables adaptive forcing. Must be greater than or equal to rtol and less than 1.",
+      },
+      forcing_factor = {
+        type = "double",
+        default = 0.5,
+        doc = "Factor that converts the refreshed outer residual into the next inner relative tolerance. The result is limited to [rtol, rtol_max]. Must be in (0, 1).",
+      },
+      atol = {
+        type = "double",
+        default = 0.0,
+        doc = "Absolute scaled RMS residual tolerance added to inner.rtol.",
+      },
+      step_tol = {
+        type = "double",
+        default = 1.0e-12,
+        doc = "Stagnation limit: the inner solve also stops when the scaled RMS predicted physical correction is below this value. Set it near rounding level.",
+      },
+      max_line_search = {
+        type = "int",
+        default = 18,
+        doc = "Maximum Armijo backtracking trials per Newton iteration. Each trial halves the step. Must be in [1, 32].",
+      },
+      armijo = {
+        type = "double",
+        default = 1.0e-4,
+        doc = "Armijo sufficient-decrease coefficient for the scaled residual merit. Must be in (0, 0.5).",
+      },
+      fraction_to_boundary = {
+        type = "double",
+        default = 0.99,
+        doc = "Fraction of the distance to a realizability bound (flux factor, energy floor, temperature floor) that one Newton step may cover. Must be in (0, 1).",
+      },
     },
   },
 }
@@ -355,6 +508,16 @@ schema.bc = {
       type = "number",
       doc = "Prescribed pressure at an outer surface boundary. Defaults to zero.",
     },
+    surface_ghost_extrapolate = {
+      type = "bool",
+      default = false,
+      doc = "At a surface boundary, fill the fluid ghost cell by extrapolating the interior gradient (tau, v, internal energy). Default: false.",
+    },
+    surface_rarefaction = {
+      type = "bool",
+      default = false,
+      doc = "At a surface boundary, move the face at the acoustic rarefaction velocity v + (p - p_surface) / (rho c) instead of the trace velocity. Default: false.",
+    },
   },
   radiation = {
     bc_i = {
@@ -365,12 +528,17 @@ schema.bc = {
     bc_o = {
       type = "string",
       required = { when = "physics.radiation", is_true = true },
-      doc = "Outer radiation boundary condition. Options: 'reflecting', 'interior', 'free_streaming', 'periodic'. 'interior' uses the interior-state physical flux, analogous to fluid outflow but not a no-incoming-characteristics condition.",
+      doc = "Outer radiation boundary condition. Options: 'reflecting', 'interior', 'free_streaming', 'marshak', 'periodic'. 'interior' uses the interior-state physical flux, analogous to fluid outflow but not a no-incoming-characteristics condition.",
     },
     marshak_incoming_energy_i = {
       type = "number",
       required = { when = "bc.radiation.bc_i", equals = "marshak" },
-      doc = "Incoming volumetric radiation energy for an inner Marshak boundary.",
+      doc = "Energy density a T^4 of the isotropic bath outside an inner Marshak boundary. The bath sends the incoming partial flux c E / 4 into the domain. The boundary flux sets the incoming M1 characteristic from this condition and keeps the outgoing characteristic of the interior.",
+    },
+    marshak_incoming_energy_o = {
+      type = "number",
+      required = { when = "bc.radiation.bc_o", equals = "marshak" },
+      doc = "Energy density a T^4 of the isotropic bath outside an outer Marshak boundary. See marshak_incoming_energy_i.",
     },
   },
 }
@@ -447,8 +615,52 @@ schema.diagnostics = {
     enabled = {
       type = "bool",
       default = false,
-      doc = "Enable shock history tracking using the strongest velocity compression.",
+      doc = "Enable shock history tracking: the innermost and the outermost velocity compression at least min_strength.",
     },
+    min_strength = {
+      type = "double",
+      default = 0.1,
+      doc = "Smallest shock strength the tracker reports: the velocity compression across a face or a cell, in units of the local sound speed. Must be > 0.",
+    },
+  },
+  outer_luminosity = {
+    enabled = {
+      type = "bool",
+      default = false,
+      doc = "Write the cell-average luminosity of the outermost cell to the history output. Requires physics.radiation = true and mesh.geometry = 'spherical'.",
+    },
+  },
+}
+
+-- -------------------------
+-- boxcar
+-- -------------------------
+schema.boxcar = {
+  enabled = {
+    type = "bool",
+    default = false,
+    doc = "Enable boxcar composition smoothing. Requires physics.composition = true.",
+  },
+  delta_m = {
+    type = "double",
+    required = { when = "boxcar.enabled", is_true = true },
+    doc = "Full width of the boxcar window. Must be > 0.",
+  },
+  method = {
+    type = "string",
+    default = "centered",
+    options = { "centered", "sweep" },
+    doc = "Boxcar algorithm.",
+  },
+  passes = {
+    type = "int",
+    default = 4,
+    doc = "Number of successive boxcar applications. Must be >= 1.",
+  },
+  renormalize_totals = {
+    type = "bool",
+    default = false,
+    doc = "Rescale each species to restore its pre-smoothing total mass, then renormalize the simplex. Default: false.",
   },
 }
 
@@ -469,7 +681,7 @@ schema.gravity = {
   limiter_energy_correction = {
     type = "bool",
     default = false,
-    doc = "Experimental. Return to the fluid the gravitational potential energy that the end-of-step limiter moves by relocating interior mesh nodes, as a uniform per-cell specific-energy shift clamped to the EOS internal-energy floor. Cancels the committed-state limiter mesh work exactly, but not the per-stage-limiting or temporal residuals, so some drift remains. Not robust in violent/cold-supersonic regimes; see the gravity docs.",
+    doc = "Experimental. Return to the fluid the gravitational potential energy that the end-of-step limiter moves by relocating interior mesh nodes.",
   },
   gval = {
     type = "double",
@@ -504,15 +716,10 @@ schema.ionization = {
     required = { when = "physics.ionization", is_true = true },
     doc = "Path to degeneracy factors atomic data file.",
   },
-  ncomps = {
-    type = "int",
+  saha_species = {
+    type = "table",
     required = { when = "physics.ionization", is_true = true },
-    doc = "Number of species for Saha solver.",
-  },
-  solver = {
-    type = "string",
-    default = "linear",
-    doc = "Saha solver mode. Options: 'linear', 'log'.",
+    doc = "List of {Z, A} species selectors for the detailed Saha solver. All other atomic species use the More finite-temperature Thomas-Fermi mean-charge model.",
   },
 }
 
@@ -535,6 +742,11 @@ schema.heating = {
       type = "bool",
       default = false,
       doc = "Apply nickel heating as operator-split source.",
+    },
+    cfl = {
+      type = "double",
+      default = 0.5,
+      doc = "Nickel heating CFL coefficient. Limits the heating source to changing the specific internal energy by this fraction per step: dt <= cfl * min(sie / q_heating). Must be > 0.",
     },
   },
 }
@@ -564,6 +776,16 @@ schema.engine = {
       required = { when = "engine.thermal.enabled", is_true = true },
       doc = "End time for energy injection. Must be > 0.",
     },
+    ratio_time = {
+      type = "double",
+      default = 100.0,
+      doc = "Factor by which the thermal engine's deposition rate decays over the injection window, so c = ln(ratio_time) / tend. Must be > 1.",
+    },
+    ratio_mass = {
+      type = "double",
+      default = 100.0,
+      doc = "Factor by which the thermal engine's deposition profile decays across the injection region, so a = ln(ratio_mass) / mend. Must be > 1.",
+    },
     mend = {
       type = "double",
       required = { when = "engine.thermal.enabled", is_true = true },
@@ -584,12 +806,17 @@ schema.opacity = {
   type = {
     type = "string",
     required = { when = "physics.radiation", is_true = true },
+    options = { "tabular", "constant", "powerlaw" },
     doc = "Opacity model. Options: 'tabular', 'constant', 'powerlaw'.",
   },
   filename = {
     type = "string",
     required = { when = "opacity.type", equals = "tabular" },
     doc = "Path to tabular opacity HDF5 file.",
+  },
+  base_metallicity = {
+    type = "double",
+    doc = "Tabular opacity only. Largest metallicity of the table lookup -- metals above it are counted as helium.",
   },
   kR = {
     type = "double",
@@ -625,6 +852,7 @@ schema.opacity = {
     type = {
       type = "string",
       default = "core_envelope",
+      options = { "core_envelope", "constant" },
       doc = "Opacity floor model. Options: 'core_envelope', 'constant'.",
     },
     core_rosseland = {
@@ -651,6 +879,11 @@ schema.opacity = {
       type = "double",
       default = 1.0e-3,
       doc = "Rosseland floor value. Used with constant floor model.",
+    },
+    smoothing = {
+      type = "double",
+      default = 1.0e-2,
+      doc = "Width of the smooth blend replacing max(floor, kappa). Set to 0 for the hard max.",
     },
     planck = {
       type = "double",

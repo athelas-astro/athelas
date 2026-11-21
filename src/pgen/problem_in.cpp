@@ -2,6 +2,7 @@
 #include <cmath>
 
 #include "bc/boundary_conditions_base.hpp"
+#include "eos/eos.hpp"
 #include "geometry/mesh.hpp"
 #include "io/restart.hpp"
 #include "lua_schema.hpp"
@@ -22,6 +23,8 @@ auto ProblemIn::param() -> Params * { return params_.get(); }
 ProblemIn::ProblemIn(
     const std::string &fn, const std::string &output_dir,
     const std::vector<std::pair<std::string, std::string>> &overrides) {
+
+  std::println("# Loading input deck ...");
 
   // ---------------------------------
   // ---------- Load config ----------
@@ -59,8 +62,6 @@ ProblemIn::ProblemIn(
     throw_athelas_error("Issue reading input deck!");
   }
   params_ = std::make_unique<Params>();
-
-  std::println("# Loading Input Deck ...");
 
   // -----------------------------------
   // ---------- problem block ----------
@@ -128,8 +129,26 @@ ProblemIn::ProblemIn(
   }
   params_->add("mesh.xr", *xr);
 
-  sol::optional<std::string> grid_type = mesh["grid_type"];
-  params_->add("mesh.grid_type", *grid_type);
+  sol::optional<std::string> type = mesh["type"];
+  params_->add("mesh.type", *type);
+
+  // The grid is specified along two orthogonal axes: how an interval is
+  // subdivided (type) and which monotone quantity it is subdivided in
+  // (variable). Athelas is Lagrangian, so mass is the coordinate that
+  // persists -- a zone boundary chosen in mass is a permanent label, while one
+  // chosen in radius is arbitrary after the first expansion.
+  params_->add("mesh.variable", mesh.get_or<std::string>("variable", "radius"));
+
+  sol::optional<sol::table> tanh_block = mesh["tanh"];
+  sol::table tanh_table = tanh_block.value_or(lua_.create_table());
+  const double tanh_inner = tanh_table.get_or("inner", 0.0);
+  const double tanh_outer = tanh_table.get_or("outer", 0.0);
+  athelas_requires(std::isfinite(tanh_inner) && tanh_inner >= 0.0,
+                   "[mesh.tanh] block: inner must be finite and >= 0.");
+  athelas_requires(std::isfinite(tanh_outer) && tanh_outer >= 0.0,
+                   "[mesh.tanh] block: outer must be finite and >= 0.");
+  params_->add("mesh.tanh.inner", tanh_inner);
+  params_->add("mesh.tanh.outer", tanh_outer);
 
   // --------------------------------
   // ---------- time block ----------
@@ -150,6 +169,31 @@ ProblemIn::ProblemIn(
   const MethodID method_id = string_to_id(utilities::to_lower(*integrator));
   params_->add("time.integrator", method_id);
   params_->add("time.integrator_string", *integrator); // for IO
+
+  // Step rejection: a step whose implicit solve fails at any stage is
+  // rolled back and retried at a smaller dt rather than silently contributing
+  // nothing to the radiation update.
+  const int max_step_retries = time.get_or("max_step_retries", 6);
+  athelas_requires(max_step_retries >= 0,
+                   "[time] block: max_step_retries must be >= 0.");
+  params_->add("time.max_step_retries", max_step_retries);
+  const double rejection_cap_factor = time.get_or("rejection_cap_factor", 0.8);
+  athelas_requires(std::isfinite(rejection_cap_factor) &&
+                       rejection_cap_factor > 0.0 &&
+                       rejection_cap_factor <= 1.0,
+                   "[time] block: rejection_cap_factor must be in (0, 1].");
+  params_->add("time.rejection_cap_factor", rejection_cap_factor);
+  const double rejection_cap_relax = time.get_or("rejection_cap_relax", 1.01);
+  athelas_requires(std::isfinite(rejection_cap_relax) &&
+                       rejection_cap_relax >= 1.0,
+                   "[time] block: rejection_cap_relax must be >= 1.");
+  params_->add("time.rejection_cap_relax", rejection_cap_relax);
+
+  const double step_retry_factor = time.get_or("step_retry_factor", 0.5);
+  athelas_requires(std::isfinite(step_retry_factor) &&
+                       step_retry_factor > 0.0 && step_retry_factor < 1.0,
+                   "[time] block: step_retry_factor must be in (0, 1).");
+  params_->add("time.step_retry_factor", step_retry_factor);
 
   // -----------------------------------
   // ---------- physics block ----------
@@ -188,87 +232,112 @@ ProblemIn::ProblemIn(
   sol::optional<int> nnodes = basis["nnodes"];
   params_->add("basis.nnodes", *nnodes);
 
-  // ---------------------------------
-  // ---------- fluid block ----------
-  // ---------------------------------
-  sol::optional<sol::table> fluid_block = config_["fluid"];
-  sol::table fluid = *fluid_block;
+  // -----------------------------------
+  // ---------- limiter block ----------
+  // -----------------------------------
+  sol::table limiter = config_["limiter"];
+  sol::table slope_limiter = limiter["slope"];
+  sol::table slope_fluid = slope_limiter["fluid"];
+  sol::table slope_radiation = slope_limiter["radiation"];
+  sol::table troubled_cell = slope_limiter["troubled_cell"];
+  sol::table minmod = slope_limiter["minmod"];
+  sol::table moment = slope_limiter["moment"];
+  sol::table weno = slope_limiter["weno"];
 
-  // operator_split is not supported for fluid; error if user set it
-  if (fluid["operator_split"] != sol::lua_nil) {
-    throw_athelas_error("Operator split not supported for fluid! Remove option "
-                        "from [fluid] block.");
-  }
+  const std::string limiter_method =
+      slope_limiter.get_or<std::string>("method", "minmod");
+  athelas_requires(limiter_method == "minmod" || limiter_method == "moment" ||
+                       limiter_method == "weno",
+                   "limiter.slope.method must be 'minmod', 'moment', or "
+                   "'weno'.");
+  params_->add("limiter.slope.method", limiter_method);
+  params_->add("limiter.slope.characteristic",
+               slope_limiter.get_or("characteristic", false));
+  params_->add("limiter.slope.fluid.enabled",
+               slope_fluid.get_or("enabled", true));
+  params_->add("limiter.slope.radiation.enabled",
+               slope_radiation.get_or("enabled", true));
 
-  sol::table fluid_limiter_block = fluid["limiter"];
-  // Use an empty table as a safe stand-in when the block is absent so all
-  // get_or calls below simply return their defaults.
-  //  sol::table fluid_lim = fluid_limiter_block.value_or(lua_.create_table());
+  const bool tci_enabled = troubled_cell.get_or("enabled", false);
+  const std::string tci_method =
+      troubled_cell.get_or<std::string>("method", "fu_shu");
+  const double tci_threshold = troubled_cell.get_or("threshold", 0.05);
+  athelas_requires(tci_method == "fu_shu",
+                   "limiter.slope.troubled_cell.method must be 'fu_shu'.");
+  athelas_requires(std::isfinite(tci_threshold) && tci_threshold >= 0.0,
+                   "limiter.slope.troubled_cell.threshold must be finite and "
+                   ">= 0.");
+  params_->add("limiter.slope.troubled_cell.enabled", tci_enabled);
+  params_->add("limiter.slope.troubled_cell.method", tci_method);
+  params_->add("limiter.slope.troubled_cell.threshold", tci_threshold);
 
-  const bool limit_fluid = fluid_limiter_block.get_or("enabled", true);
-  params_->add("fluid.limiter.enabled", limit_fluid);
-
-  const std::string fluid_limiter_type =
-      fluid_limiter_block.get_or<std::string>("type", "minmod");
-  params_->add("fluid.limiter.type", fluid_limiter_type);
-
-  if (limit_fluid &&
-      (fluid_limiter_type == "minmod" || fluid_limiter_type == "moment")) {
-    const double b_tvd = fluid_limiter_block.get_or("b_tvd", 1.0);
-    athelas_requires(
-        std::isfinite(b_tvd) && b_tvd >= 1.0 && b_tvd <= 2.0,
-        "[fluid] block: limiter b_tvd must be finite and in [1, 2].");
-    params_->add("fluid.limiter.b_tvd", b_tvd);
-    const double m_tvb = fluid_limiter_block.get_or("m_tvb", 0.0);
+  const auto add_tvd_options = [&](const sol::table &options,
+                                   const std::string &prefix) {
+    const double b_tvd = options.get_or("b_tvd", 1.0);
+    const double m_tvb = options.get_or("m_tvb", 0.0);
+    athelas_requires(std::isfinite(b_tvd) && b_tvd >= 1.0 && b_tvd <= 2.0,
+                     prefix + ".b_tvd must be finite and in [1, 2].");
     athelas_requires(std::isfinite(m_tvb) && m_tvb >= 0.0,
-                     "[fluid] block: limiter m_tvb must be finite and >= 0.");
-    params_->add("fluid.limiter.m_tvb", m_tvb);
-  }
+                     prefix + ".m_tvb must be finite and >= 0.");
+    params_->add(prefix + ".b_tvd", b_tvd);
+    params_->add(prefix + ".m_tvb", m_tvb);
+  };
+  add_tvd_options(minmod, "limiter.slope.minmod");
+  add_tvd_options(moment, "limiter.slope.moment");
 
-  if (limit_fluid && fluid_limiter_type == "weno") {
-    sol::optional<double> gamma_i = fluid_limiter_block["gamma_i"];
-    sol::optional<double> gamma_l = fluid_limiter_block["gamma_l"];
-    sol::optional<double> gamma_r = fluid_limiter_block["gamma_r"];
-    if (gamma_i && !gamma_l && !gamma_r) {
-      params_->add("fluid.limiter.gamma_i", *gamma_i);
-      params_->add("fluid.limiter.gamma_l", (1.0 - *gamma_i) / 2.0);
-      params_->add("fluid.limiter.gamma_r", (1.0 - *gamma_i) / 2.0);
-    } else if (gamma_i && gamma_l && gamma_r) {
-      params_->add("fluid.limiter.gamma_i", *gamma_i);
-      params_->add("fluid.limiter.gamma_l", *gamma_l);
-      params_->add("fluid.limiter.gamma_r", *gamma_r);
-    } else {
-      throw_athelas_error("Error parsing weno gammas in [fluid] block: provide "
-                          "only gamma_i, or all gamma_l, gamma_i, gamma_r!");
-    }
-    const double sum_g = params_->get<double>("fluid.limiter.gamma_i") +
-                         params_->get<double>("fluid.limiter.gamma_l") +
-                         params_->get<double>("fluid.limiter.gamma_r");
-    if (std::abs(sum_g - 1.0) > 1.0e-10) {
-      throw_athelas_error(
-          " ! Initialization Error: Linear WENO weights must sum to unity.");
-    }
-    const double weno_p = fluid_limiter_block["weno_p"];
-    if (weno_p <= 0.0) {
-      throw_athelas_error(
-          "[fluid] block: WENO limiter weno_p must be positive!");
-    }
-    params_->add("fluid.limiter.weno_p", weno_p);
-  }
+  const double gamma_i = weno.get_or("gamma_i", 0.998);
+  const double gamma_l = weno.get_or("gamma_l", 0.001);
+  const double gamma_r = weno.get_or("gamma_r", 0.001);
+  const double weno_exponent = weno.get_or("exponent", 2.0);
+  athelas_requires(std::isfinite(gamma_i) && std::isfinite(gamma_l) &&
+                       std::isfinite(gamma_r) && gamma_i > 0.0 &&
+                       gamma_l > 0.0 && gamma_r > 0.0 &&
+                       std::abs(gamma_i + gamma_l + gamma_r - 1.0) <= 1.0e-10,
+                   "limiter.slope.weno weights must be positive, finite, and "
+                   "sum to one.");
+  athelas_requires(std::isfinite(weno_exponent) && weno_exponent > 0.0,
+                   "limiter.slope.weno.exponent must be finite and > 0.");
+  params_->add("limiter.slope.weno.gamma_i", gamma_i);
+  params_->add("limiter.slope.weno.gamma_l", gamma_l);
+  params_->add("limiter.slope.weno.gamma_r", gamma_r);
+  params_->add("limiter.slope.weno.exponent", weno_exponent);
 
-  // tci
-  const bool do_fluid_tci = fluid_limiter_block["tci_opt"];
-  params_->add("fluid.limiter.tci_enabled", do_fluid_tci);
-  if (do_fluid_tci) {
-    sol::optional<double> tci_val = fluid_limiter_block["tci_val"];
-    params_->add("fluid.limiter.tci_val", *tci_val);
-  } else {
-    params_->add("fluid.limiter.tci_val", 0.0);
-  }
-
-  // characteristic limiting
-  const bool fluid_characteristic = fluid_limiter_block["characteristic"];
-  params_->add("fluid.limiter.characteristic", fluid_characteristic);
+  sol::table bound_limiter = limiter["bound"];
+  sol::table fluid_bound = bound_limiter["fluid"];
+  sol::table radiation_bound = bound_limiter["radiation"];
+  const double volume_floor =
+      fluid_bound.get_or("specific_volume_floor", 1.0e-30);
+  const double internal_energy_margin =
+      fluid_bound.get_or("specific_internal_energy_margin", 0.0);
+  const double radiation_energy_floor =
+      radiation_bound.get_or("specific_energy_floor", 1.0e-13);
+  const double flux_factor_max =
+      radiation_bound.get_or("flux_factor_max", 1.0 - 1.0e-6);
+  athelas_requires(std::isfinite(volume_floor) && volume_floor > 0.0,
+                   "limiter.bound.fluid.specific_volume_floor must be finite "
+                   "and > 0.");
+  athelas_requires(std::isfinite(internal_energy_margin) &&
+                       internal_energy_margin >= 0.0,
+                   "limiter.bound.fluid.specific_internal_energy_margin must "
+                   "be finite and >= 0.");
+  athelas_requires(std::isfinite(radiation_energy_floor) &&
+                       radiation_energy_floor > 0.0,
+                   "limiter.bound.radiation.specific_energy_floor must be "
+                   "finite and > 0.");
+  athelas_requires(std::isfinite(flux_factor_max) && flux_factor_max > 0.0 &&
+                       flux_factor_max < 1.0,
+                   "limiter.bound.radiation.flux_factor_max must be finite and "
+                   "in (0, 1).");
+  params_->add("limiter.bound.fluid.enabled",
+               fluid_bound.get_or("enabled", true));
+  params_->add("limiter.bound.fluid.specific_volume_floor", volume_floor);
+  params_->add("limiter.bound.fluid.specific_internal_energy_margin",
+               internal_energy_margin);
+  params_->add("limiter.bound.radiation.enabled",
+               radiation_bound.get_or("enabled", true));
+  params_->add("limiter.bound.radiation.specific_energy_floor",
+               radiation_energy_floor);
+  params_->add("limiter.bound.radiation.flux_factor_max", flux_factor_max);
 
   // --- fluid bc ---
   sol::optional<sol::table> bc_block = config_["bc"];
@@ -315,6 +384,15 @@ ProblemIn::ProblemIn(
   }
   params_->add("fluid.bc.i.surface_pressure", fluid_i_surface_pressure);
   params_->add("fluid.bc.o.surface_pressure", fluid_o_surface_pressure);
+  params_->add("fluid.bc.surface_rarefaction",
+               fluid_bc_block
+                   ? (*fluid_bc_block).get_or("surface_rarefaction", false)
+                   : false);
+  params_->add(
+      "fluid.bc.surface_ghost_extrapolate",
+      fluid_bc_block
+          ? (*fluid_bc_block).get_or("surface_ghost_extrapolate", false)
+          : false);
 
   // -------------------------------------
   // ---------- radiation block ----------
@@ -339,27 +417,80 @@ ProblemIn::ProblemIn(
     }
     params_->add("radiation.discretization", discretization_type);
 
-    // AP LLF dissipation damping. The single coefficient C in the damping
-    // factor 1 / (1 + C tau) is the only knob: C = 0 recovers standard LLF
-    // (no damping), C > 0 enables the optical-depth correction.
-    const double ap_coefficient = radiation.get_or("ap_coefficient", 0.0);
-    athelas_requires(std::isfinite(ap_coefficient) && ap_coefficient >= 0.0,
-                     "[radiation] block: ap_coefficient must be finite and >= "
-                     "0.");
-    params_->add("radiation.ap_coefficient", ap_coefficient);
+    // Radiation transport model. "m1" (the default) uses the pure M1
+    // operator; explicit transport can still damp the LLF jump term through
+    // llf_damping_coefficient. "m1_sipg" fades the M1 nonequilibrium energy
+    // flux by the thick weight theta and supplies the thick limit with a
+    // complete SIPG diffusion operator; only implicit transport implements it.
+    const std::string model = radiation.get<std::string>("model");
+    athelas_requires(model == "m1" || model == "m1_sipg",
+                     "[radiation] block: model must be 'm1' or 'm1_sipg'.");
+    // The M1-SIPG model supplies its thick-limit diffusion through the SIPG
+    // terms in the implicit radiation package. Explicit transport does not
+    // assemble these terms. Reject this combination instead of silently
+    // reverting to the pure M1 operator.
+    athelas_requires(
+        model != "m1_sipg" || discretization_type == "implicit",
+        "[radiation] block: radiation.model = 'm1_sipg' requires "
+        "radiation.discretization = 'implicit'; explicit radiation transport "
+        "does not assemble the SIPG operator.");
+    params_->add("radiation.model", model);
+
+    // llf_damping_coefficient sets beta = 1 / (1 + C tau); C = 0 recovers
+    // standard LLF.
+    const double llf_damping_coefficient =
+        radiation.get<double>("llf_damping_coefficient");
+    athelas_requires(std::isfinite(llf_damping_coefficient) &&
+                         llf_damping_coefficient >= 0.0,
+                     "[radiation] block: llf_damping_coefficient must be "
+                     "finite and >= 0.");
+    // Implicit transport has no LLF damping. With SIPG, a damped energy row
+    // would also double count the thick-limit diffusion. Reject a nonzero
+    // coefficient rather than silently ignoring it.
+    athelas_requires(
+        discretization_type != "implicit" || llf_damping_coefficient == 0.0,
+        "[radiation] block: radiation.discretization = 'implicit' requires "
+        "llf_damping_coefficient = 0; LLF damping is only implemented for "
+        "explicit transport. Use radiation.model = 'm1_sipg' for the "
+        "implicit diffusion limit.");
+    params_->add("radiation.llf_damping_coefficient", llf_damping_coefficient);
+
+    // Exponent m in the SIPG thick weight theta = tau^m / (1 + tau^m).
+    // m >= 2 is required so K = theta D vanishes in the transparent limit:
+    // theta ~ tau would leave tau D ~ sigma h / sigma ~ h.
+    const int sipg_thick_exponent = radiation.get<int>("sipg_thick_exponent");
+    athelas_requires(sipg_thick_exponent >= 2,
+                     "[radiation] block: sipg_thick_exponent must be >= 2 so "
+                     "that theta D vanishes as the opacity goes to zero.");
+    params_->add("radiation.sipg_thick_exponent", sipg_thick_exponent);
+
+    // Penalty constant C_pen in eta_f = C_pen (p + 1)^2 K_f / d_LR. A value
+    // of 1 reproduces the exact two-point diffusion stencil at nnodes = 1,
+    // where the penalty is the entire diffusion operator; a larger constant
+    // changes the physical diffusion coefficient there.
+    const double sipg_penalty = radiation.get<double>("sipg_penalty");
+    athelas_requires(std::isfinite(sipg_penalty) && sipg_penalty > 0.0,
+                     "[radiation] block: sipg_penalty must be finite and > 0.");
+    params_->add("radiation.sipg_penalty", sipg_penalty);
 
     // implicit radiation timestep controls
     if (discretization_type == "implicit") {
       sol::table timestep = radiation["timestep"];
       const double max_frac_change_e =
           timestep.get<double>("max_fractional_change_e");
+      const double max_frac_change_e_mode =
+          timestep.get<double>("max_fractional_change_e_mode");
       const double energy_change_scale =
-          timestep.get_or("energy_change_scale", 1.0e-10);
+          timestep.get<double>("energy_change_scale");
       const double max_change_f = timestep.get<double>("max_change_f");
       athelas_requires(
           std::isfinite(max_frac_change_e) && max_frac_change_e > 0.0,
           "[radiation.timestep] block: max_fractional_change_e must be finite "
           "and > 0.");
+      athelas_requires(
+          std::isfinite(max_frac_change_e_mode) && max_frac_change_e_mode > 0.0,
+          "[radiation.timestep] block: max_fractional_change_e_mode must be "
+          "finite and > 0.");
       athelas_requires(
           std::isfinite(energy_change_scale) && energy_change_scale >= 0.0,
           "[radiation.timestep] block: energy_change_scale must be finite and "
@@ -369,86 +500,105 @@ ProblemIn::ProblemIn(
                        "finite and > 0.");
       params_->add("radiation.timestep.max_fractional_change_e",
                    max_frac_change_e);
+      params_->add("radiation.timestep.max_fractional_change_e_mode",
+                   max_frac_change_e_mode);
       params_->add("radiation.timestep.energy_change_scale",
                    energy_change_scale);
       params_->add("radiation.timestep.max_change_f", max_change_f);
 
       sol::optional<sol::table> newton_block = radiation["newton"];
       sol::table newton = newton_block.value_or(lua_.create_table());
-      params_->add("radiation.newton.max_iter", newton.get_or("max_iter", 10));
-      params_->add("radiation.newton.tol", newton.get_or("tol", 1.0e-6));
-      params_->add("radiation.newton.atol", newton.get_or("atol", 0.0));
-    }
+      sol::optional<sol::table> outer_block = newton["outer"];
+      sol::table outer = outer_block.value_or(lua_.create_table());
+      sol::optional<sol::table> inner_block = newton["inner"];
+      sol::table inner = inner_block.value_or(lua_.create_table());
 
-    sol::optional<sol::table> rad_limiter_block = radiation["limiter"];
-    sol::table rad_lim = rad_limiter_block.value_or(lua_.create_table());
-
-    const bool limit_rad = rad_lim.get_or("enabled", true);
-    params_->add("radiation.limiter.enabled", limit_rad);
-
-    const std::string rad_limiter_type =
-        rad_lim.get_or<std::string>("type", "minmod");
-    params_->add("radiation.limiter.type", rad_limiter_type);
-
-    if (limit_rad &&
-        (rad_limiter_type == "minmod" || rad_limiter_type == "moment")) {
-      const double b_tvd = rad_lim.get_or("b_tvd", 1.0);
+      const int outer_max_iter = outer.get<int>("max_iter");
+      const double outer_rtol = outer.get<double>("rtol");
+      const double outer_atol = outer.get<double>("atol");
+      const int inner_max_iter = inner.get<int>("max_iter");
+      const double inner_rtol = inner.get<double>("rtol");
+      const double inner_rtol_max = inner.get_or("rtol_max", inner_rtol);
+      const double inner_forcing_factor = inner.get<double>("forcing_factor");
+      const double inner_atol = inner.get<double>("atol");
+      const double inner_step_tol = inner.get<double>("step_tol");
+      const bool report_statistics = newton.get<bool>("report_statistics");
+      const bool check_jacobian = newton.get<bool>("check_jacobian");
+      const int p0_max_resolves = newton.get<int>("p0_max_resolves");
+      const int p0_lifetime = newton.get<int>("p0_lifetime");
+      athelas_requires(p0_max_resolves >= 0,
+                       "[radiation.newton] block: p0_max_resolves must be "
+                       ">= 0.");
+      athelas_requires(p0_lifetime >= 1,
+                       "[radiation.newton] block: p0_lifetime must be >= 1.");
+      // Globalization controls of the inner solve.
+      const int max_line_search = inner.get<int>("max_line_search");
+      const double armijo = inner.get<double>("armijo");
+      const double fraction_to_boundary =
+          inner.get<double>("fraction_to_boundary");
+      athelas_requires(max_line_search >= 1 && max_line_search <= 32,
+                       "[radiation.newton.inner] block: max_line_search must "
+                       "be in [1, 32].");
       athelas_requires(
-          std::isfinite(b_tvd) && b_tvd >= 1.0 && b_tvd <= 2.0,
-          "[radiation] block: limiter b_tvd must be finite and in [1, 2].");
-      params_->add("radiation.limiter.b_tvd", b_tvd);
-      const double m_tvb = rad_lim.get_or("m_tvb", 0.0);
+          std::isfinite(armijo) && armijo > 0.0 && armijo < 0.5,
+          "[radiation.newton.inner] block: armijo must be in (0, 0.5).");
+      athelas_requires(std::isfinite(fraction_to_boundary) &&
+                           fraction_to_boundary > 0.0 &&
+                           fraction_to_boundary < 1.0,
+                       "[radiation.newton.inner] block: fraction_to_boundary "
+                       "must be in (0, 1).");
+
+      athelas_requires(outer_max_iter > 0,
+                       "[radiation.newton.outer] block: max_iter must be > 0.");
       athelas_requires(
-          std::isfinite(m_tvb) && m_tvb >= 0.0,
-          "[radiation] block: limiter m_tvb must be finite and >= 0.");
-      params_->add("radiation.limiter.m_tvb", m_tvb);
-    }
+          std::isfinite(outer_rtol) && outer_rtol > 0.0,
+          "[radiation.newton.outer] block: rtol must be finite and > 0.");
+      athelas_requires(
+          std::isfinite(outer_atol) && outer_atol >= 0.0,
+          "[radiation.newton.outer] block: atol must be finite and >= 0.");
+      athelas_requires(inner_max_iter > 0,
+                       "[radiation.newton.inner] block: max_iter must be > 0.");
+      athelas_requires(
+          std::isfinite(inner_rtol) && inner_rtol > 0.0,
+          "[radiation.newton.inner] block: rtol must be finite and > 0.");
+      athelas_requires(
+          std::isfinite(inner_rtol_max) && inner_rtol_max >= inner_rtol &&
+              inner_rtol_max < 1.0,
+          "[radiation.newton.inner] block: rtol_max must be finite, >= rtol, "
+          "and < 1.");
+      athelas_requires(std::isfinite(inner_forcing_factor) &&
+                           inner_forcing_factor > 0.0 &&
+                           inner_forcing_factor < 1.0,
+                       "[radiation.newton.inner] block: forcing_factor must "
+                       "be finite and in (0, 1).");
+      athelas_requires(
+          std::isfinite(inner_atol) && inner_atol >= 0.0,
+          "[radiation.newton.inner] block: atol must be finite and >= 0.");
+      athelas_requires(
+          std::isfinite(inner_step_tol) && inner_step_tol > 0.0,
+          "[radiation.newton.inner] block: step_tol must be finite and > 0.");
 
-    if (limit_rad && rad_limiter_type == "weno") {
-      sol::optional<double> gamma_i = rad_lim["gamma_i"];
-      sol::optional<double> gamma_l = rad_lim["gamma_l"];
-      sol::optional<double> gamma_r = rad_lim["gamma_r"];
-      if (gamma_i && !gamma_l && !gamma_r) {
-        params_->add("radiation.limiter.gamma_i", *gamma_i);
-        params_->add("radiation.limiter.gamma_l", (1.0 - *gamma_i) / 2.0);
-        params_->add("radiation.limiter.gamma_r", (1.0 - *gamma_i) / 2.0);
-      } else if (gamma_i && gamma_l && gamma_r) {
-        params_->add("radiation.limiter.gamma_i", *gamma_i);
-        params_->add("radiation.limiter.gamma_l", *gamma_l);
-        params_->add("radiation.limiter.gamma_r", *gamma_r);
-      } else {
-        throw_athelas_error(
-            "Error parsing weno gammas in [radiation] block: provide only "
-            "gamma_i, or all gamma_l, gamma_i, gamma_r!");
-      }
-      const double sum_g = params_->get<double>("radiation.limiter.gamma_i") +
-                           params_->get<double>("radiation.limiter.gamma_l") +
-                           params_->get<double>("radiation.limiter.gamma_r");
-      if (std::abs(sum_g - 1.0) > 1.0e-10) {
-        throw_athelas_error(
-            " ! Initialization Error: Linear WENO weights must sum to unity.");
-      }
-      const double weno_p = rad_lim.get_or("weno_p", 2.0);
-      if (weno_p <= 0.0) {
-        throw_athelas_error(
-            "[radiation] block: WENO limiter weno_p must be positive!");
-      }
-      params_->add("radiation.limiter.weno_p", weno_p);
+      params_->add("radiation.newton.outer.max_iter", outer_max_iter);
+      params_->add("radiation.newton.outer.rtol", outer_rtol);
+      params_->add("radiation.newton.outer.atol", outer_atol);
+      params_->add("radiation.newton.inner.max_iter", inner_max_iter);
+      params_->add("radiation.newton.inner.rtol", inner_rtol);
+      params_->add("radiation.newton.inner.rtol_max", inner_rtol_max);
+      params_->add("radiation.newton.inner.forcing_factor",
+                   inner_forcing_factor);
+      params_->add("radiation.newton.inner.atol", inner_atol);
+      params_->add("radiation.newton.inner.step_tol", inner_step_tol);
+      params_->add("radiation.newton.inner.max_line_search", max_line_search);
+      params_->add("radiation.newton.inner.armijo", armijo);
+      params_->add("radiation.newton.inner.fraction_to_boundary",
+                   fraction_to_boundary);
+      params_->add("radiation.newton.report_statistics", report_statistics);
+      params_->add("radiation.newton.check_jacobian", check_jacobian);
+      params_->add("radiation.newton.p0_max_resolves", p0_max_resolves);
+      params_->add("radiation.newton.p0_lifetime", p0_lifetime);
+      params_->add("radiation.thick_flux_limiter",
+                   radiation.get<bool>("thick_flux_limiter"));
     }
-
-    // tci
-    const bool do_rad_tci = rad_lim.get_or("tci_opt", false);
-    params_->add("radiation.limiter.tci_enabled", do_rad_tci);
-    if (do_rad_tci) {
-      sol::optional<double> tci_val = rad_lim["tci_val"];
-      params_->add("radiation.limiter.tci_val", *tci_val);
-    } else {
-      params_->add("radiation.limiter.tci_val", 0.0);
-    }
-
-    // characteristic limiting
-    const bool rad_characteristic = rad_lim.get_or("characteristic", false);
-    params_->add("radiation.limiter.characteristic", rad_characteristic);
 
     // --- radiation bc ---
     sol::optional<sol::table> rad_bc_block =
@@ -486,17 +636,24 @@ ProblemIn::ProblemIn(
     double rad_i_marshak_incoming_energy = 0.0;
     double rad_o_marshak_incoming_energy = 0.0;
 
-    if (rad_i_type == bc::BcType::Marshak) {
+    const auto marshak_incoming = [&](const std::string &key) -> double {
       sol::optional<double> incoming =
-          rad_bc_block ? sol::optional<double>(
-                             (*rad_bc_block)["marshak_incoming_energy_i"])
+          rad_bc_block ? sol::optional<double>((*rad_bc_block)[key])
                        : sol::nullopt;
       if (!incoming) {
         throw_athelas_error(
-            " ! Initialization Error: Marshak radiation boundaries require "
-            "marshak_incoming_energy_i.");
+            " ! Initialization Error: Marshak radiation boundaries require " +
+            key + ".");
       }
-      rad_i_marshak_incoming_energy = *incoming;
+      return *incoming;
+    };
+    if (rad_i_type == bc::BcType::Marshak) {
+      rad_i_marshak_incoming_energy =
+          marshak_incoming("marshak_incoming_energy_i");
+    }
+    if (rad_o_type == bc::BcType::Marshak) {
+      rad_o_marshak_incoming_energy =
+          marshak_incoming("marshak_incoming_energy_o");
     }
 
     params_->add("radiation.bc.i.marshak_incoming_energy",
@@ -528,6 +685,45 @@ ProblemIn::ProblemIn(
     }
   } // gravity block
 
+  // ----------------------------------
+  // ---------- boxcar block ----------
+  // ----------------------------------
+  // One-shot smoothing of the initial composition, applied by the progenitor
+  // problem generator. Deliberately its own block rather than a method of
+  // [mixing]: that name is reserved for active prescriptions, which would run
+  // every step in a package. The schema validator always supplies the table and
+  // its defaults; delta_m has no default because it is required when enabled.
+  sol::table boxcar = config_["boxcar"];
+  const bool boxcar_enabled = boxcar["enabled"];
+  const int boxcar_passes = boxcar["passes"];
+  const bool boxcar_renormalize = boxcar["renormalize_totals"];
+  const std::string boxcar_method =
+      boxcar.get_or<std::string>("method", "centered");
+  // delta_m is in grams. Decks write it as a multiple of a locally defined
+  // msun so no constant has to agree with constants::M_sun.
+  const double boxcar_delta_m = boxcar.get_or("delta_m", 0.0);
+  if (boxcar_enabled) {
+    athelas_requires(*comps, "[boxcar] block: boxcar smoothing requires "
+                             "physics.composition = true.");
+    athelas_requires(params_->get<std::string>("problem.name") == "supernova",
+                     "[boxcar] block: boxcar smoothing is applied only by the "
+                     "progenitor problem generator (problem.name = "
+                     "'supernova').");
+    athelas_requires(
+        std::isfinite(boxcar_delta_m) && boxcar_delta_m > 0.0,
+        "[boxcar] block: delta_m must be finite and > 0. It is a window "
+        "width in grams, e.g. 0.4 * msun.");
+    athelas_requires(boxcar_passes >= 1,
+                     "[boxcar] block: passes must be >= 1.");
+    athelas_requires(boxcar_method == "centered" || boxcar_method == "sweep",
+                     "[boxcar] block: method must be 'centered' or 'sweep'.");
+  }
+  params_->add("boxcar.enabled", boxcar_enabled);
+  params_->add("boxcar.delta_m", boxcar_delta_m);
+  params_->add("boxcar.passes", boxcar_passes);
+  params_->add("boxcar.renormalize_totals", boxcar_renormalize);
+  params_->add("boxcar.method", boxcar_method);
+
   // ---------------------------------
   // ---------- composition ----------
   // ---------------------------------
@@ -547,23 +743,36 @@ ProblemIn::ProblemIn(
     sol::table ionization = *ion_block;
     sol::optional<std::string> fn_ion = ionization["fn_ionization"];
     sol::optional<std::string> fn_deg = ionization["fn_degeneracy"];
-    sol::optional<int> saha_ncomps = ionization["ncomps"];
-    sol::optional<std::string> saha_solver = ionization["solver"];
+    sol::optional<sol::table> saha_species = ionization["saha_species"];
 
-    if (!fn_ion || !fn_deg) {
+    if (!fn_ion || !fn_deg || !saha_species) {
       throw_athelas_error("With ionization enabled you must provide paths to "
                           "atomic data (fn_ionization and fn_degeneracy). "
-                          "Defaults are in athelas/data/");
+                          "You must also provide saha_species as a list of "
+                          "{Z, A} selectors.");
     }
-    const std::string solver_lc = utilities::to_lower(*saha_solver);
-    if (solver_lc != "linear" && solver_lc != "log") {
-      throw_athelas_error(
-          "[ionization.solver] must be either 'linear' or 'log'!");
+    std::vector<int> saha_charge;
+    std::vector<int> saha_atomic_mass;
+    const std::size_t selector_count = saha_species->size();
+    athelas_requires(selector_count > 0,
+                     "ionization.saha_species must not be empty.");
+    for (std::size_t selector = 1; selector <= selector_count; ++selector) {
+      sol::optional<sol::table> pair = (*saha_species)[selector];
+      athelas_requires(
+          pair && pair->size() == 2,
+          "Each ionization.saha_species entry must be a {Z, A} pair.");
+      sol::optional<int> z = (*pair)[1];
+      sol::optional<int> atomic_mass = (*pair)[2];
+      athelas_requires(z && atomic_mass && *z > 0 && *atomic_mass >= *z,
+                       "Each ionization.saha_species entry must contain "
+                       "integers with Z > 0 and A >= Z.");
+      saha_charge.push_back(*z);
+      saha_atomic_mass.push_back(*atomic_mass);
     }
     params_->add("ionization.fn_ionization", *fn_ion);
     params_->add("ionization.fn_degeneracy", *fn_deg);
-    params_->add("ionization.ncomps", *saha_ncomps);
-    params_->add("ionization.solver", solver_lc);
+    params_->add("ionization.saha_charge", std::move(saha_charge));
+    params_->add("ionization.saha_atomic_mass", std::move(saha_atomic_mass));
   }
 
   // -----------------------------------
@@ -583,6 +792,11 @@ ProblemIn::ProblemIn(
 
       sol::optional<std::string> nickel_model = nickel["model"];
       params_->add("heating.nickel.model", *nickel_model);
+
+      const double nickel_cfl = nickel.get_or("cfl", 0.5);
+      athelas_requires(std::isfinite(nickel_cfl) && nickel_cfl > 0.0,
+                       "heating.nickel.cfl must be finite and > 0.");
+      params_->add("heating.nickel.cfl", nickel_cfl);
     } else {
       params_->add("physics.heating.nickel.enabled", false);
     }
@@ -630,6 +844,27 @@ ProblemIn::ProblemIn(
         throw_athelas_error("[engine.thermal.mend] must be > 0!");
       }
       params_->add("physics.engine.thermal.mend", *mend);
+
+      // Steepness of the deposition profile: the source decays by this factor
+      // across [m_start, mend]. Controls the energy gradient imprinted on the
+      // inner ejecta, which is frozen in mass by the Lagrangian flow.
+      const double ratio_mass = thermal.get_or("ratio_mass", 100.0);
+      if (ratio_mass <= 1.0) {
+        throw_athelas_error(
+            "[engine.thermal.ratio_mass] must be > 1: the deposition profile "
+            "must decay across the injection region.");
+      }
+      params_->add("physics.engine.thermal.ratio_mass", ratio_mass);
+
+      // Temporal analogue: the deposition rate decays by this factor over
+      // [0, tend].
+      const double ratio_time = thermal.get_or("ratio_time", 100.0);
+      if (ratio_time <= 1.0) {
+        throw_athelas_error(
+            "[engine.thermal.ratio_time] must be > 1: the deposition rate "
+            "must decay over the injection window.");
+      }
+      params_->add("physics.engine.thermal.ratio_time", ratio_time);
 
       // optional
       const bool split_te = thermal.get_or("operator_split", false);
@@ -708,6 +943,17 @@ ProblemIn::ProblemIn(
   sol::optional<sol::table> shock_block = diagnostics["shock"];
   sol::table shock = shock_block.value_or(lua_.create_table());
   const bool diag_shock_enabled = shock.get_or("enabled", false);
+  const double diag_shock_min_strength = shock.get_or("min_strength", 0.1);
+  athelas_requires(std::isfinite(diag_shock_min_strength) &&
+                       diag_shock_min_strength > 0.0,
+                   "diagnostics.shock.min_strength must be finite and > 0.");
+
+  sol::optional<sol::table> outer_luminosity_block =
+      diagnostics["outer_luminosity"];
+  sol::table outer_luminosity =
+      outer_luminosity_block.value_or(lua_.create_table());
+  const bool diag_outer_luminosity_enabled =
+      outer_luminosity.get_or("enabled", false);
 
   if (diag_photosphere_tau <= 0.0) {
     throw_athelas_error("diagnostics.photosphere.tau must be > 0.0\n");
@@ -720,11 +966,23 @@ ProblemIn::ProblemIn(
     throw_athelas_error("diagnostics.optical_depth and diagnostics.photosphere "
                         "require physics.radiation = true.");
   }
-
   params_->add("diagnostics.optical_depth.enabled", diag_optical_depth_enabled);
   params_->add("diagnostics.photosphere.enabled", diag_photosphere_enabled);
   params_->add("diagnostics.photosphere.tau", diag_photosphere_tau);
+  if (diag_outer_luminosity_enabled && !*rad) {
+    throw_athelas_error(
+        "diagnostics.outer_luminosity requires physics.radiation = true.");
+  }
+  // In planar geometry the value is a flux, not a luminosity.
+  if (diag_outer_luminosity_enabled &&
+      params_->get<std::string>("mesh.geometry") != "spherical") {
+    throw_athelas_error("diagnostics.outer_luminosity requires mesh.geometry "
+                        "= 'spherical'.");
+  }
   params_->add("diagnostics.shock.enabled", diag_shock_enabled);
+  params_->add("diagnostics.shock.min_strength", diag_shock_min_strength);
+  params_->add("diagnostics.outer_luminosity.enabled",
+               diag_outer_luminosity_enabled);
 
   // -------------------------
   // ---------- eos ----------
@@ -735,6 +993,18 @@ ProblemIn::ProblemIn(
   sol::optional<std::string> eos_type = eos["type"];
   params_->add("eos.type", *eos_type);
   params_->add("eos.gamma", eos.get_or("gamma", 1.4));
+  const double eos_temperature_floor = eos.get_or(
+      "temperature_floor", eos::Paczynski::default_temperature_floor);
+  if (!(eos_temperature_floor > 0.0)) {
+    throw_athelas_error("eos.temperature_floor must be strictly > 0.0\n");
+  }
+  params_->add("eos.temperature_floor", eos_temperature_floor);
+  // The Paczynski EOS reads the electron and ion content (free_ye, ybar, ...)
+  // from the Saha solve. Without ionization those slots are zero.
+  athelas_requires(*eos_type != "paczynski" ||
+                       params_->get<bool>("physics.ionization.enabled"),
+                   "eos.type = 'paczynski' requires physics.ionization = "
+                   "true.");
   if (*eos_type == "polytropic") {
     sol::optional<double> eos_k = eos["k"];
     sol::optional<double> eos_n = eos["n"];
@@ -754,7 +1024,15 @@ ProblemIn::ProblemIn(
     sol::table opacity = *opac_block;
 
     sol::optional<std::string> opac_type = opacity["type"];
+    athelas_requires(*opac_type == "tabular" || *opac_type == "constant" ||
+                         *opac_type == "powerlaw",
+                     "opacity.type must be 'tabular', 'constant', or "
+                     "'powerlaw'.");
     params_->add("opacity.type", *opac_type);
+    athelas_requires(*opac_type == "tabular" ||
+                         !opacity["base_metallicity"].valid(),
+                     "[opacity] block: base_metallicity applies only to "
+                     "opacity.type = 'tabular'.");
 
     if (*opac_type == "tabular") {
       sol::optional<std::string> fn = opacity["filename"];
@@ -763,6 +1041,17 @@ ProblemIn::ProblemIn(
             "Tabular opacity requires 'filename' in [opacity] block!");
       }
       params_->add("opacity.filename", *fn);
+      // Largest metallicity of the table lookup. Metals above it are
+      // counted as helium in the lookup (see TabularOpacity).
+      sol::optional<double> base_metallicity = opacity["base_metallicity"];
+      if (base_metallicity) {
+        athelas_requires(std::isfinite(*base_metallicity) &&
+                             *base_metallicity >= 0.0 &&
+                             *base_metallicity <= 1.0,
+                         "[opacity] block: base_metallicity must be in "
+                         "[0, 1].");
+        params_->add("opacity.base_metallicity", *base_metallicity);
+      }
     } else if (*opac_type == "constant") {
       sol::optional<double> kr = opacity["kR"];
       sol::optional<double> kp = opacity["kP"];
@@ -798,6 +1087,16 @@ ProblemIn::ProblemIn(
     const std::string floor_type =
         floors.get_or<std::string>("type", "core_envelope");
     params_->add("opacity.floors.type", floor_type);
+
+    // Width of the smooth blend that replaces max(floor, kappa), as a
+    // fraction of the floor. A hard max has a slope discontinuity exactly
+    // where the floor engages; the implicit solve differentiates the opacity
+    // and sits on that kink often. Zero recovers the hard max.
+    const double floor_smoothing = floors.get_or("smoothing", 1.0e-2);
+    athelas_requires(std::isfinite(floor_smoothing) && floor_smoothing >= 0.0,
+                     "[opacity.floors] block: smoothing must be finite and "
+                     ">= 0.");
+    params_->add("opacity.floors.smoothing", floor_smoothing);
     if (floor_type != "core_envelope" && floor_type != "constant") {
       throw_athelas_error(
           "[opacity.floors.type] must be 'core_envelope' or 'constant'!");
@@ -824,7 +1123,7 @@ ProblemIn::ProblemIn(
     }
   } // opacity block
 
-  std::println("# Configuration ... Complete\n");
+  std::println("# Input deck loaded.\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -840,7 +1139,7 @@ ProblemIn::ProblemIn(
   lua_.open_libraries(sol::lib::base, sol::lib::math);
   params_ = std::make_unique<Params>();
 
-  std::println("# Loading Restart File ... {}", h5_filename);
+  std::println("# Loading restart file {} ...", h5_filename);
 
   io::RestartReader reader(h5_filename);
   io::load_params_from_h5(*params_, reader);
@@ -867,7 +1166,7 @@ ProblemIn::ProblemIn(
     std::println("# Override applied: {} = {}", key, expr);
   }
 
-  std::println("# Restart load ... Complete\n");
+  std::println("# Restart file loaded.\n");
 }
 
 void ProblemIn::apply_restart_override(const std::string &key,

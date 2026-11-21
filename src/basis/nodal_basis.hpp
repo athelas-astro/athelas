@@ -101,6 +101,18 @@ class NodalBasis {
   [[nodiscard]] auto differentiation_matrix() const noexcept
       -> AthelasArray2D<double>;
 
+  /**
+   * @brief Bernstein control-coefficient <-> nodal maps on the reference cell.
+   *
+   * bernstein_to_nodal()(p, j) = B_j^k(eta_p + 0.5), with k = nNodes - 1, maps
+   * control coefficients to Gauss-Legendre nodal values; nodal_to_bernstein()
+   * is its inverse.
+   */
+  [[nodiscard]] auto bernstein_to_nodal() const noexcept
+      -> AthelasArray2D<double>;
+  [[nodiscard]] auto nodal_to_bernstein() const noexcept
+      -> AthelasArray2D<double>;
+
   template <typename ViewType>
   static auto lagrange_polynomial(int j, double xi, const ViewType nodes)
       -> double {
@@ -122,8 +134,7 @@ class NodalBasis {
    * Legendre mode. ~O(h^{2k}) where the field is smooth, O(1) across a
    * discontinuity. Cheap -- one inverse-Vandermonde row dotted with the nodal
    * data, plus the nodal energy (Parseval, exact for the orthogonal Legendre
-   * modes under GL quadrature). Returns 1 for nNodes_ < 2 (no resolvable high
-   * mode), so callers fall back to full upwinding there.
+   * modes under GL quadrature). 
    */
   [[nodiscard]] KOKKOS_INLINE_FUNCTION auto
   modal_decay_indicator(const AthelasArray3D<double> U, const int ix,
@@ -153,6 +164,8 @@ class NodalBasis {
   AthelasArray2D<double> differentiation_matrix_;
   AthelasArray2D<double> vandermonde_;
   AthelasArray2D<double> inv_vandermonde_;
+  AthelasArray2D<double> bernstein_to_nodal_;
+  AthelasArray2D<double> nodal_to_bernstein_;
 
   /** @brief Initialize all basis quantities */
   void initialize_basis(AthelasArray3D<double> derived, const Mesh *mesh);
@@ -162,6 +175,9 @@ class NodalBasis {
 
   /** @brief Build Vandermonde and inverse Vandermonde matrices */
   void build_vandermonde_matrices();
+
+  /** @brief Build the Bernstein control-coefficient <-> nodal maps */
+  void build_bernstein_matrices();
 
   /** @brief Compute diagonal mass matrix. */
   void compute_mass_matrix(const Mesh *mesh);
@@ -182,13 +198,15 @@ template <Interface Face>
 KOKKOS_FUNCTION auto basis_eval(AthelasArray3D<double> phi,
                                 AthelasArray3D<double> u, const int i,
                                 const int v) -> double {
-  static const int nq = static_cast<int>(phi.extent(2));
-  static const IndexRange qb(nq);
+  // Not static: the unit tests evaluate bases of different orders in one
+  // process, and a cached node count from the first order indexes past the
+  // face slot of a lower-order basis.
+  const int nq = static_cast<int>(phi.extent(2));
 
   // offset accounts for the design that primitive/aux variables have interface
   // storage while the evolved/conserved variables do not. It ensures
   // that the indexing is over interior collocation points.
-  static const int nq_p_i = static_cast<int>(phi.extent(2)); // size of nodes
+  const int nq_p_i = nq; // size of nodes
   const int nq_u = static_cast<int>(u.extent(1));
   const int offset = (nq_u == nq_p_i) ? 0 : 1;
   if constexpr (Face == Interface::Left) {

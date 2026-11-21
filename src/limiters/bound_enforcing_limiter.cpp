@@ -2,7 +2,6 @@
  * @file bound_enforcing_limiter.cpp
  * --------------
  *
- * @author Brandon L. Barker
  * @brief Implementation of bound enforcing limiters for enforcing physicality.
  *
  * @details This file implements a suite of bound enforcing limiters based on
@@ -29,6 +28,7 @@
 #include <cstdlib> /* abs */
 
 #include "basic_types.hpp"
+#include "basis/bernstein.hpp"
 #include "basis/polynomial_basis.hpp"
 #include "eos/eos_variant.hpp"
 #include "geometry/mesh.hpp"
@@ -38,10 +38,11 @@
 #include "limiters/slope_limiter_utilities.hpp"
 #include "loop_layout.hpp"
 #include "math/utils.hpp"
+#include "pgen/problem_in.hpp"
 
 namespace athelas::bel {
 
-using basis::NodalBasis, basis::basis_eval;
+using basis::NodalBasis, basis::basis_eval, basis::bernstein_coefficient;
 using math::utils::ratio;
 
 /**
@@ -59,16 +60,14 @@ using math::utils::ratio;
  *   - Cell average tau_avg > 0
  *   - Density limiter applied before dependent limiters
  */
-void limit_specific_volume(StageData &stage_data, const Mesh &mesh) {
-  constexpr static double EPSILON = 1.0e-30; // maybe make this smarter
+void limit_specific_volume(AthelasArray3D<double> U,
+                           const LimiterContext &ctx) {
+  const double epsilon = ctx.config.specific_volume_floor;
 
-  const auto &basis = stage_data.basis();
-  const int order = basis.order();
-
-  auto U = stage_data.get_field("evolved");
-  auto dm_deta = mesh.dm_deta();
-  auto weights = mesh.weights();
-  auto phi = basis.phi();
+  const int n_nodes = ctx.n_nodes;
+  auto dm_deta = ctx.dm_deta;
+  auto weights = ctx.weights;
+  auto phi = ctx.phi;
   constexpr int idx_tau = 0;
 
   athelas::par_for(
@@ -78,22 +77,15 @@ void limit_specific_volume(StageData &stage_data, const Mesh &mesh) {
         const double avg = cell_average_mass(U, dm_deta, weights, idx_tau, i);
         // Compute minimum over collocation and face evaluation points.
         double u_min = avg;
-        for (int q = 0; q <= order + 1; ++q) {
+        for (int q = 0; q < n_nodes + 2; ++q) {
           u_min = std::min(u_min, basis_eval(phi, U, i, idx_tau, q));
         }
 
-        // Compute theta
-        double theta = 1.0;
-        if (u_min < EPSILON) {
-          const double denom = avg - u_min;
-          if (denom > EPSILON) {
-            theta = std::min(1.0, (avg - EPSILON) / denom);
-          }
-        }
+        const double theta = zhang_shu_theta_lower_bound(avg, u_min, epsilon);
 
         // 4. Rescale polynomial
         if (theta < 1.0) {
-          for (int q = 0; q < order; ++q) {
+          for (int q = 0; q < n_nodes; ++q) {
             const double nodal = U(i, q, idx_tau);
 
             U(i, q, idx_tau) = (1.0 - theta) * avg + theta * nodal;
@@ -110,23 +102,18 @@ void limit_specific_volume(StageData &stage_data, const Mesh &mesh) {
  * simplex constraint sum_k X_k = 1 whenever the incoming nodal polynomial
  * satisfies it.
  */
-void limit_mass_fractions(StageData &stage_data, const Mesh &mesh) {
+void limit_mass_fractions(AthelasArray3D<double> mass_fractions,
+                          const LimiterContext &ctx) {
   constexpr static double X_FLOOR = 1.0e-99;
 
-  if (!stage_data.enabled("composition")) {
-    return;
-  }
-
-  const auto &basis = stage_data.basis();
-  const int nNodes = basis.order();
+  const int nNodes = ctx.n_nodes;
   if (nNodes <= 1) {
     return;
   }
 
-  auto mass_fractions = stage_data.mass_fractions("evolved");
-  auto dm_deta = mesh.dm_deta();
-  auto weights = mesh.weights();
-  auto phi = basis.phi();
+  auto dm_deta = ctx.dm_deta;
+  auto weights = ctx.weights;
+  auto phi = ctx.phi;
   const int ncomps = static_cast<int>(mass_fractions.extent(2));
 
   athelas::par_for(
@@ -162,45 +149,47 @@ void limit_mass_fractions(StageData &stage_data, const Mesh &mesh) {
 /**
  * @brief Nonlinear Zhang–Shu limiter for specific internal energy.
  *
- * Enforces e >= e_min(rho) at all DG nodes, where
- *
- *   e = E - 0.5 v^2,
- *
- * using a convex rescaling of the full conserved state:
+ * Enforces e >= e_min(rho) at all DG nodes and at both face traces, using a
+ * convex rescaling of the full conserved state:
  *
  *   U_new = U_avg + theta (U - U_avg).
  *
- * Because the constraint is nonlinear in theta, a bracketed
- * root solve is used per violating node to determine the
- * minimal admissible theta.
+ * The internal energy at a point x is the one the EOS sees there:
+ *
+ *   e(x) = sum_p phi_p(x) (E_p - 0.5 v_p^2).
+ *
+ * At a node this is E - 0.5 v^2. At a face it is the extrapolated nodal
+ * internal energy (fluid::specific_internal_energy_at_point), not
+ * E_f - 0.5 v_f^2 of the face traces.
+ *
+ * Under the rescaling, e(x) is exactly quadratic in theta:
+ *
+ *   e(x; theta) = e_bar + theta sum_p phi_p (dE_p - v_avg dv_p)
+ *                 - 0.5 theta^2 sum_p phi_p dv_p^2,
+ *
+ * with dX_p = X_p - X_avg and e_bar = E_avg - 0.5 v_avg^2. At a node the
+ * theta^2 coefficient is <= 0. At a face the extrapolation weights phi_p can
+ * be negative (degree >= 1), so the coefficient can be positive. The bound
+ * e_min is interpolated linearly between the average and the point, as
+ * before, and quadratic_admissible_theta gives each point's factor.
  */
 template <IonizationPhysics Ionization>
-void limit_internal_energy(StageData &stage_data, const Mesh &mesh) {
-  const auto &basis = stage_data.basis();
-  const auto &eos = stage_data.eos();
-  const int order = basis.order();
-
-  // Dummy placeholders (never used in Inactive case)
-  AthelasArray2D<double> e_ion_corr;
-  AthelasArray2D<double> ye;
-
-  if constexpr (Ionization == IonizationPhysics::Active) {
-    const auto *const ionization_state = stage_data.ionization_state();
-    const auto *const comps = stage_data.comps();
-    e_ion_corr = ionization_state->e_ion_corr();
-    ye = comps->ye();
-  }
-
-  auto U = stage_data.get_field("evolved");
-  auto dm_deta = mesh.dm_deta();
-  auto sqrt_gm = mesh.sqrt_gm();
-  auto weights = mesh.weights();
-  auto widths = mesh.widths();
+void limit_internal_energy(AthelasArray3D<double> U, const LimiterContext &ctx,
+                           const eos::EOS &eos,
+                           AthelasArray2D<double> number_density,
+                           AthelasArray2D<double> free_ye,
+                           AthelasArray2D<double> ybar,
+                           AthelasArray2D<double> e_ion_corr) {
+  const int n_nodes = ctx.n_nodes;
+  auto dm_deta = ctx.dm_deta;
+  auto sqrt_gm = ctx.sqrt_gm;
+  auto weights = ctx.weights;
+  auto widths = ctx.widths;
   constexpr int idx_tau = 0;
   constexpr int idx_vel = 1;
   constexpr int idx_ener = 2;
 
-  auto phi = basis.phi();
+  auto phi = ctx.phi;
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "BEL :: Limit internal energy", DevExecSpace(),
       1, U.extent(0) - 2, KOKKOS_LAMBDA(const int i) {
@@ -213,50 +202,57 @@ void limit_internal_energy(StageData &stage_data, const Mesh &mesh) {
 
         eos::EOSLambda lambda_avg;
         if constexpr (Ionization == IonizationPhysics::Active) {
-          // Cell-centered approximations
-          lambda_avg.data[1] = cell_average(ye, sqrt_gm, weights, widths(i), i);
-          lambda_avg.data[6] =
+          lambda_avg.data[eos::paczynski_lambda::number_density] =
+              cell_average(number_density, sqrt_gm, weights, widths(i), i);
+          lambda_avg.data[eos::paczynski_lambda::free_ye] =
+              cell_average(free_ye, sqrt_gm, weights, widths(i), i);
+          lambda_avg.data[eos::paczynski_lambda::ybar] =
+              cell_average(ybar, sqrt_gm, weights, widths(i), i);
+          lambda_avg.data[eos::paczynski_lambda::e_ion_corr] =
               cell_average(e_ion_corr, sqrt_gm, weights, widths(i), i);
         }
-        const double e_min_avg = min_sie(eos, 1.0 / tau_avg, lambda_avg.ptr());
+        const double energy_margin = ctx.config.specific_internal_energy_margin;
+        const double e_min_avg =
+            min_sie(eos, 1.0 / tau_avg, lambda_avg.ptr()) + energy_margin;
 
         // --- Compute global theta ---
+        // Each point (nodes and both faces) gives the quadratic
+        // g(theta) = c0 + c1 theta + c2 theta^2 of e(x; theta) - e_min.
+        const double c0 = etot_avg - (0.5 * v_avg * v_avg) - e_min_avg;
         double theta_cell = 1.0;
-        for (int q = 0; q <= order + 1; ++q) {
+        for (int q = 0; q < n_nodes + 2; ++q) {
           const double tau_q = basis_eval(phi, U, i, idx_tau, q);
-          const double v_q = basis_eval(phi, U, i, idx_vel, q);
-          const double E_q = basis_eval(phi, U, i, idx_ener, q);
-
           const double rho_q = 1.0 / tau_q;
 
           eos::EOSLambda lambda_q;
           if constexpr (Ionization == IonizationPhysics::Active) {
-            lambda_q.data[1] = ye(i, q);
-            lambda_q.data[6] = e_ion_corr(i, q);
+            lambda_q.data[eos::paczynski_lambda::number_density] =
+                number_density(i, q);
+            lambda_q.data[eos::paczynski_lambda::free_ye] = free_ye(i, q);
+            lambda_q.data[eos::paczynski_lambda::ybar] = ybar(i, q);
+            lambda_q.data[eos::paczynski_lambda::e_ion_corr] = e_ion_corr(i, q);
           }
 
-          const double e_min_q = min_sie(eos, rho_q, lambda_q.ptr());
-          const double e_q = E_q - 0.5 * v_q * v_q;
+          const double e_min_q =
+              min_sie(eos, rho_q, lambda_q.ptr()) + energy_margin;
 
-          if (e_q <= e_min_q) {
-            auto target = [&](double t) -> auto {
-              const double v_t = v_avg + t * (v_q - v_avg);
-              const double E_t = etot_avg + t * (E_q - etot_avg);
-              const double e_t = E_t - 0.5 * v_t * v_t;
-
-              return e_t - (1.0 - t) * e_min_avg - t * e_min_q;
-            };
-
-            // Solve for smallest admissible theta
-            const double theta_q = bisection(target);
-
-            theta_cell = std::min(theta_cell, theta_q);
+          double c1 = e_min_avg - e_min_q;
+          double c2 = 0.0;
+          for (int p = 0; p < n_nodes; ++p) {
+            const double weight = phi(i, q, p);
+            const double dv = U(i, p, idx_vel) - v_avg;
+            const double de = U(i, p, idx_ener) - etot_avg;
+            c1 += weight * (de - (v_avg * dv));
+            c2 -= 0.5 * weight * dv * dv;
           }
+
+          theta_cell =
+              std::min(theta_cell, quadratic_admissible_theta(c0, c1, c2));
         }
 
         // --- Scale polynomials ---
         if (theta_cell < 1.0) {
-          for (int q = 0; q < order; ++q) {
+          for (int q = 0; q < n_nodes; ++q) {
             U(i, q, idx_tau) =
                 tau_avg + theta_cell * (U(i, q, idx_tau) - tau_avg);
             U(i, q, idx_vel) = v_avg + theta_cell * (U(i, q, idx_vel) - v_avg);
@@ -267,60 +263,125 @@ void limit_internal_energy(StageData &stage_data, const Mesh &mesh) {
       });
 }
 
+template void limit_internal_energy<IonizationPhysics::Active>(
+    AthelasArray3D<double> U, const LimiterContext &ctx, const eos::EOS &eos,
+    AthelasArray2D<double> number_density, AthelasArray2D<double> free_ye,
+    AthelasArray2D<double> ybar, AthelasArray2D<double> e_ion_corr);
+template void limit_internal_energy<IonizationPhysics::Inactive>(
+    AthelasArray3D<double> U, const LimiterContext &ctx, const eos::EOS &eos,
+    AthelasArray2D<double> number_density, AthelasArray2D<double> free_ye,
+    AthelasArray2D<double> ybar, AthelasArray2D<double> e_ion_corr);
+
+auto BoundLimiterConfig::from(const ProblemIn *pin) -> BoundLimiterConfig {
+  const auto *const params = pin->param();
+  return {.specific_volume_floor =
+              params->get<double>("limiter.bound.fluid.specific_volume_floor"),
+          .specific_internal_energy_margin = params->get<double>(
+              "limiter.bound.fluid.specific_internal_energy_margin"),
+          .specific_radiation_energy_floor = params->get<double>(
+              "limiter.bound.radiation.specific_energy_floor"),
+          .flux_factor_max =
+              params->get<double>("limiter.bound.radiation.flux_factor_max")};
+}
+
+auto LimiterContext::from(const StageData &stage_data,
+                          const BoundLimiterConfig config) -> LimiterContext {
+  const auto &basis = stage_data.basis();
+  const auto &mesh = stage_data.mesh();
+  return LimiterContext{.phi = basis.phi(),
+                        .nodal_to_bernstein = basis.nodal_to_bernstein(),
+                        .dm_deta = mesh.dm_deta(),
+                        .sqrt_gm = mesh.sqrt_gm(),
+                        .weights = mesh.weights(),
+                        .widths = mesh.widths(),
+                        .n_nodes = mesh.n_nodes(),
+                        .config = config};
+}
+
 /**
  * @brief Apply bound enforcing limiters for fluid variables
  *
  * @param stage_data The stage data containing solution arrays
- * @param mesh The mesh structure with geometric information
+ * @param config Bounds and safety factors
  */
-void apply_bound_enforcing_limiter(StageData &stage_data) {
+void apply_bound_enforcing_limiter(StageData &stage_data,
+                                   const BoundLimiterConfig config) {
+  apply_bound_enforcing_limiter(stage_data.get_field("evolved"), stage_data,
+                                config);
+}
+
+void apply_bound_enforcing_limiter(AthelasArray3D<double> U,
+                                   const StageData &stage_data,
+                                   const BoundLimiterConfig config) {
   const auto &mesh = stage_data.mesh();
-  if (stage_data.basis().order() > 1) {
-    limit_specific_volume(stage_data, mesh);
-    if (stage_data.enabled("ionization")) {
-      limit_internal_energy<IonizationPhysics::Active>(stage_data, mesh);
-    } else {
-      limit_internal_energy<IonizationPhysics::Inactive>(stage_data, mesh);
-    }
-    // TODO(astrobarker): When mass fractions are evolved we will want to
-    // call their BEL here.
-    // limit_mass_fractions(stage_data, mesh);
+  if (mesh.n_nodes() <= 1) {
+    return;
   }
+  const auto ctx = LimiterContext::from(stage_data, config);
+
+  limit_specific_volume(U, ctx);
+  if (stage_data.enabled("ionization")) {
+    const auto *const ionization_state = stage_data.ionization_state();
+    limit_internal_energy<IonizationPhysics::Active>(
+        U, ctx, stage_data.eos(), stage_data.comps()->number_density(),
+        ionization_state->free_ye(), ionization_state->ybar(),
+        ionization_state->e_ion_corr());
+  } else {
+    // The ionization arrays are never touched in the Inactive case.
+    limit_internal_energy<IonizationPhysics::Inactive>(
+        U, ctx, stage_data.eos(), AthelasArray2D<double>(),
+        AthelasArray2D<double>(), AthelasArray2D<double>(),
+        AthelasArray2D<double>());
+  }
+  // TODO(astrobarker): When mass fractions are evolved we will want to
+  // call their BEL here.
+  // if (stage_data.enabled("composition")) {
+  //   limit_mass_fractions(stage_data.mass_fractions("evolved"), ctx,
+  //                        stage_data.comps()->ncomps());
+  // }
 }
 
 /**
  * @brief Apply bound enforcing limiters for radiation variables
  *
  * @param stage_data The stage data containing solution arrays
- * @param mesh The mesh structure with geometric information
+ * @param config Bounds and safety factors
  */
-void apply_bound_enforcing_limiter_rad(StageData &stage_data) {
-  const auto &mesh = stage_data.mesh();
-  if (stage_data.basis().order() == 1) {
+void apply_bound_enforcing_limiter_rad(StageData &stage_data,
+                                       const BoundLimiterConfig config) {
+  apply_bound_enforcing_limiter_rad(stage_data.get_field("evolved"),
+                                    LimiterContext::from(stage_data, config));
+}
+
+void apply_bound_enforcing_limiter_rad(AthelasArray3D<double> U,
+                                       const LimiterContext &ctx) {
+  if (ctx.n_nodes <= 1) {
     return;
   }
-  limit_rad_energy(stage_data, mesh);
-  // limit_rad_momentum(stage_data, mesh);
+  // Order matters: limit_rad_momentum rescales toward the cell average and
+  // needs E_avg > 0 to land inside the cone.
+  limit_rad_energy(U, ctx);
+  limit_rad_momentum(U, ctx);
 }
 
 /**
  * @brief Zhang–Shu positivity limiter for specific radiation energy.
  *
- * Enforces E_rad/rho >= EPSILON at all DG nodes via linear scaling:
+ * Enforces E_rad/rho >= EPSILON at every Bernstein control coefficient, and
+ * so over the whole cell, via linear scaling:
  *
  *   E_new = E_avg + theta (E - E_avg),
  *
- * where theta is computed once per cell from the minimum nodal value.
+ * where theta is computed once per cell from the minimum control
+ * coefficient. The cell average is preserved.
  */
-void limit_rad_energy(StageData &stage_data, const Mesh &mesh) {
-  constexpr static double EPSILON = 1.0e-13; // maybe make this smarter
+void limit_rad_energy(AthelasArray3D<double> U, const LimiterContext &ctx) {
+  const double epsilon = ctx.config.specific_radiation_energy_floor;
 
-  const auto &basis = stage_data.basis();
-  const int order = basis.order();
-
-  auto U = stage_data.get_field("evolved");
-  auto dm_deta = mesh.dm_deta();
-  auto weights = mesh.weights();
+  const int n_nodes = ctx.n_nodes;
+  auto dm_deta = ctx.dm_deta;
+  auto weights = ctx.weights;
+  auto nodal_to_bernstein = ctx.nodal_to_bernstein;
   constexpr int idx_rad_energy = 3;
 
   athelas::par_for(
@@ -329,21 +390,26 @@ void limit_rad_energy(StageData &stage_data, const Mesh &mesh) {
         const double E_avg =
             cell_average_mass(U, dm_deta, weights, idx_rad_energy, i);
 
-        // --- Compute minimum over cell ---
-        double theta = 1.0;
-        for (int q = 0; q < order; ++q) {
-          double E_q = U(i, q, idx_rad_energy);
+        // Bail out if the state average is genuinely inadmissible.
+        if (!(E_avg >= epsilon) || !std::isfinite(E_avg)) {
+          return;
+        }
 
-          // Solve for smallest admissible theta
-          if (E_q < EPSILON) {
-            const double theta_q = backtrace(E_avg, E_q, EPSILON);
-            theta = std::min(theta, theta_q);
-          }
+        // --- Compute minimum over the Bernstein control coefficients ---
+        // The polynomial lies in the convex hull of its control coefficients,
+        // so bounding them bounds E_rad over the whole cell -- not only at the
+        // nodes and the two faces.
+        double theta = 1.0;
+        for (int j = 0; j < n_nodes; ++j) {
+          const double E_q = bernstein_coefficient(nodal_to_bernstein, U, i,
+                                                   idx_rad_energy, j);
+          theta =
+              std::min(theta, zhang_shu_theta_lower_bound(E_avg, E_q, epsilon));
         }
 
         // --- Rescale ---
         if (theta < 1.0) {
-          for (int q = 0; q < order; ++q) {
+          for (int q = 0; q < n_nodes; ++q) {
             const double E_q = U(i, q, idx_rad_energy);
             U(i, q, idx_rad_energy) = E_avg + theta * (E_q - E_avg);
           }
@@ -358,7 +424,8 @@ void limit_rad_energy(StageData &stage_data, const Mesh &mesh) {
  *
  *   |F| <= c E
  *
- * at all DG nodes using convex rescaling of the radiation state:
+ * at every Bernstein control coefficient, and so over the whole cell, using
+ * convex rescaling of the radiation state:
  *
  *   (E,F)_new = (E,F)_avg + theta [(E,F) - (E,F)_avg].
  *
@@ -367,54 +434,93 @@ void limit_rad_energy(StageData &stage_data, const Mesh &mesh) {
  * The required theta is obtained analytically from the linear
  * intersection with the boundary |F| = cE.
  *
- * Should be applied after radiation energy positivity.
+ * Exception: if the cell-average flux is outside the cone, F is first scaled
+ * so that the average sits on the cone. This step is not Zhang-Shu: it
+ * changes the cell average of F, and so the radiation momentum F / c^2.
+ * The energy does not change.
+ *
+ * The bound carries a safety factor: the constraint enforced is
+ * |F| <= flux_factor_max c E with flux_factor_max < 1, so a limited cell
+ * lands strictly inside the cone. The closure clamps the flux factor at one,
+ * so a state on the cone sits on the kink of the closure.
  */
-void limit_rad_momentum(StageData &stage_data, const Mesh &mesh) {
+void limit_rad_momentum(AthelasArray3D<double> U, const LimiterContext &ctx) {
   constexpr static double c = constants::c_cgs;
+  // The implicit radiation solve reads the same parameter (initial_guess).
+  const double flux_factor_max = ctx.config.flux_factor_max;
 
-  const auto &basis = stage_data.basis();
-  const int order = basis.order();
-
-  auto U = stage_data.get_field("evolved");
-  auto sqrt_gm = mesh.sqrt_gm();
-  auto weights = mesh.weights();
-  auto widths = mesh.widths();
+  const int n_nodes = ctx.n_nodes;
+  auto dm_deta = ctx.dm_deta;
+  auto weights = ctx.weights;
+  auto nodal_to_bernstein = ctx.nodal_to_bernstein;
   constexpr int idx_rad_energy = 3;
   constexpr int idx_rad_flux = 4;
 
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "BEL :: Limit rad momentum", DevExecSpace(), 1,
       U.extent(0) - 2, KOKKOS_LAMBDA(const int i) {
+        // Mass-weighted average: the quantity the DG mass matrix conserves.
+        // Rescaling toward any other average changes the conserved state.
         const double E_avg =
-            cell_average(U, sqrt_gm, weights, widths(i), idx_rad_energy, i);
+            cell_average_mass(U, dm_deta, weights, idx_rad_energy, i);
+        double F_avg = cell_average_mass(U, dm_deta, weights, idx_rad_flux, i);
 
-        const double F_avg =
-            cell_average(U, sqrt_gm, weights, widths(i), idx_rad_flux, i);
+        // Bail out if the state average is genuinely inadmissible.
+        // TODO(astrobarker): [bel] This should just be a failure.
+        if (!(E_avg > 0.0)) {
+          return;
+        }
 
-        // --- Compute theta ---
+        // Convex rescaling can only reach states between the polynomial and
+        // the cell average. An implicit stage at an unresolved front can
+        // return an average outside the cone (a diffusion flux larger than
+        // the free-streaming limit). Project it: scale F so the average sits
+        // on the cone.
+        // TODO(astrobarker): [bel, radiation] This is not ideal, seems hacky.
+        // TODO(astrobarker): [bel, radiation] Perhaps move to a pre-limiter
+        // fixup call.
+        const double cone_avg = flux_factor_max * c * E_avg;
+        if (!(cone_avg > std::abs(F_avg))) {
+          const double shrink = cone_avg / std::abs(F_avg);
+          for (int q = 0; q < n_nodes; ++q) {
+            U(i, q, idx_rad_flux) *= shrink;
+          }
+          F_avg *= shrink;
+        }
+
+        // --- Compute theta over the Bernstein control coefficients ---
+        // The cone is convex and the Bernstein basis is a non-negative
+        // partition of unity, so |g_j| <= tau c b_j at every control
+        // coefficient gives |F| <= tau c E over the whole cell.
         double theta_cell = 1.0;
-        for (int q = 0; q <= order; ++q) {
-          const double E_q = U(i, q, idx_rad_energy);
-          const double F_q = U(i, q, idx_rad_flux);
+        for (int j = 0; j < n_nodes; ++j) {
+          const double E_q = bernstein_coefficient(nodal_to_bernstein, U, i,
+                                                   idx_rad_energy, j);
+          const double F_q =
+              bernstein_coefficient(nodal_to_bernstein, U, i, idx_rad_flux, j);
 
-          if (std::abs(F_q) > c * E_q) {
-            const double s = math::utils::sgn(F_q);
-            const double numerator = c * E_avg - s * F_avg;
-            const double denominator = s * (F_q - F_avg) - c * (E_q - E_avg);
+          const double s = math::utils::sgn(F_q);
+          const double violation = s * F_q - flux_factor_max * c * E_q;
+          if (violation <= 0.0) {
+            continue;
+          }
 
-            if (std::abs(denominator) > 1e-14) {
-
-              const double theta_q = numerator / denominator;
-
-              theta_cell =
-                  std::min(theta_cell, std::max(0.0, std::min(1.0, theta_q)));
-            }
+          // s F(theta) <= tau c E(theta) with the linear parameterization
+          // gives theta <= numerator / denominator. The denominator is the
+          // violation minus the (non-positive) average slack, hence strictly
+          // positive here; the guard is defensive only.
+          const double numerator = cone_avg - s * F_avg;
+          const double denominator =
+              violation - (s * F_avg - flux_factor_max * c * E_avg);
+          if (denominator > 0.0) {
+            const double theta_q = numerator / denominator;
+            theta_cell = std::min(theta_cell, std::clamp(theta_q, 0.0, 1.0));
           }
         }
 
-        // --- Rescale polynomial. ---
+        // --- Rescale the volume-node coefficients. ---
         if (theta_cell < 1.0) {
-          for (int q = 0; q <= order; ++q) {
+          for (int q = 0; q < n_nodes; ++q) {
             U(i, q, idx_rad_energy) =
                 E_avg + theta_cell * (U(i, q, idx_rad_energy) - E_avg);
 

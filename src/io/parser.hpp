@@ -3,10 +3,13 @@
 #include <algorithm>
 #include <expected>
 #include <fstream>
+#include <limits>
 #include <ranges>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "utils/error.hpp"
 
 namespace athelas::io {
 
@@ -274,30 +277,74 @@ class Parser {
 // TODO(astrobarker): Could be nice to make a "loadtxt" style wrapper
 // that loads and gets.
 
+/**
+ * @brief Convert one field to T, or throw.
+ *
+ * The whole field must convert. A field that does not convert, or that has
+ * text after the number (for example "1.5e33abc", or "26.0" for an integer),
+ * is an error.
+ */
+template <typename T>
+auto convert_field(const std::string &field, const size_t row_index,
+                   const size_t column_index) -> T {
+  if constexpr (std::is_same_v<T, std::string>) {
+    return field;
+  } else {
+    static_assert(std::is_arithmetic_v<T>,
+                  "Parser columns must be std::string or arithmetic");
+    const auto fail = [&]() {
+      throw_athelas_error(
+          "Parser: invalid " +
+          std::string(std::is_integral_v<T> ? "integer" : "numeric") +
+          " value '" + field + "' in data row " + std::to_string(row_index) +
+          ", column " + std::to_string(column_index) + ".");
+    };
+    size_t parsed = 0;
+    try {
+      if constexpr (std::is_integral_v<T>) {
+        const long long value = std::stoll(field, &parsed);
+        if (parsed != field.size() ||
+            value < static_cast<long long>(std::numeric_limits<T>::min()) ||
+            value > static_cast<long long>(std::numeric_limits<T>::max())) {
+          fail();
+        }
+        return static_cast<T>(value);
+      } else {
+        const double value = std::stod(field, &parsed);
+        if (parsed != field.size()) {
+          fail();
+        }
+        return static_cast<T>(value);
+      }
+    } catch (const std::logic_error &) {
+      // std::invalid_argument and std::out_of_range from stoll / stod.
+      fail();
+    }
+    return T{};
+  }
+}
+
+/**
+ * @brief Extract one column, converted to T.
+ *
+ * Throws if a row has no field at column_index or if a field does not
+ * convert (see convert_field).
+ */
 template <typename T = std::string>
 auto get_column_by_index(const Parser::ParseResult &data, size_t column_index)
     -> std::vector<T> {
   std::vector<T> column;
   column.reserve(data.rows.size());
 
-  for (const auto &row : data.rows) {
-    if (column_index < row.size()) {
-      if constexpr (std::is_same_v<T, std::string>) {
-        column.push_back(row[column_index]);
-      } else if constexpr (std::is_arithmetic_v<T>) {
-        try {
-          if constexpr (std::is_integral_v<T>) {
-            column.push_back(static_cast<T>(std::stoll(row[column_index])));
-          } else {
-            column.push_back(static_cast<T>(std::stod(row[column_index])));
-          }
-        } catch (const std::exception &) {
-          column.push_back(T{}); // Default value on parse error
-        }
-      }
-    } else {
-      column.push_back(T{}); // Default value for missing columns
+  for (size_t row_index = 0; row_index < data.rows.size(); ++row_index) {
+    const auto &row = data.rows[row_index];
+    if (column_index >= row.size()) {
+      throw_athelas_error("Parser: data row " + std::to_string(row_index) +
+                          " has no column " + std::to_string(column_index) +
+                          ".");
     }
+    column.push_back(
+        convert_field<T>(row[column_index], row_index, column_index));
   }
   return column;
 }
@@ -316,27 +363,20 @@ auto get_column_by_name(const Parser::ParseResult &data,
   return get_column_by_index<T>(data, column_index);
 }
 
+// Lazy view of one column. Each element converts on access and throws as
+// get_column_by_index does.
 template <typename T = std::string>
 auto get_column_view_by_index(const Parser::ParseResult &data,
                               size_t column_index) {
-  return data.rows |
-         std::views::transform([column_index](const auto &row) -> T {
-           if (column_index < row.size()) {
-             if constexpr (std::is_same_v<T, std::string>) {
-               return row[column_index];
-             } else if constexpr (std::is_arithmetic_v<T>) {
-               try {
-                 if constexpr (std::is_integral_v<T>) {
-                   return static_cast<T>(std::stoll(row[column_index]));
-                 } else {
-                   return static_cast<T>(std::stod(row[column_index]));
-                 }
-               } catch (const std::exception &) {
-                 return T{};
-               }
-             }
+  return std::views::iota(size_t{0}, data.rows.size()) |
+         std::views::transform([&data, column_index](const size_t row_index) {
+           const auto &row = data.rows[row_index];
+           if (column_index >= row.size()) {
+             throw_athelas_error("Parser: data row " +
+                                 std::to_string(row_index) + " has no column " +
+                                 std::to_string(column_index) + ".");
            }
-           return T{};
+           return convert_field<T>(row[column_index], row_index, column_index);
          });
 }
 

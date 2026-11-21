@@ -1,11 +1,15 @@
 #pragma once
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "Kokkos_Macros.hpp"
+#include "kokkos_abstraction.hpp"
 #include "kokkos_types.hpp"
+#include "loop_layout.hpp"
 #include <Kokkos_Core.hpp>
 
 namespace athelas::math::linalg {
@@ -30,17 +34,15 @@ using VecStore = Kokkos::View<Scalar **, Layout, MemSpace>; // [N,m] or [N-1, m]
 using PivotStore = Kokkos::View<int *, Layout, MemSpace>; // [m]
 
 /**
- * @brief Computes a quadrature-weighted L2 error norm for a Newton-Raphson
- * iteration.
+ * @brief Block-tridiagonal matrix-vector multiplication
  *
- * @param du      2D Kokkos view of shape (nx, 4*nNodes) containing the Newton
- * residual vector
- * @param wgts    1D Kokkos view of length nNodes containing quadrature weights
- * @return Quadrature- and geometry-weighted L2 norm of the residual
+ * Uses the same block convention as block_thomas_solve: block row i reads
+ * diagonal(i), lower(i - 1) for the coupling to block i - 1, and upper(i) for
+ * the coupling to block i + 1.
  */
-auto newton_norm_l2(AthelasArray2D<double> du, AthelasArray2D<double> sqrt_gm,
-                    AthelasArray1D<double> dr, AthelasArray1D<double> wgts)
-    -> double;
+void newton_block_tridiag_matvec(int N, int m, BlockStore lower,
+                                 BlockStore diagonal, BlockStore upper,
+                                 VecStore x, VecStore y);
 
 /**
  * @struct ThomasScratch
@@ -190,4 +192,110 @@ void tri_sym_diag(int n, std::vector<double> &d, std::vector<double> &e,
                   std::vector<double> &array);
 KOKKOS_FUNCTION
 void invert_matrix(std::vector<double> &M, int n);
+
+/**
+ * @brief In-place batched right multiply: A_b <- A_b B_{b + offset} for b in
+ * [0, count).
+ *
+ * Every block is n x n with n <= MaxN. Each (block, row) is one parallel
+ * iteration, which builds its row of the product in a stack buffer of MaxN
+ * entries. A count of zero does nothing.
+ */
+template <int MaxN>
+void right_multiply_blocks(AthelasArray3D<double> A, AthelasArray3D<double> B,
+                           const int count, const int offset, const int n) {
+  assert(n <= MaxN && "right_multiply_blocks: block larger than MaxN");
+  if (count <= 0) {
+    return;
+  }
+  athelas::par_for(
+      DEFAULT_LOOP_PATTERN, "linalg :: right multiply blocks", DevExecSpace(),
+      0, count - 1, 0, n - 1, KOKKOS_LAMBDA(int b, int r) {
+        Kokkos::Array<double, MaxN> row;
+        for (int j = 0; j < n; ++j) {
+          row[j] = 0.0;
+          for (int k = 0; k < n; ++k) {
+            row[j] += A(b, r, k) * B(b + offset, k, j);
+          }
+        }
+        for (int j = 0; j < n; ++j) {
+          A(b, r, j) = row[j];
+        }
+      });
+}
+
+/**
+ * @brief Batched matrix-vector product: y_b = A_b x_b for b in [0, count).
+ *
+ * Every block is n x n. A count of zero does nothing.
+ */
+inline void multiply_blocks_vector(AthelasArray3D<double> A,
+                                   AthelasArray2D<double> x,
+                                   AthelasArray2D<double> y, const int count,
+                                   const int n) {
+  if (count <= 0) {
+    return;
+  }
+  athelas::par_for(
+      DEFAULT_LOOP_PATTERN, "linalg :: multiply blocks vector", DevExecSpace(),
+      0, count - 1, 0, n - 1, KOKKOS_LAMBDA(int b, int r) {
+        double value = 0.0;
+        for (int j = 0; j < n; ++j) {
+          value += A(b, r, j) * x(b, j);
+        }
+        y(b, r) = value;
+      });
+}
+
+namespace detail {
+inline void check_weighted_norm_views(const AthelasArray2D<double> &value,
+                                      const AthelasArray2D<double> &scale) {
+  assert(value.extent(0) > 0 && value.extent(1) > 0 &&
+         "weighted norm: empty view");
+  assert(value.extent(0) == scale.extent(0) &&
+         value.extent(1) == scale.extent(1) &&
+         "weighted norm: value and scale extents differ");
+}
+} // namespace detail
+
+// Root mean square of value / scale.
+inline auto weighted_rms_norm(AthelasArray2D<double> value,
+                              AthelasArray2D<double> scale) -> double {
+  detail::check_weighted_norm_views(value, scale);
+  double sum = 0.0;
+  const int rows = static_cast<int>(value.extent(0));
+  const int cols = static_cast<int>(value.extent(1));
+  athelas::par_reduce(
+      DEFAULT_LOOP_PATTERN, "Weighted RMS norm", DevExecSpace(), 0, rows - 1, 0,
+      cols - 1,
+      KOKKOS_LAMBDA(int i, int j, double &total) {
+        assert(scale(i, j) > 0.0 && "weighted norm: scale must be > 0");
+        const double x = value(i, j) / scale(i, j);
+        total += x * x;
+      },
+      Kokkos::Sum<double>(sum));
+  return std::sqrt(sum / (static_cast<double>(rows) * cols));
+}
+
+// Maximum of |value / scale|.
+inline auto weighted_max_norm(AthelasArray2D<double> value,
+                              AthelasArray2D<double> scale) -> double {
+  detail::check_weighted_norm_views(value, scale);
+  double result = 0.0;
+  const int rows = static_cast<int>(value.extent(0));
+  const int cols = static_cast<int>(value.extent(1));
+  athelas::par_reduce(
+      DEFAULT_LOOP_PATTERN, "Weighted max norm", DevExecSpace(), 0, rows - 1, 0,
+      cols - 1,
+      KOKKOS_LAMBDA(int i, int j, double &largest) {
+        assert(scale(i, j) > 0.0 && "weighted norm: scale must be > 0");
+        const double x = std::abs(value(i, j) / scale(i, j));
+        // NaN fails every comparison, so std::max and the Kokkos::Max join
+        // drop it. Count it as +inf, which every join keeps.
+        largest = std::isnan(x) ? std::numeric_limits<double>::infinity()
+                                : std::max(largest, x);
+      },
+      Kokkos::Max<double>(result));
+  return result;
+}
 } // namespace athelas::math::linalg

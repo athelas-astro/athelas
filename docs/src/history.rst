@@ -34,9 +34,8 @@ History output is configured under ``config.output.history``:
 
 The relevant controls are:
 
-* ``history.fn`` -- history filename. The default is based on the problem name.
-* ``history.dt`` -- history output cadence. If omitted, it defaults to a
-  fraction of the HDF5 output cadence.
+* ``history.fn`` -- history filename. The default is ``athelas.hst``.
+* ``history.dt`` -- history output cadence. The default is ``dt_hdf5 / 10``.
 
 The output directory is controlled by the normal command-line ``-o`` option or
 the corresponding parsed ``output.dir`` parameter.
@@ -55,10 +54,14 @@ quantities, including:
 * ``Total Kinetic Energy [erg]``
 * ``Total Momentum [g cm / s]``
 * ``Fluid Boundary Energy Rate [erg / s]``
+* ``Inner Boundary Radius [cm]`` and ``Outer Boundary Radius [cm]`` -- the
+  positions of the inner face of the first interior cell and the outer face of
+  the last interior cell. The mesh is Lagrangian, so these follow the
+  material at the domain edges.
 
 Additional columns are registered when their physics packages are enabled. For
-example, radiation runs add radiation energy, radiation momentum, and radiation
-boundary energy rate columns. Nickel heating runs add total isotope masses.
+example, radiation runs add radiation energy and radiation momentum columns.
+Nickel heating runs add total isotope masses.
 
 Gravity runs add, among others:
 
@@ -79,9 +82,10 @@ value.
 Diagnostics can also add history columns. For example, enabling the shock
 tracker adds:
 
-* ``Shock Radius [cm]``
-* ``Shock Cell Index``
-* ``Shock Compression [1 / s]``
+* ``Inner Shock Radius [cm]``, ``Inner Shock Cell Index``,
+  ``Inner Shock Strength``
+* ``Outer Shock Radius [cm]``, ``Outer Shock Cell Index``,
+  ``Outer Shock Strength``
 
 See :doc:`diagnostics` for the available tracker quantities and their meanings.
 
@@ -108,11 +112,13 @@ For related columns that share an expensive calculation, use
 .. code-block:: cpp
 
    history.add_quantities(
-       {"Shock Radius [cm]", "Shock Cell Index", "Shock Compression [1 / s]"},
-       [](const MeshState &state, const Mesh &mesh) {
-         const auto shock = diagnostics::detect_shock(state, mesh);
-         return std::vector<double>{shock.radius, shock.cell,
-                                    shock.compression};
+       {"Outer Shock Radius [cm]", "Outer Shock Cell Index",
+        "Outer Shock Strength"},
+       [min_strength](const MeshState &state, const Mesh &mesh) {
+         const auto shocks =
+             diagnostics::detect_shocks(state, mesh, min_strength);
+         return std::vector<double>{shocks.outer.radius, shocks.outer.cell,
+                                    shocks.outer.strength};
        });
 
 This keeps ``HistoryOutput`` stateless across writes while avoiding duplicate

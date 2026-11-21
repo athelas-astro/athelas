@@ -1,26 +1,18 @@
 #include <cmath>
 
 #include "eos/eos.hpp"
-#include "eos_variant.hpp"
 #include "solvers/root_finders.hpp"
 #include "utils/constants.hpp"
-namespace athelas::eos {
 
-using root_finders::RootFinder, root_finders::NewtonAlgorithm,
-    root_finders::RelativeError, root_finders::HybridError,
-    root_finders::ToleranceConfig;
+namespace athelas::eos {
 
 /**
  * @brief Paczynski pressure from density and temperature
- * NOTE:: Lambda contents:
- * 0: N (for ion pressure)
- * 1: ye
- * 2: ybar (mean ionization state)
  */
 [[nodiscard]] auto Paczynski::pressure_from_density_temperature(
     const double rho, const double temp, const double *const lambda) -> double {
   const double N = lambda[paczynski_lambda::number_density];
-  const double ye = lambda[paczynski_lambda::ye];
+  const double ye = lambda[paczynski_lambda::free_ye];
   const double ybar = lambda[paczynski_lambda::ybar];
 
   const double pion = p_ion(rho, temp, N);
@@ -35,8 +27,6 @@ using root_finders::RootFinder, root_finders::NewtonAlgorithm,
 
 /**
  * @brief Paczynski temperature from density and specific internal energy
- * NOTE:: Lambda contents:
- * 7: temperature_guess
  */
 [[nodiscard]] auto
 Paczynski::temperature_from_density_sie(const double rho, const double sie,
@@ -44,32 +34,28 @@ Paczynski::temperature_from_density_sie(const double rho, const double sie,
     -> double {
   const double temperature_guess = lambda[EOS_LAMBDA_TEMPERATURE];
   auto target = [&sie](const double temperature, const double rho,
-                       const double *const lambda) {
+                       const double *const lambda) -> double {
     return sie_from_density_temperature(rho, temperature, lambda) - sie;
   };
-  static constexpr double T_lo = 500.0;
-  static constexpr double T_hi = 1.0e12;
-  const double res =
-      root_finder_.solve(target, T_lo, T_hi, temperature_guess, rho, lambda);
-  return res;
+  return root_finder_.solve(target, temperature_floor_, temperature_ceiling,
+                            temperature_guess, rho, lambda);
 }
 
 /**
  * @brief Paczynski temperature from density and pressure
- * NOTE:: Lambda contents:
- * 7: temperature_guess
  */
 [[nodiscard]] auto Paczynski::temperature_from_density_pressure(
     const double rho, const double pressure, const double *const lambda) const
     -> double {
   const double temperature_guess = lambda[EOS_LAMBDA_TEMPERATURE];
   auto target = [&pressure](const double temperature, const double rho,
-                            const double *const lambda) {
+                            const double *const lambda) -> double {
     return pressure_from_density_temperature(rho, temperature, lambda) -
            pressure;
   };
   const double res =
-      root_finder_.solve(target, 1.0, 5.0e12, temperature_guess, rho, lambda);
+      root_finder_.solve(target, temperature_floor_, temperature_ceiling,
+                         temperature_guess, rho, lambda);
   return res;
 }
 
@@ -83,63 +69,34 @@ Paczynski::temperature_from_density_sie(const double rho, const double sie,
 
 /**
  * @brief Paczynski pressure from conserved variables.
- * NOTE:: Lambda contents:
- * 0: N (for ion pressure)
- * 1: ye
- * 2: ybar (mean ionization state)
- * 3: sigma1
- * 4: sigma2
- * 5: sigma3
- * 6: e_ioncorr (ionization corrcetion to internal energy)
- * 7: temperature_guess
  */
 [[nodiscard]] auto
 Paczynski::pressure_from_conserved(const double tau, const double V,
                                    const double EmT,
                                    const double *const lambda) const -> double {
-  const double N = lambda[paczynski_lambda::number_density];
-  const double ye = lambda[paczynski_lambda::ye];
-  const double ybar = lambda[paczynski_lambda::ybar];
-  const double rho = 1.0 / tau;
-
-  // TODO: use an internal temperature call here instead of from_conserved
   const double temperature = temperature_from_conserved(tau, V, EmT, lambda);
-
-  const double pion = p_ion(rho, temperature, N);
-
-  const double pednr = p_ednr(rho, ye);
-  const double pedr = p_edr(rho, ye);
-  const double ped = p_ed(pednr, pedr);
-  const double pend = p_end(rho, temperature, ybar, N);
-  const double pe = p_e(pend, ped);
-
-  return pe + pion;
+  return pressure_from_density_temperature(1.0 / tau, temperature, lambda);
 }
 
+// One temperature solve gives the pressure and gamma1.
 [[nodiscard]] auto Paczynski::sound_speed_from_conserved(
     const double tau, const double V, const double EmT,
     const double *const lambda) const -> double {
-  const auto gamma_1 = gamma1(tau, V, EmT, lambda);
-  const double pressure = pressure_from_conserved(tau, V, EmT, lambda);
-  return std::sqrt(pressure * gamma_1 * tau);
+  const double rho = 1.0 / tau;
+  const double temperature = temperature_from_conserved(tau, V, EmT, lambda);
+  const double pressure =
+      pressure_from_density_temperature(rho, temperature, lambda);
+  return sound_speed_from_density_temperature_pressure(rho, temperature,
+                                                       pressure, lambda);
 }
 
 /**
- * @brief invert Pacynski eos to get temperature given rho, sie
+ * @brief Paczynski temperature from conserved variables.
  */
 [[nodiscard]] auto Paczynski::temperature_from_conserved(
     const double tau, const double V, const double E,
     const double *const lambda) const -> double {
-  const double temperature_guess = lambda[EOS_LAMBDA_TEMPERATURE];
-  const double sie = E - 0.5 * V * V;
-  const double rho = 1.0 / tau;
-  static constexpr double T_lo = 500.0;
-  static constexpr double T_hi = 1.0e12;
-  auto target = [sie](double temperature, double rho,
-                      const double *const lambda) {
-    return sie_from_density_temperature(rho, temperature, lambda) - sie;
-  };
-  return root_finder_.solve(target, T_lo, T_hi, temperature_guess, rho, lambda);
+  return temperature_from_density_sie(1.0 / tau, E - 0.5 * V * V, lambda);
 }
 
 /**
@@ -151,16 +108,8 @@ Paczynski::pressure_from_conserved(const double tau, const double V,
 Paczynski::sie_from_density_pressure(const double rho, const double pressure,
                                      const double *const lambda) const
     -> double {
-  auto target = [pressure](double temperature, double rho,
-                           const double *const lambda) {
-    return pressure_from_rho_temperature(temperature, rho, lambda) - pressure;
-  };
-
-  const double temperature_guess = lambda[EOS_LAMBDA_TEMPERATURE];
-  const double dT = 0.9 * temperature_guess;
-  const double temperature = root_finder_.solve(target, temperature_guess - dT,
-                                                temperature_guess + 5.0 * dT,
-                                                temperature_guess, rho, lambda);
+  const double temperature =
+      temperature_from_density_pressure(rho, pressure, lambda);
   return sie_from_density_temperature(rho, temperature, lambda);
 }
 
@@ -171,7 +120,7 @@ Paczynski::sie_from_density_pressure(const double rho, const double pressure,
     double rho, double temp, double pressure, const double *lambda) const
     -> double {
   const double N = lambda[paczynski_lambda::number_density];
-  const double ye = lambda[paczynski_lambda::ye];
+  const double ye = lambda[paczynski_lambda::free_ye];
   const double ybar = lambda[paczynski_lambda::ybar];
   const double sigma1 = lambda[paczynski_lambda::sigma1];
 
@@ -179,7 +128,7 @@ Paczynski::sie_from_density_pressure(const double rho, const double pressure,
   const double pedr = p_edr(rho, ye);
   const double ped = p_ed(pednr, pedr);
   const double pend = p_end(rho, temp, ybar, N);
-  const double f = degeneracy_factor(ped, pednr, pedr);
+  const double f = degeneracy_factor(pednr, pedr);
 
   const double chi_rho =
       (rho / pressure) * dp_drho(temp, rho, ybar, pend, ped, f, N, sigma1);
@@ -189,36 +138,17 @@ Paczynski::sie_from_density_pressure(const double rho, const double pressure,
   return (chi_T * chi_T * pressure) / (cv * rho * temp) + chi_rho;
 }
 
-// TODO(astrobarker): make gamma1_from_T .....
-// This call is slow.
+// One temperature solve gives the pressure and gamma1.
 [[nodiscard]] auto Paczynski::gamma1(const double tau, const double V,
                                      const double EmT,
                                      const double *const lambda) const
     -> double {
-  const double N = lambda[paczynski_lambda::number_density];
-  const double ye = lambda[paczynski_lambda::ye];
-  const double ybar = lambda[paczynski_lambda::ybar];
-  const double sigma1 = lambda[paczynski_lambda::sigma1];
   const double rho = 1.0 / tau;
-
-  // TODO: use an internal temperature call here instead of from_conserved
   const double temperature = temperature_from_conserved(tau, V, EmT, lambda);
-
-  const double pressure = pressure_from_conserved(tau, V, EmT, lambda);
-
-  const double pednr = p_ednr(rho, ye);
-  const double pedr = p_edr(rho, ye);
-  const double ped = p_ed(pednr, pedr);
-  const double pend = p_end(rho, temperature, ybar, N);
-  const double f = degeneracy_factor(ped, pednr, pedr);
-
-  const double chi_rho = (rho / pressure) * dp_drho(temperature, rho, ybar,
-                                                    pend, ped, f, N, sigma1);
-  const double chi_T =
-      (temperature / pressure) * dp_dt(temperature, rho, lambda);
-  const double cv = dsie_dt(temperature, rho, lambda);
-
-  return (chi_T * chi_T * pressure) / (cv * rho * temperature) + chi_rho;
+  const double pressure =
+      pressure_from_density_temperature(rho, temperature, lambda);
+  return gamma1_from_density_temperature_pressure(rho, temperature, pressure,
+                                                  lambda);
 }
 
 [[nodiscard]] auto Paczynski::gamma1() const -> double {
@@ -235,7 +165,7 @@ Paczynski::sie_from_density_pressure(const double rho, const double pressure,
 [[nodiscard]] auto Paczynski::p_ednr(const double rho, const double ye)
     -> double {
   static constexpr double FIVE_THIRDS = 5.0 / 3.0;
-  static constexpr double term = 9.991e12;
+  static constexpr double term = 9.91e12; // Paczynski (1983)
   return term * std::pow(rho * ye, FIVE_THIRDS);
 }
 
@@ -246,13 +176,21 @@ Paczynski::sie_from_density_pressure(const double rho, const double pressure,
   return term * std::pow(rho * ye, FOUR_THIRDS);
 }
 
+// The degenerate electron pressure interpolates the nonrelativistic and
+// relativistic limits: 1 / p_ed^2 = 1 / p_ednr^2 + 1 / p_edr^2. Write it with
+// the ratio x = p_ednr / p_edr so that no square overflows or underflows. A
+// gas with no free electrons (ye = 0) has p_ed = 0.
 [[nodiscard]] auto Paczynski::p_ed(const double p_ednr, const double p_edr)
     -> double {
-  return 1.0 / std::sqrt((1.0 / (p_ednr * p_ednr)) + (1.0 / (p_edr * p_edr)));
+  if (p_ednr == 0.0) {
+    return 0.0;
+  }
+  const double x = p_ednr / p_edr;
+  return p_ednr / std::sqrt(1.0 + (x * x));
 }
 
 [[nodiscard]] auto Paczynski::p_e(double p_end, double p_ed) -> double {
-  return std::sqrt(p_end * p_end + p_ed * p_ed);
+  return std::hypot(p_end, p_ed);
 }
 
 [[nodiscard]] auto Paczynski::p_ion(const double rho, const double T,
@@ -260,34 +198,19 @@ Paczynski::sie_from_density_pressure(const double rho, const double pressure,
   return N * rho * constants::k_B * T;
 }
 
-[[nodiscard]] auto Paczynski::degeneracy_factor(const double p_ed,
-                                                const double p_ednr,
+// f = (5 (p_ed / p_ednr)^2 + 4 (p_ed / p_edr)^2) / 3. With x = p_ednr / p_edr,
+// (p_ed / p_ednr)^2 = 1 / (1 + x^2) and (p_ed / p_edr)^2 = x^2 / (1 + x^2).
+// As ye -> 0, x -> 0 and f -> 5/3, the nonrelativistic value. A gas with no
+// free electrons has p_ednr = p_edr = 0; return the limit there, not 0 / 0.
+[[nodiscard]] auto Paczynski::degeneracy_factor(const double p_ednr,
                                                 const double p_edr) -> double {
-  static constexpr double ONE_THIRD = 1.0 / 3.0;
-  const double p_ed2 = p_ed * p_ed;
-  return ONE_THIRD *
-         (5.0 * p_ed2 / (p_ednr * p_ednr) + 4.0 * p_ed2 / (p_edr * p_edr));
-}
-
-/**
- * @brief internal eos function to get pressure from rho, temperature
- */
-[[nodiscard]] auto
-Paczynski::pressure_from_rho_temperature(const double temperature,
-                                         const double rho,
-                                         const double *const lambda) -> double {
-  const double N = lambda[paczynski_lambda::number_density];
-  const double ye = lambda[paczynski_lambda::ye];
-  const double ybar = lambda[paczynski_lambda::ybar];
-  const double pion = p_ion(rho, temperature, N);
-
-  const double pednr = p_ednr(rho, ye);
-  const double pedr = p_edr(rho, ye);
-  const double ped = p_ed(pednr, pedr);
-  const double pend = p_end(rho, temperature, ybar, N);
-  const double pe = p_e(pend, ped);
-
-  return pe + pion;
+  if (p_ednr == 0.0) {
+    constexpr double FIVE_THIRDS = 5.0 / 3.0;
+    return FIVE_THIRDS;
+  }
+  const double x = p_ednr / p_edr;
+  const double x2 = x * x;
+  return (5.0 + (4.0 * x2)) / (3.0 * (1.0 + x2));
 }
 
 /**
@@ -299,7 +222,7 @@ Paczynski::sie_from_density_temperature(const double rho,
                                         const double *const lambda) -> double {
   static constexpr double THREE_HALVES = 1.5;
   const double N = lambda[paczynski_lambda::number_density];
-  const double ye = lambda[paczynski_lambda::ye];
+  const double ye = lambda[paczynski_lambda::free_ye];
   const double ybar = lambda[paczynski_lambda::ybar];
   const double e_ion_corr = lambda[paczynski_lambda::e_ion_corr];
   const double pednr = p_ednr(rho, ye);
@@ -307,7 +230,7 @@ Paczynski::sie_from_density_temperature(const double rho,
   const double ped = p_ed(pednr, pedr);
   const double pend = p_end(rho, temperature, ybar, N);
   const double pe = p_e(pend, ped);
-  const double f = degeneracy_factor(ped, pednr, pedr);
+  const double f = degeneracy_factor(pednr, pedr);
 
   return THREE_HALVES * N * constants::k_B * temperature +
          pe / (rho * (f - 1.0)) + e_ion_corr;
@@ -323,7 +246,7 @@ Paczynski::sie_from_density_temperature(const double rho,
   const double inv_T = 1.0 / T;
   const double inv_kT = inv_T / (kb);
   const double N = lambda[paczynski_lambda::number_density];
-  const double ye = lambda[paczynski_lambda::ye];
+  const double ye = lambda[paczynski_lambda::free_ye];
   const double ybar = lambda[paczynski_lambda::ybar];
   const double sigma1 = lambda[paczynski_lambda::sigma1];
   const double sigma2 = lambda[paczynski_lambda::sigma2];
@@ -334,11 +257,11 @@ Paczynski::sie_from_density_temperature(const double rho,
   const double ped = p_ed(pednr, pedr);
   const double pend = p_end(rho, T, ybar, N);
   const double pe = p_e(pend, ped);
-  const double f = degeneracy_factor(ped, pednr, pedr);
+  const double f = degeneracy_factor(pednr, pedr);
 
   return THREE_HALVES * N * kb +
-         (pend * pend * inv_T) / (pe * rho * (f - 1)) *
-             (1.0 + (1.0 * inv_sigma1_plus_ybar) *
+         (pend * pend * inv_T) / (pe * rho * (f - 1.0)) *
+             (1.0 + inv_sigma1_plus_ybar *
                         (THREE_HALVES * sigma1 + sigma2 * inv_kT)) +
          (N * inv_T) * ((sigma2 * inv_sigma1_plus_ybar) *
                             (THREE_HALVES * ybar - sigma2 * inv_kT) +
@@ -354,7 +277,7 @@ Paczynski::sie_from_density_temperature(const double rho,
   static constexpr double kb = constants::k_B;
 
   const double N = lambda[paczynski_lambda::number_density];
-  const double ye = lambda[paczynski_lambda::ye];
+  const double ye = lambda[paczynski_lambda::free_ye];
   const double ybar = lambda[paczynski_lambda::ybar];
   const double sigma1 = lambda[paczynski_lambda::sigma1];
   const double sigma2 = lambda[paczynski_lambda::sigma2];
@@ -373,7 +296,6 @@ Paczynski::sie_from_density_temperature(const double rho,
                                        (THREE_HALVES * sigma1 + sigma2 / kT));
 }
 
-// TODO(astrobarker): pass in pe instead of computing
 /*
  * @brief Paczynski dp_drho
  * TODO(astrobarker): pass in pe instead of computing
@@ -393,21 +315,9 @@ Paczynski::sie_from_density_temperature(const double rho,
          (1.0 / (pe * rho)) * (pend2 + f * ped * ped);
 }
 
-[[nodiscard]] auto Paczynski::eps_min(double rho, const double *lambda)
+[[nodiscard]] auto Paczynski::eps_min(double rho, const double *lambda) const
     -> double {
-  const double ye = lambda[paczynski_lambda::ye];
-  const double e_ion_corr = lambda[paczynski_lambda::e_ion_corr];
-
-  const double pednr = p_ednr(rho, ye);
-  const double pedr = p_edr(rho, ye);
-  const double ped = p_ed(pednr, pedr);
-  const double f = degeneracy_factor(ped, pednr, pedr);
-
-  // Minimum sie at T->0 for the (frozen) ionization state: the cold electron
-  // degeneracy energy plus the stored ionization energy. Including e_ion_corr
-  // keeps this consistent with sie_from_density_temperature, so the energy
-  // floor matches the lower end of the temperature-inversion bracket.
-  return ped / (rho * (f - 1.0)) + e_ion_corr;
+  return sie_from_density_temperature(rho, temperature_floor_, lambda);
 }
 
 [[nodiscard]] auto Paczynski::cv_from_density_temperature(

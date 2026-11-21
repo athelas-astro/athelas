@@ -16,7 +16,9 @@ config.mesh = {
   nx = 128,
   xl = 0.0,
   xr = 1.0,
-  grid_type = "uniform",
+  -- type = "uniform",
+  type = "tanh", -- uniform | logarithmic | tanh
+  tanh = { inner = 3.0, outer = 0.0 },
 }
 
 config.physics = {
@@ -29,7 +31,7 @@ config.physics = {
 }
 
 config.basis = {
-  nnodes = 1,
+  nnodes = 2,
 }
 
 config.bc = {
@@ -48,15 +50,10 @@ config.output = {
   },
 }
 
-config.fluid = {
-  limiter = {
-    enabled = true,
-    type = "moment",
-    b_tvd = 1.0,
-    m_tvb = 0.0,
-    tci_opt = true,
-    tci_val = 0.1,
-    characteristic = false,
+config.limiter = {
+  slope = {
+    method = "minmod",
+    troubled_cell = { enabled = true, threshold = 0.1 },
   },
 }
 

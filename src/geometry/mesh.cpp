@@ -17,26 +17,26 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <sstream>
 #include <vector>
 
 #include "basic_types.hpp"
+#include "geometry/grid_spacing.hpp"
 #include "geometry/mesh.hpp"
 #include "kokkos_abstraction.hpp"
 #include "kokkos_types.hpp"
 #include "loop_layout.hpp"
 #include "math/quadrature.hpp"
 #include "math/utils.hpp"
-#include "utils/utilities.hpp"
 
 namespace athelas {
 
-Mesh::Mesh(const ProblemIn *pin)
+Mesh::Mesh(const ProblemIn *pin, const grid::CoordinateProvider &provider)
     : nElements_(pin->param()->get<int>("mesh.nx")),
       nNodes_(pin->param()->get<int>("basis.nnodes")), mSize_(nElements_ + 2),
       xL_(pin->param()->get<double>("mesh.xl")),
       xR_(pin->param()->get<double>("mesh.xr")),
       geometry_(pin->param()->get<std::string>("mesh.geometry")),
-      grid_type_(pin->param()->get<std::string>("mesh.grid_type")),
       nodes_("Nodes", nNodes_), weights_("weights_", nNodes_),
       centers_("Centers", mSize_), widths_("widths_", mSize_),
       x_l_("Left Interface", mSize_ + 1), mass_("Cell mass_", mSize_),
@@ -63,8 +63,18 @@ Mesh::Mesh(const ProblemIn *pin)
     weights_(q) = tmp_weights[q];
   }
 
+  spacing_type_ = grid::spacing_type_from_string(
+      pin->param()->get<std::string>("mesh.type"));
+  grid_variable_ = grid::mesh_variable_from_string(
+      pin->param()->get<std::string>("mesh.variable"));
+
+  // Maybe only pull when using a tanh mesh?
+  tanh_params_ = {.inner = pin->param()->get<double>("mesh.tanh.inner"),
+                  .outer = pin->param()->get<double>("mesh.tanh.outer")};
+
   build_integration_matrix();
-  create_grid(pin);
+  // The provider is needed only to place the faces, so it is not stored.
+  create_grid(pin, provider);
 }
 
 // Return cell center
@@ -126,49 +136,110 @@ auto Mesh::do_geometry() const noexcept -> bool {
   return geometry_ == "spherical";
 }
 
-// grid creation logic
-void Mesh::create_grid(const ProblemIn *pin) {
-  if (utilities::to_lower(grid_type_) == "uniform") {
-    create_uniform_grid();
-  } else if (utilities::to_lower(grid_type_) == "logarithmic") {
-    // Need to be careful of coordinates with log grid!
-    if (xL_ < 0.0 || xR_ < 0.0) {
-      throw_athelas_error(
-          "Negative coordinates are not supported with logarithmic gridding!");
-    }
-    if (xL_ == 0.0) {
-      // We cannot have a boundary at 0 with a log grid. We replace the inner
-      // boundary arbitrarily with 1.0e-4 * xR and warn the user to perhaps
-      // consider asetting a better inner boundary.
-      // This logic is not very general and might be made smarter.
-      // It also is not an important edge case.
-      const double new_xl = 1.0e-4 * xR_;
-      std::stringstream ss;
-      ss << std::scientific << std::setprecision(3) << new_xl;
-      athelas_warning("Logarithmic grid requestion with XL = 0.0. This does "
-                      "not work. Setting xL = 10^-4 * xR = " +
-                      ss.str() +
-                      ". You might consider setting a more appropriate value.");
+/**
+ * @brief Create the mesh
+ */
+void Mesh::create_grid(const ProblemIn *pin,
+                       const grid::CoordinateProvider &provider) {
 
-      // update outer boundary in params and in class
-      auto &xl_pin = pin->param()->get_mutable_ref<double>("mesh.xl");
-      xl_pin = new_xl;
-      xL_ = new_xl;
+  // For largely historic reasons, the Uniform and Logarithmic meshes have
+  // bespoke builders.
+  if (grid_variable_ == grid::MeshVariable::Radius) {
+    if (spacing_type_ == grid::SpacingType::Uniform) {
+      create_uniform_grid();
+      return;
     }
-    create_log_grid();
-  } else {
-    throw_athelas_error("Unknown grid type '" + grid_type_ + "' provided!");
+    if (spacing_type_ == grid::SpacingType::Logarithmic) {
+      // Need to be careful of coordinates with log grid!
+      if (xL_ < 0.0 || xR_ < 0.0) {
+        throw_athelas_error("Negative coordinates are not supported with "
+                            "logarithmic gridding!");
+      }
+      if (xL_ == 0.0) {
+        // We cannot have a boundary at 0 with a log grid. We replace the inner
+        // boundary arbitrarily with 1.0e-4 * xR and warn the user to perhaps
+        // consider setting a better inner boundary.
+        const double new_xl = 1.0e-4 * xR_;
+        std::stringstream ss;
+        ss << std::scientific << std::setprecision(3) << new_xl;
+        athelas_warning("Logarithmic grid requested with XL = 0.0. This does "
+                        "not work. Setting xL = 10^-4 * xR = " +
+                        ss.str() + ".");
+        auto &xl_param = pin->param()->get_mutable_ref<double>("mesh.xl");
+        xl_param = new_xl;
+        xL_ = new_xl;
+      }
+      create_log_grid();
+      return;
+    }
   }
+
+  // Generic mesh construction
+  create_graded_grid(provider);
+}
+
+/**
+ * @brief Place faces in the chosen mesh variable, then map them to radius.
+ *
+ * The mesh variable v is a monotone function of position r(v), so the game is
+ * to subdivide [v_min, v_max] with the chosen spacing type and invert v(r).
+ */
+void Mesh::create_graded_grid(const grid::CoordinateProvider &provider) {
+  auto widths_h = Kokkos::create_mirror_view(widths_);
+  auto centers_h = Kokkos::create_mirror_view(centers_);
+  auto x_l_h = Kokkos::create_mirror_view(x_l_);
+
+  // We must play a game -- a mesh is built before any problem generator
+  // has run (the basis needs it). We note the mesh as provisional.
+  // A problem generator may install a coordinate provider to rebuild
+  // the mesh in another monotone variable.
+  bool in_radius = grid_variable_ == grid::MeshVariable::Radius;
+  if (!in_radius && provider.empty()) {
+    in_radius = true;
+    provisional_ = true;
+  } else {
+    provisional_ = false;
+  }
+
+  const double v_min = in_radius ? xL_ : provider.value_at_radius(xL_);
+  const double v_max = in_radius ? xR_ : provider.value_at_radius(xR_);
+
+  std::vector<double> edges;
+  grid::fill_edges(spacing_type_, v_min, v_max, nElements_, tanh_params_,
+                   edges);
+
+  for (size_t i = 0; i < edges.size(); ++i) {
+    x_l_h(static_cast<int>(i)) =
+        in_radius ? edges[i] : provider.radius_at_value(edges[i]);
+  }
+
+  if (!in_radius) {
+    // Ghost faces must be extrapolated in radius, not mapped through the
+    // provider.
+    const int n = nElements_;
+    x_l_h(0) = x_l_h(1) - (x_l_h(2) - x_l_h(1));
+    if (!(x_l_h(0) > 0.0) && do_geometry()) {
+      // Spherical geometry needs a positive radius; a wide first cell can
+      // mirror through the origin.
+      x_l_h(0) = 0.5 * x_l_h(1);
+    }
+    x_l_h(n + 2) = x_l_h(n + 1) + (x_l_h(n + 1) - x_l_h(n));
+  }
+
+  finalize_from_edges(x_l_h, widths_h, centers_h, "graded");
 }
 
 void Mesh::copy_from(const Mesh &other) {
+  spacing_type_ = other.spacing_type_;
+  grid_variable_ = other.grid_variable_;
+  tanh_params_ = other.tanh_params_;
+  provisional_ = other.provisional_;
   nElements_ = other.nElements_;
   nNodes_ = other.nNodes_;
   mSize_ = other.mSize_;
   xL_ = other.xL_;
   xR_ = other.xR_;
   geometry_ = other.geometry_;
-  grid_type_ = other.grid_type_;
 
   Kokkos::deep_copy(nodes_, other.nodes_);
   Kokkos::deep_copy(weights_, other.weights_);
@@ -238,30 +309,24 @@ void Mesh::build_integration_matrix() {
 }
 
 /**
- * @brief uniform mesh
+ * @brief Shared tail of every grid generator.
+ *
+ * @param x_l_h    host face positions, indices ilo-1 .. ihi+2 already filled
+ * @param widths_h host scratch, overwritten
+ * @param centers_h host scratch, overwritten
+ * @param what     name used in the error message if the faces are invalid
  */
-void Mesh::create_uniform_grid() {
-
-  const int ilo = 1; // first real zone
-  const int ihi = nElements_; // last real zone
-
-  auto widths_h = Kokkos::create_mirror_view(widths_);
-  auto centers_h = Kokkos::create_mirror_view(centers_);
-  auto x_l_h = Kokkos::create_mirror_view(x_l_);
-
-  const double dx = (xR_ - xL_) / static_cast<double>(nElements_);
-
-  x_l_h(0) = xL_ - dx;
-  for (int i = ilo; i <= ihi + 1; i++) {
-    x_l_h(i) = xL_ + static_cast<double>(i - ilo) * dx;
-  }
-  x_l_h(ihi + 1) = xR_;
-  x_l_h(ihi + 2) = xR_ + dx;
+void Mesh::finalize_from_edges(HostArray1D<double> x_l_h,
+                               HostArray1D<double> widths_h,
+                               HostArray1D<double> centers_h,
+                               const std::string &what) {
+  const int ilo = 1;
+  const int ihi = nElements_;
 
   for (int i = ilo - 1; i <= ihi + 1; i++) {
     if (!std::isfinite(x_l_h(i)) || !std::isfinite(x_l_h(i + 1)) ||
         x_l_h(i + 1) <= x_l_h(i)) {
-      throw_athelas_error("Invalid uniform grid construction!");
+      throw_athelas_error("Invalid " + what + " grid construction!");
     }
     widths_h(i) = x_l_h(i + 1) - x_l_h(i);
     centers_h(i) = 0.5 * (x_l_h(i) + x_l_h(i + 1));
@@ -273,7 +338,7 @@ void Mesh::create_uniform_grid() {
   Kokkos::deep_copy(x_l_, x_l_h);
 
   athelas::par_for(
-      DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: Create uniform grid", DevExecSpace(),
+      DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: Finalize grid", DevExecSpace(),
       ilo - 1, ihi + 1, KOKKOS_CLASS_LAMBDA(const int i) {
         grid_(i, 0) = x_l_(i);
         sqrt_gm_(i, 0) = get_sqrt_gm(x_l_(i));
@@ -287,57 +352,41 @@ void Mesh::create_uniform_grid() {
 }
 
 /**
+ * @brief uniform mesh
+ */
+void Mesh::create_uniform_grid() {
+  auto widths_h = Kokkos::create_mirror_view(widths_);
+  auto centers_h = Kokkos::create_mirror_view(centers_);
+  auto x_l_h = Kokkos::create_mirror_view(x_l_);
+
+  std::vector<double> edges;
+  grid::fill_edges(grid::SpacingType::Uniform, xL_, xR_, nElements_, {}, edges);
+  for (size_t i = 0; i < edges.size(); ++i) {
+    x_l_h(static_cast<int>(i)) = edges[i];
+  }
+
+  finalize_from_edges(x_l_h, widths_h, centers_h, "uniform");
+}
+
+/**
  * @brief logarithmic radial mesh generation
  *
  * Sets up logarithmically spaced cell edges and derives centers/widths from
  * those edges.
  */
 void Mesh::create_log_grid() {
-
-  const int ilo = 1; // first real zone
-  const int ihi = nElements_; // last real zone
-
   auto widths_h = Kokkos::create_mirror_view(widths_);
   auto centers_h = Kokkos::create_mirror_view(centers_);
   auto x_l_h = Kokkos::create_mirror_view(x_l_);
 
-  const double log_ratio = std::log(math::utils::ratio(xR_, xL_));
-  const double dlog = log_ratio / static_cast<double>(nElements_);
-  const double spacing_ratio = std::exp(dlog);
-
-  x_l_h(0) = xL_ / spacing_ratio;
-  for (int i = ilo; i <= ihi + 1; i++) {
-    x_l_h(i) = xL_ * std::exp(static_cast<double>(i - ilo) * dlog);
-  }
-  x_l_h(ihi + 1) = xR_;
-  x_l_h(ihi + 2) = xR_ * spacing_ratio;
-
-  for (int i = ilo - 1; i <= ihi + 1; i++) {
-    if (!std::isfinite(x_l_h(i)) || !std::isfinite(x_l_h(i + 1)) ||
-        x_l_h(i + 1) <= x_l_h(i)) {
-      throw_athelas_error("Invalid logarithmic grid construction!");
-    }
-    widths_h(i) = x_l_h(i + 1) - x_l_h(i);
-    centers_h(i) = 0.5 * (x_l_h(i) + x_l_h(i + 1));
+  std::vector<double> edges;
+  grid::fill_edges(grid::SpacingType::Logarithmic, xL_, xR_, nElements_, {},
+                   edges);
+  for (size_t i = 0; i < edges.size(); ++i) {
+    x_l_h(static_cast<int>(i)) = edges[i];
   }
 
-  // copy back to device mirrors
-  Kokkos::deep_copy(widths_, widths_h);
-  Kokkos::deep_copy(centers_, centers_h);
-  Kokkos::deep_copy(x_l_, x_l_h);
-
-  athelas::par_for(
-      DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: Create log grid", DevExecSpace(),
-      ilo - 1, ihi + 1, KOKKOS_CLASS_LAMBDA(const int i) {
-        grid_(i, 0) = x_l_(i);
-        sqrt_gm_(i, 0) = get_sqrt_gm(x_l_(i));
-        for (int q = 1; q < nNodes_ + 1; q++) {
-          grid_(i, q) = node_coordinate(i, q - 1);
-          sqrt_gm_(i, q) = get_sqrt_gm(grid_(i, q));
-        }
-        grid_(i, nNodes_ + 1) = x_l_(i + 1);
-        sqrt_gm_(i, nNodes_ + 1) = get_sqrt_gm(x_l_(i + 1));
-      });
+  finalize_from_edges(x_l_h, widths_h, centers_h, "logarithmic");
 }
 
 /**
@@ -398,7 +447,7 @@ void Mesh::compute_mass_r(AthelasArray3D<double> /*evolved*/) {
   const int ilo = get_ilo();
   const int ihi = get_ihi();
 
-  static const double geom_fac = (do_geometry()) ? 4.0 * constants::PI : 1.0;
+  const double geom_fac = (do_geometry()) ? 4.0 * constants::PI : 1.0;
 
   athelas::par_scan(
       DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: enclosed mass faces", DevExecSpace(),

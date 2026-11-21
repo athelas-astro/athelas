@@ -22,7 +22,11 @@ struct OpacityTable {
   std::size_t nX, nZ, nT, nR;
 };
 
-auto load_opacity_table(const std::string &filename) -> DataBox;
+// Load one opacity table from `filename`. `group` selects which mean:
+// "rosseland" or "planck". The two are independent tables and need not share
+// a grid, so each caller keeps its axis bounds.
+auto load_opacity_table(const std::string &filename, const std::string &group)
+    -> DataBox;
 
 // Helper function to read metadata attribute
 template <typename T>

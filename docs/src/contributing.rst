@@ -1,6 +1,5 @@
 .. _Catch2: https://github.com/catchorg/Catch2
 .. _singularity-eos: https://lanl.github.io/singularity-eos
-.. _JOSS: https://joss.theoj.org/about#ai-policy
 .. _cc: https://www.conventionalcommits.org/en/v1.0.0/
 .. _git-cliff: https://git-cliff.org/
 .. _semver: https://semver.org/
@@ -107,7 +106,6 @@ In order for a pull request to merge, we require:
 - Obey style guidleines (format with ``clang-format`` and pass the necessary test)
 - Pass the existing test suite
 - Have at least one approval from a Maintainer
-- If generative or agentic AI was used, add an appropriate disclosure (:ref:`ai`).
 - If applicable:
 
   - Write new tests for new features or bugs
@@ -223,7 +221,7 @@ Test Suite
 ----------
 
 Several sets of tests are triggered on a pull request: a static format
-check, a docs buld, build on multiple compilers, and a suite of unit and regression tests.
+check, a docs build, build on multiple compilers, and a suite of unit and regression tests.
 These are run through GitHub's CI infrastructure. These tests
 help ensure that modifications to the code do not break existing capabilities
 and ensure a consistent code style.
@@ -244,35 +242,63 @@ with unit tests enabled (see :ref:`build-opts`.).
 
 Regression
 ^^^^^^^^^^
-Regression tests run existing simulations and test against saved output
-in order to verify sustained capabilities.
-They are implemented in Python in
-``test/regression/``. To run the tests you will need a Python environment with
-at least ``numpy`` and ``h5py``. Tests can be ran manually as, e.g.,
+
+Regression tests run complete simulations. They live in ``test/regression/``
+and are written in Python with ``unittest``. They need a Python environment
+with ``numpy``, ``h5py``, and the ``athelas_tools`` package
+(``scripts/python/athelas_tools``). Run the whole suite, or one module, from
+``test/regression/``:
 
 .. code-block:: bash
 
-   python run_regression_tests.py --test test_marshak -e ../../build/athelas
+   python run_regression_tests.py -e ../../build/athelas
+   python run_regression_tests.py -t test_sod -e ../../build/athelas
 
+``-e`` uses an existing executable. Without it, each test builds ``Athelas``
+in its own build directory. The runner finds every ``test_*.py`` module
+itself, and CI runs the whole suite, so a new module needs no CI change.
 
-This will use an existing build of ``athelas`` located in ``build/athelas``.
-Without the ``-e`` option the runner will build ``Athelas`` locally.
-Each script ``test_problem.py`` has a correspodning "gold file" ``problem.gold``.
-The gold files contain the gold standard data that the output of the regression test
-is compared against. To generate new gold data, for example if a change is implemented
-that changes the behavior of a test (not erroneously) or a new test is created, run the test
-script with the ``--upgold`` option. This will create or update the corresponding ``.gold`` file.
-To add a new test:
+Each run uses ``OMP_NUM_THREADS`` from the environment, or one thread if it is
+not set. All runs of one test use the same thread count.
 
-1. Create a new test script.
+There are two kinds of regression test.
 
-   - Copy an existing test module, e.g., ``test_sod.py``
-   - Set the ``variables`` list to contain the quantities to test against
-   - Optionally, change the ``compression_factor`` to avoid overly large gold files.
-2. Run the script with the ``--upgold`` option
-3. Commit the test script and gold file
-4. Update the CI to include the new test (``athelas/.github/workflows/regression_testing.yml``)
+*Gold-file tests* compare a run with saved output in ``goldfiles/``
+(``test_sod``, ``test_sedov``, ``test_noh``, ``test_ejecta_csm``,
+``test_nickel``, ``test_one_zone_ionization``, ``test_marshak``,
+``test_radshock``). An entry passes when
 
+.. math::
+
+   |\mathrm{val} - \mathrm{ref}| \le r_\mathrm{tol}\,
+   (|\mathrm{ref}| + s) + 100\,\epsilon,
+
+with :math:`s` the largest magnitude of that variable in the run and
+:math:`\epsilon` the machine epsilon. The term :math:`s` gives entries near
+zero a tolerance on the scale of their field.
+
+*Accuracy tests* compare a run with an analytic solution, a reference table,
+an invariant, or an observed order of convergence. They have no gold file.
+
+To regenerate gold files after an intended change of behavior, add
+``--upgold`` (``-u``). It works with or without ``-t``:
+
+.. code-block:: bash
+
+   python run_regression_tests.py -t test_marshak -u -e ../../build/athelas
+
+To add a gold-file test:
+
+1. Copy an existing module, for example ``test_sod.py``.
+2. Set the ``varlist`` of output datasets to compare. Optionally set
+   ``compression_factor`` to keep every n-th entry and make the gold file
+   smaller.
+3. Run the module once with ``--upgold``.
+4. Commit the module and the gold file.
+
+An accuracy test needs no gold file. Prefer one when an analytic solution, a
+reference solution, or a convergence order can be measured. A gold file only
+detects a change; it does not show that the answer is right.
 
 Expectations for code review
 -----------------------------
@@ -351,36 +377,3 @@ General principle for everyone
 It's hard to convey tone in text correspondance. Try to read what
 others write favorably and try to write in such a way that your tone
 can't be mis-interpreted as malicious.
-
-.. _ai:
-
-AI Policy
----------
-
-``Athelas`` strives to maintain a high standard of code style, design, 
-and functionality. Generative AI is rapidly changing the way code is written.
-As a scientific tool for the community, we must ensure that the code base 
-stays maintainable, understandable, clean, and correct.
-The following guidelines apply to contributed code (pull requests) 
-as well as issues.
-
-.. note::
-
-   The following is inspired by the generative AI policy used in the 
-   Journal of Open Source Software (`JOSS`_).
-
-The use of generative AI for code submissions is allowed, however, 
-all such contributions must be disclosed in the pull request. This includes:
-
-* Tool use: The tools/models used (and versions) and where 
-  they were used (code, text, docs, etc).
-* The nature and scope of assistance: e.g., code generation, refactoring, 
-  test scaffolding, documenting, drafting, prototyping.
-* Confirmation of review: Authors must assert that human contributors reviewed, 
-  edited, validated all AI-assisted outputs and made the core design decisions.
-
-Failure to provide a disclosure may result in closing of the pull request 
-and rejection of the contributions. Repeated offenses may result in the user 
-being blocked from the repository.
-
-All code review, including conversation, will be conducted by humans.

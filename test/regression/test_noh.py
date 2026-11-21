@@ -63,9 +63,6 @@ class NohShockTubeTest(AthelasRegressionTest):
     """Test Noh simulation against gold standard data."""
     self.run_code()
     self.assertTrue(self.compare_gold())
-    if self.upgold:
-      print(f"Gold file {self.goldfile} successfully updated!")
-    self.assertTrue(True)
 
 
 def create_test_suite(executable_path=None):

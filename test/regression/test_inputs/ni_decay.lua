@@ -15,7 +15,7 @@ config.mesh = {
   nx = 64,
   xl = 0.0,
   xr = 3.622000e+09,
-  grid_type = "uniform",
+  type = "uniform",
 }
 
 config.physics = {
@@ -56,12 +56,9 @@ config.output = {
   },
 }
 
-config.fluid = {
-  limiter = {
-    enabled = true,
-    tci_opt = false,
-    tci_val = 0.1,
-    characteristic = false,
+config.limiter = {
+  slope = {
+    method = "minmod",
   },
 }
 

@@ -1,4 +1,4 @@
-local msun = 1.989e33 -- g
+local msun = 1.98840987e+33 -- g
 local foe = 1.0e51 -- erg
 local day = 86400.0 -- s
 
@@ -25,7 +25,9 @@ config.mesh = {
   nx = 512,
   xl = 100.0,
   xr = 7.0e5,
-  grid_type = "logarithmic",
+  variable = "mass", -- radius | mass
+  type = "tanh", -- uniform | logarithmic | tanh
+  tanh = { inner = 1.0, outer = 4.0 },
 }
 
 -- Enable physics units. Their individual controls appear in tables below.
@@ -38,26 +40,26 @@ config.physics = {
   engine = true,
 }
 
+-- Simulation time and integration scheme.
 config.time = {
-  t_end = 100.0 * day,
+  t_end = 200 * day,
   nlim = -1,
-  integrator = "IMEX_SSPRK11",
-  -- integrator = "IMEX_SSPRK22_DIRK",
-  -- integrator = "IMEX_ARK32_ESDIRK",
-  -- integrator = "IMEX_PDARS_ESDIRK",
+  integrator = "IMEX_ARS222",
 }
 
 config.basis = {
-  nnodes = 1,
+  nnodes = 2,
 }
 
 config.output = {
+  dt_hdf5 = config.time.t_end / 250.0,
   basename = "run",
   ncycle_out = 5,
-  dt_growth_frac = 2.0,
+  dt_growth_frac = 1.05,
   dt_init = 1.0e-16,
   history = {
     fn = config.problem.name .. ".hst",
+    dt = config.time.t_end / 10000.0,
   },
 }
 
@@ -65,10 +67,12 @@ config.output = {
 config.engine = {
   thermal = {
     enabled = true,
-    mode = "asymptotic", -- asymptotic or direct
+    mode = "asymptotic", -- asymptotic | direct
     energy = 1.0 * foe,
     tend = 0.1,
-    mend = 0.1,
+    mend = 0.2,
+    ratio_mass = 100.0,
+    ratio_time = 100.0,
   },
 }
 
@@ -78,47 +82,75 @@ config.composition = {
   ncomps = 21,
 }
 
+config.boxcar = {
+  enabled = true,
+  delta_m = 0.4 * msun,
+  passes = 4,
+  renormalize_totals = false,
+  method = "sweep", -- "sweep" | "centered"
+}
+
 config.ionization = {
   fn_ionization = "../data/atomic_data_ionization.dat",
   fn_degeneracy = "../data/atomic_data_degeneracy_factors.dat",
-  ncomps = 2,
-  solver = "linear", -- linear or log
+  saha_species = { { 1, 1 }, { 2, 4 }, { 6, 12 }, { 8, 16 } },
 }
 
 config.bc = {
-  fluid = { bc_i = "reflecting", bc_o = "surface" },
+  fluid = {
+    bc_i = "reflecting",
+    bc_o = "surface",
+    -- Fill the surface ghost by extrapolating the interior gradient.
+    surface_ghost_extrapolate = true,
+    -- Acoustic rarefaction velocity v + p/(rho c) at the surface face.
+    surface_rarefaction = true,
+  },
   radiation = { bc_i = "reflecting", bc_o = "free_streaming" },
 }
 
-config.fluid = {
-  limiter = {
-    enabled = true,
-    type = "minmod",
-    b_tvd = 1.0,
-    m_tvb = 0.0,
-    tci_opt = false,
-    tci_val = 0.25,
+config.limiter = {
+  slope = {
+    method = "minmod",
+    characteristic = false,
+    fluid = { enabled = true },
+    radiation = { enabled = true },
+    troubled_cell = {
+      enabled = false,
+      method = "fu_shu",
+      threshold = 0.05,
+    },
+    minmod = { b_tvd = 1.0, m_tvb = 0.0 },
+    -- moment = { b_tvd = 1.0, m_tvb = 0.0 },
   },
 }
 
 config.radiation = {
   discretization = "implicit",
-  ap_coefficient = 1.5,
   timestep = {
-    max_fractional_change_e = 0.01,
+    max_fractional_change_e = 0.075,
+    max_fractional_change_e_mode = 0.075,
     max_change_f = 0.05,
     energy_change_scale = 1.0e12,
   },
+  model = "m1_sipg",
+  llf_damping_coefficient = 0.0,
   newton = {
-    max_iter = 24,
-    tol = 1.0e-8,
-  },
-  limiter = {
-    type = "minmod",
-    m_tvb = 0.0,
-    b_tvd = 1.0,
-    tci_opt = false,
-    tci_val = 0.1,
+    report_statistics = false,
+    check_jacobian = false,
+    outer = {
+      max_iter = 64,
+      rtol = 1.0e-3,
+    },
+    inner = {
+      max_iter = 16,
+      -- Start at rtol_max while the transport coefficients are provisional.
+      -- Tighten toward rtol only when the refreshed outer residual requires
+      -- it.
+      rtol = 1.0e-4,
+      rtol_max = 1.0e-3,
+      forcing_factor = 0.5,
+      step_tol = 1.0e-12,
+    },
   },
 }
 
@@ -126,7 +158,8 @@ config.heating = {
   nickel = {
     enabled = true,
     model = "full_trapping",
-    operator_split = true,
+    operator_split = false,
+    cfl = 0.4, -- must be small (~0.1) for operator split heating
   },
 }
 
@@ -138,11 +171,15 @@ config.gravity = {
 
 config.eos = {
   type = "paczynski",
+  temperature_floor = 10.0,
 }
 
 config.opacity = {
   type = "tabular",
-  filename = "../data/opac_new.h5",
+  filename = "../data/opac_op.h5",
+  -- Initial metallicity of the progenitor. Metals above it (the C/O core)
+  -- are counted as helium in the table lookup.
+  base_metallicity = 0.0143,
   floors = {
     type = "core_envelope",
     core_rosseland = 0.24,
@@ -152,7 +189,8 @@ config.opacity = {
   },
 }
 
--- Useful diagnostics: optical depth calculation, shock & photosphere detectors
+-- Useful diagnostics: optical depth calculation, shock & photosphere detectors,
+-- and the luminosity that leaves the grid
 config.diagnostics = {
   optical_depth = {
     enabled = true,
@@ -162,6 +200,10 @@ config.diagnostics = {
     tau = 2.0 / 3.0, -- We can choose the value of tau for the photosphere.
   },
   shock = {
+    enabled = true,
+    min_strength = 0.1,
+  },
+  outer_luminosity = {
     enabled = true,
   },
 }

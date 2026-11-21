@@ -6,9 +6,10 @@ Athelas HDF5 loader with dynamic field/variable discovery.
 from __future__ import annotations
 
 import re
+import weakref
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar, Self
 
 import h5py
 import matplotlib.pyplot as plt
@@ -34,6 +35,12 @@ TRACKER_LABELS = {
   "photosphere": "Photosphere",
   "shock": "Shock",
 }
+
+INNER_BOUNDARY_RADIUS = "Inner Boundary Radius [cm]"
+OUTER_BOUNDARY_RADIUS = "Outer Boundary Radius [cm]"
+PHOTOSPHERE_RADIUS = "Photosphere Radius [cm]"
+
+C_LIGHT = consts.c.cgs.value
 
 
 class Quadrature:
@@ -70,6 +77,18 @@ class History:
     self.path = path
     self.columns, self.data = load_history(path)
 
+  @property
+  def time(self) -> np.typing.NDArray[Any]:
+    return self.data[:, 0]
+
+  def has_column(self, name: str) -> bool:
+    return name in self.columns
+
+  def column(self, name: str) -> np.typing.NDArray[Any]:
+    if name not in self.columns:
+      raise AthelasError(f"History file {self.path} has no column '{name}'")
+    return self.data[:, self.columns[name]]
+
   def nearest_row(self, time: float) -> np.typing.NDArray[Any]:
     return self.data[np.argmin(np.abs(self.data[:, 0] - time))]
 
@@ -78,25 +97,40 @@ class History:
       raise AthelasError(f"History file {self.path} has no column '{name}'")
     return float(self.nearest_row(time)[self.columns[name]])
 
+  def shock_columns(self) -> tuple[str, str] | None:
+    """Radius and cell-index columns of the shock used for breakout: the
+    outermost shock, or the single shock column of older histories."""
+    for prefix in ("Outer Shock", "Shock"):
+      names = (f"{prefix} Radius [cm]", f"{prefix} Cell Index")
+      if names[0] in self.columns:
+        return names
+    return None
+
   def breakout_time(self, *, interpolate: bool = True) -> float | None:
     """Time of shock breakout: the first time the shock reaches the photosphere.
 
-    Breakout is defined as the shock radius first crossing (reaching or
-    exceeding) the photosphere radius. Only rows with a finite shock radius and
-    a valid, finite photosphere radius are considered. Returns ``None`` if the
-    required tracker columns are absent or breakout never occurs in the run.
+    The shock is the outermost shock (``Outer Shock Radius [cm]``), or the
+    single shock of older histories. Breakout is the first row where the shock
+    radius reaches or exceeds the photosphere radius, or where the shock cell
+    index reaches the photosphere cell index. The cell test matters when the
+    photosphere is in the outermost cell: the shock then leaves the grid
+    without its radius passing the photosphere radius. Only rows with a finite
+    shock radius and a valid, finite photosphere radius are considered.
+    Returns ``None`` if the required tracker columns are absent or breakout
+    never occurs in the run.
 
-    When ``interpolate`` is true (default) the crossing time is linearly
-    interpolated between the bracketing history samples, since the trackers are
-    only recorded at output cadence; otherwise the first post-crossing sample
-    time is returned.
+    When ``interpolate`` is true (default) and the radii cross between two
+    samples, the crossing time is linearly interpolated between them, since the
+    trackers are only recorded at output cadence; otherwise the first
+    breakout sample time is returned.
     """
-    needed = ("Shock Radius [cm]", "Photosphere Radius [cm]")
-    if any(col not in self.columns for col in needed):
+    shock = self.shock_columns()
+    if shock is None or "Photosphere Radius [cm]" not in self.columns:
       return None
+    shock_radius, shock_cell_index = shock
 
     t = self.data[:, 0]
-    r_shock = self.data[:, self.columns["Shock Radius [cm]"]]
+    r_shock = self.data[:, self.columns[shock_radius]]
     r_ph = self.data[:, self.columns["Photosphere Radius [cm]"]]
 
     valid = np.isfinite(r_shock) & np.isfinite(r_ph)
@@ -109,11 +143,19 @@ class History:
     # gap = shock - photosphere; >= 0 once the shock has reached the surface.
     gap = r_shock[valid] - r_ph[valid]
     above = gap >= 0.0
+    cells = (shock_cell_index, "Photosphere Cell Index")
+    if all(col in self.columns for col in cells):
+      shock_cell = self.data[:, self.columns[shock_cell_index]][valid]
+      photosphere_cell = self.data[:, self.columns["Photosphere Cell Index"]]
+      above |= shock_cell >= photosphere_cell[valid]
     if not np.any(above):
       return None
 
     first = int(np.argmax(above))
-    if first == 0 or not interpolate:
+    # Interpolate only a true radius crossing between two samples.
+    if (
+      first == 0 or not interpolate or gap[first] < 0.0 or gap[first - 1] >= 0.0
+    ):
       return float(tv[first])
 
     g0, g1 = gap[first - 1], gap[first]
@@ -122,6 +164,42 @@ class History:
     frac = (0.0 - g0) / (g1 - g0)
     return float(tv[first - 1] + frac * (tv[first] - tv[first - 1]))
 
+  def observer_time(
+    self, radius_column: str = OUTER_BOUNDARY_RADIUS
+  ) -> np.typing.NDArray[Any] | None:
+    """Observer time of each row, measured from the arrival of the breakout
+    light.
+
+    Light that leaves radius r(t) at code time t reaches a distant observer
+    at t - r(t) / c, plus a constant. Relative to the breakout light,
+
+      t_obs = (t - t_bo) - (r(t) - r(t_bo)) / c,
+
+    with t_bo from breakout_time(). ``radius_column`` names the radius where
+    the light starts to stream freely: the outer boundary for the outer
+    luminosity (the default), or the photosphere for the photospheric
+    luminosity. With the outer boundary, the correction also removes the time
+    the light needs to cross the grid above the photosphere, so the result
+    does not depend on where the grid ends.
+
+    Returns None if the history has no breakout. Raises AthelasError if the
+    radius column is absent (histories written before the boundary-radius
+    columns existed).
+    """
+    if radius_column not in self.columns:
+      raise AthelasError(
+        f"History file {self.path} has no column '{radius_column}'; the "
+        "observer time needs the radius where the light leaves"
+      )
+    breakout = self.breakout_time()
+    if breakout is None:
+      return None
+    t = self.data[:, 0]
+    radius = self.data[:, self.columns[radius_column]]
+    finite = np.isfinite(radius)
+    radius_at_breakout = float(np.interp(breakout, t[finite], radius[finite]))
+    return (t - breakout) - (radius - radius_at_breakout) / C_LIGHT
+
 
 # ============================================================================
 # Main dataset
@@ -129,6 +207,10 @@ class History:
 
 
 class Athelas:
+  # Open instances. Fields read their datasets lazily, so each instance keeps
+  # its HDF5 file open until close().
+  _open: ClassVar[weakref.WeakSet[Athelas]] = weakref.WeakSet()
+
   def __init__(
     self,
     filename: str | Path,
@@ -163,8 +245,33 @@ class Athelas:
       self._history_path = Path(history)
 
     self._load()
+    Athelas._open.add(self)
 
   # end __init__
+
+  def close(self) -> None:
+    """Close the HDF5 file. Data that is not loaded yet can no longer be read."""
+    if getattr(self, "_f", None) is not None:
+      self._f.close()
+    Athelas._open.discard(self)
+
+  def __enter__(self) -> Self:
+    return self
+
+  def __exit__(self, *exc) -> None:
+    self.close()
+
+  @classmethod
+  def close_all(cls) -> None:
+    """Close the files of all open instances.
+
+    Use it before a directory of outputs is removed. On NFS an open file that
+    is deleted stays as a .nfs file, so the directory cannot be removed. An
+    instance can stay alive after its test, for example in the traceback of a
+    failure.
+    """
+    for dataset in list(cls._open):
+      dataset.close()
 
   def __str__(self) -> str:
     return self.info()
@@ -258,7 +365,17 @@ class Athelas:
     # Derived
     # ----------------------
     self._derived_registry = {
+      "internal_energy": self._derive_internal_energy,
       "flux_factor": self._derive_flux_factor,
+      "radiation_energy": self._derive_radiation_energy,
+      "radiation_temperature": self._derive_radiation_temperature,
+      "radiation_pressure": self._derive_radiation_pressure,
+      "total_pressure": self._derive_total_pressure,
+      "gas_beta": self._derive_gas_beta,
+      "compression": self._derive_compression,
+      "compression_norm": self._derive_compression_norm,
+      "pseudo_entropy": self._derive_pseudo_entropy,
+      "temperature_ratio": self._derive_temperature_ratio,
     }
 
   # end _load
@@ -284,6 +401,104 @@ class Athelas:
     return np.abs(F) / (consts.c.cgs.value * E)
 
   # end _derive_flux_factor
+
+  def _derive_pseudo_entropy(self) -> np.ndarray:
+    """
+    P / rho^gamma, with gamma = eos.gamma (5/3 if the EOS has none)
+    """
+    gamma = float(self.params.get("eos.gamma", 5.0 / 3.0))
+    return self.get("pressure") / np.power(self.get("density"), gamma)
+
+  # end _derive_pseudo_entropy
+
+  def _derive_radiation_temperature(self) -> np.ndarray:
+    """
+    Radiation temperature from E = aT^4
+    """
+    a_rad = 4.0 * consts.sigma_sb.cgs.value / consts.c.cgs.value
+    return np.power(self._derive_radiation_energy() / a_rad, 0.25)
+
+  # end _derive_radiation_temperature
+
+  def _derive_compression(self) -> np.ndarray:
+    """
+    Velocity divergence [s^-1], by central differences on cell centers.
+    Negative is compression.
+    """
+    v = self.get("velocity")
+    r = self.r
+    divv = np.gradient(v, r)
+    if self.geometry == "spherical":
+      with np.errstate(divide="ignore", invalid="ignore"):
+        divv += 2.0 * v / np.where(r > 0.0, r, np.nan)
+    return divv
+
+  # end _derive_compression
+
+  def _derive_compression_norm(self) -> np.ndarray:
+    """
+    Velocity divergence times t / 3: 1 for homologous spherical expansion
+    (v = r / t). Returns the unnormalized divergence at t = 0.
+    """
+    divv = self._derive_compression()
+    if self.time <= 0.0:
+      return divv
+    return divv * self.time / 3.0
+
+  # end _derive_compression_norm
+
+  def _derive_internal_energy(self) -> np.ndarray:
+    """
+    Volumetric internal energy
+    """
+    return self.get("density") * self.get("specific_internal_energy")
+
+  # end _derive_internal_energy
+
+  def _derive_radiation_energy(self) -> np.ndarray:
+    """
+    Volumetric radiation energy
+    """
+    return self.get("density") * self.get("specific_radiation_energy")
+
+  # end _derive_radiation_energy
+
+  def _derive_radiation_pressure(self) -> np.ndarray:
+    """
+    Radiation pressure in the Eddington limit, E / 3
+    """
+    # TODO(astrobarker): output rad pressure or implement closure here.
+    return self._derive_radiation_energy() / 3.0
+
+  # end _derive_radiation_pressure
+
+  def _derive_total_pressure(self) -> np.ndarray:
+    """
+    P_g + P_r
+    """
+    return self.get("pressure") + self._derive_radiation_pressure()
+
+  # end _derive_total_pressure
+
+  def _derive_gas_beta(self) -> np.ndarray:
+    """
+    Beta = P_g / (P_g + P_r)
+    """
+    pgas = self.get("pressure")
+    return pgas / (pgas + self._derive_radiation_pressure())
+
+  # end _derive_gas_beta
+
+  def _derive_temperature_ratio(self) -> np.ndarray:
+    """
+    LTE indicator T_gas / T_rad
+    """
+    tgas = self.get("gas_temperature")
+    trad = self._derive_radiation_temperature()
+
+    return tgas / trad
+
+  # end _derive_temperature ratio
 
   # ------------------------------------------------------------------
   # Accessors
@@ -508,6 +723,21 @@ class Athelas:
       return None
     return self.time - t_breakout
 
+  def observer_time_since_breakout(
+    self, radius_column: str = OUTER_BOUNDARY_RADIUS
+  ) -> float | None:
+    """This checkpoint's observer time relative to the breakout light.
+
+    See History.observer_time(). The value is interpolated from the history
+    at this checkpoint's time. Returns ``None`` if breakout cannot be
+    determined from the history.
+    """
+    history = self.history()
+    observer = history.observer_time(radius_column)
+    if observer is None:
+      return None
+    return float(np.interp(self.time, history.time, observer))
+
   def tracker_position(self, tracker: str) -> float | None:
     tracker = tracker.lower()
     hist = self.history()
@@ -520,7 +750,11 @@ class Athelas:
       return hist.value("Photosphere Radius [cm]", self.time)
 
     if tracker == "shock":
-      return hist.value("Shock Radius [cm]", self.time)
+      shock = hist.shock_columns()
+      if shock is None:
+        raise AthelasError(f"History {hist.path} has no shock tracker")
+      radius = hist.value(shock[0], self.time)
+      return radius if np.isfinite(radius) else None
 
     raise AthelasError(f"Unknown tracker '{tracker}'")
 
@@ -583,11 +817,60 @@ class Athelas:
 
     return ax
 
+  def abscissa(self, kind: str = "r") -> tuple[np.ndarray, str]:
+    """Cell-centered x coordinate and its axis label.
+
+    Parameters
+    ----------
+    kind : {'r', 'm', 'cell'}
+        ``'r'`` radius in cm, ``'m'`` enclosed mass in solar masses, ``'cell'``
+        zone index. Aliases ``'radius'``, ``'mass'``, ``'index'`` are accepted.
+
+    Notes
+    -----
+    On a Lagrangian mesh the inner zones occupy a tiny fraction of the radial
+    range, so a radius axis compresses them into a sliver and can make several
+    distinct features read as one. Mass coordinate resolves them evenly and is
+    usually the right axis for anything structural.
+
+    The mass returned is the cell *center*, taken as the average of the two
+    face values of ``mesh/enclosed_mass``. Those telescope exactly
+    (``m[i, -1] == m[i + 1, 0]``), so this is the natural analogue of ``r``
+    being a cell center.
+    """
+    kind = kind.lower()
+    if kind in ("r", "radius"):
+      return self.r, "r [cm]"
+    if kind in ("m", "mass"):
+      msun = consts.M_sun.cgs.value  # type: ignore
+      centers = 0.5 * (self.mass[:, 0] + self.mass[:, -1])
+      return centers / msun, r"enclosed mass [M$_\odot$]"
+    if kind in ("cell", "index"):
+      return np.arange(self.r.size, dtype=float), "cell index"
+    raise AthelasError(f"Unknown abscissa '{kind}'. Use 'r', 'm', or 'cell'.")
+
+  def abscissa_transform(self, kind: str = "r") -> Callable[[float], float]:
+    """Map a radius onto the chosen abscissa.
+
+    Trackers report radii, so overlaying them on a non-radial axis needs this.
+
+    A radius outside the grid is clamped to the nearest end rather than
+    extrapolated. That is what you want for a photosphere that has reached the
+    surface -- the line lands on the outermost zone -- but it does mean an
+    out-of-range tracker is drawn at the edge rather than off the plot.
+    """
+    if kind.lower() in ("r", "radius"):
+      return lambda value: value
+    x, _ = self.abscissa(kind)
+    radius = self.r
+    return lambda value: float(np.interp(value, radius, x))
+
   def plot(
     self,
     name: str,
     *,
     ax: plt.Axes | None = None,
+    x: str = "r",
     logx: bool = False,
     logy: bool = False,
     label: str | None = None,
@@ -598,14 +881,15 @@ class Athelas:
     if ax is None:
       _, ax = plt.subplots(figsize=(8, 5))
 
-    x = self.r
+    xvals, xlabel = self.abscissa(x)
+    to_abscissa = self.abscissa_transform(x)
     y = self.get(name)
 
     if logx:
-      x = np.log10(np.abs(x))
-      ax.set_xlabel("log10(r)")
+      xvals = np.log10(np.abs(xvals))
+      ax.set_xlabel(f"log10({xlabel})")
     else:
-      ax.set_xlabel("r")
+      ax.set_xlabel(xlabel)
 
     if logy:
       y = np.log10(np.abs(y))
@@ -616,16 +900,18 @@ class Athelas:
     if label is None:
       label = f"{name} "
 
-    ax.plot(x, y, label=label, **kwargs)
+    ax.plot(xvals, y, label=label, **kwargs)
     if overlay_trackers:
+      # Trackers are radii; move them onto this axis before drawing.
+      tracker_kwargs = dict(tracker_kwargs or {})
       if logx:
-        tracker_kwargs = dict(tracker_kwargs or {})
         tracker_kwargs.setdefault(
-          "position_transform", lambda value: np.log10(np.abs(value))
+          "position_transform",
+          lambda value: np.log10(np.abs(to_abscissa(value))),
         )
-      self.plot_trackers(
-        ax=ax, trackers=overlay_trackers, **(tracker_kwargs or {})
-      )
+      else:
+        tracker_kwargs.setdefault("position_transform", to_abscissa)
+      self.plot_trackers(ax=ax, trackers=overlay_trackers, **tracker_kwargs)
     ax.grid(alpha=0.3)
     ax.legend()
 

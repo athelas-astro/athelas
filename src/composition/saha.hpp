@@ -1,699 +1,979 @@
 #pragma once
 
 #include <cmath>
+#include <limits>
+#include <expected>
 
 #include "Kokkos_Macros.hpp"
 #include "atom/atom.hpp"
-#include "basis/polynomial_basis.hpp"
-#include "composition/compdata.hpp"
 #include "composition/composition.hpp"
-#include "constants.hpp"
-#include "eos.hpp"
+#include "eos/eos.hpp"
 #include "eos/eos_variant.hpp"
 #include "geometry/mesh.hpp"
 #include "interface/state.hpp"
-#include "kokkos_abstraction.hpp"
 #include "kokkos_types.hpp"
-#include "loop_layout.hpp"
-#include "solvers/root_finders.hpp"
+#include "utils/constants.hpp"
 
 namespace athelas::atom {
 
+// Below this temperature the detailed species are pinned neutral and the
+// mean-charge species are held at their value.
 static constexpr double saha_min_temperature = 500.0; // K
-// Upper end of the coupled temperature solve's bracket; matches the
-// Paczynski temperature-inversion ceiling.
-static constexpr double saha_max_temperature = 1.0e12; // K
+static constexpr double saha_max_temperature = eos::temperature_ceiling; // K
 static constexpr double NEUTRAL_ZBAR = 1.0e-16;
+static constexpr double temperature_solve_rtol = 1.0e-10;
 
-// NOTE: a lot of logic in here is 1-indexed.
-// I need to change it.
+enum class TemperatureSolveStatus {
+  Converged,
+  MaxIterations,
+  BelowFloor,
+  AboveCeiling,
+  NoBracket,
+  NonfiniteEndpoint,
+  NonfiniteResidual,
+};
 
-KOKKOS_FUNCTION
-template <SahaSolver SolverType>
-auto saha_f(const double T, const IonLevel &ion_data) -> double {
-  if constexpr (SolverType == SahaSolver::Linear) {
-    const double prefix = 2.0 * (ion_data.g_upper / ion_data.g_lower) *
-                          constants::k_saha * std::pow(T, 1.5);
-    const double suffix = std::exp(-ion_data.chi / (constants::k_B * T));
-
-    return prefix * suffix;
-  } else {
-    return (-ion_data.chi / (constants::k_B * T)) +
-           std::log(2.0 * ion_data.g_upper / ion_data.g_lower) +
-           constants::ln_k_saha + 1.5 * std::log(T);
+[[nodiscard]] inline auto to_string(const TemperatureSolveStatus status)
+    -> const char * {
+  switch (status) {
+  case TemperatureSolveStatus::Converged:
+    return "converged";
+  case TemperatureSolveStatus::MaxIterations:
+    return "iteration limit";
+  case TemperatureSolveStatus::BelowFloor:
+    return "below floor";
+  case TemperatureSolveStatus::AboveCeiling:
+    return "above ceiling";
+  case TemperatureSolveStatus::NoBracket:
+    return "no sign change in bracket";
+  case TemperatureSolveStatus::NonfiniteEndpoint:
+    return "nonfinite global endpoint";
+  case TemperatureSolveStatus::NonfiniteResidual:
+    return "nonfinite in-bracket residual";
   }
+  return "unknown";
 }
 
 /**
- * @brief Compute neutral ionization fraction. Eq 8 of Zaghloul et al 2000.
- * @note Original linear form.
+ * @brief hold results of the Saha temperature solve.
+ * They are initialized to quiet_NaN incase a future
+ * consumer of this struct does not forget to init some value
+ * and we mis-read a 0-defaulted temperature, for example.
  */
+struct TemperatureSolveResult {
+  double temperature{std::numeric_limits<double>::quiet_NaN()};
+  double lower_temperature{std::numeric_limits<double>::quiet_NaN()};
+  double upper_temperature{std::numeric_limits<double>::quiet_NaN()};
+  double lower_residual{std::numeric_limits<double>::quiet_NaN()};
+  double upper_residual{std::numeric_limits<double>::quiet_NaN()};
+  TemperatureSolveStatus status{TemperatureSolveStatus::NonfiniteEndpoint};
+
+  // MaxIterations is considered "Good enough" -- Regula Falsi with
+  // sufficient iterations should at least reduce the bracket enough that
+  // the last eval is good.
+  // A cold floor is left alone. Physically we should not evolve here, but
+  // we do not want the solver stalling at intermediate iterations due
+  // to it wandering through the floor.
+  [[nodiscard]] KOKKOS_INLINE_FUNCTION auto succeeded() const -> bool {
+    return status == TemperatureSolveStatus::Converged ||
+           status == TemperatureSolveStatus::MaxIterations ||
+           status == TemperatureSolveStatus::BelowFloor;
+  }
+};
+
+// Records the final bracket [lo, hi] and its residuals.
+KOKKOS_INLINE_FUNCTION auto bracket_result(const double temperature,
+                                           const double lo, const double hi,
+                                           const double f_lo, const double f_hi,
+                                           const TemperatureSolveStatus status)
+    -> TemperatureSolveResult {
+  return {.temperature = temperature,
+          .lower_temperature = lo,
+          .upper_temperature = hi,
+          .lower_residual = f_lo,
+          .upper_residual = f_hi,
+          .status = status};
+}
+
+// A point where the residual is exactly zero.
+KOKKOS_INLINE_FUNCTION auto exact_root(const double temperature,
+                                       const double residual)
+    -> TemperatureSolveResult {
+  return bracket_result(temperature, temperature, temperature, residual,
+                        residual, TemperatureSolveStatus::Converged);
+}
+
+// Illinois false-position iteration on a bracket with f_lo < 0 < f_hi.
+// NOTE: This duplicates functionality mostly in the root finders infra.
+template <typename Evaluate>
+KOKKOS_INLINE_FUNCTION auto
+solve_evaluated_temperature_bracket(double lo, double f_lo, double hi,
+                                    double f_hi, Evaluate evaluate)
+    -> TemperatureSolveResult {
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+  if (f_lo == 0.0) {
+    return bracket_result(lo, lo, hi, f_lo, f_hi,
+                          TemperatureSolveStatus::Converged);
+  }
+  if (f_hi == 0.0) {
+    return bracket_result(hi, lo, hi, f_lo, f_hi,
+                          TemperatureSolveStatus::Converged);
+  }
+  if (!(f_lo < 0.0) || !(f_hi > 0.0)) {
+    return bracket_result(nan, lo, hi, f_lo, f_hi,
+                          TemperatureSolveStatus::NoBracket);
+  }
+
+  constexpr double relative_tolerance = temperature_solve_rtol;
+  constexpr int maximum_iterations = 64;
+  double previous = lo;
+  int lo_hits = 0;
+  int hi_hits = 0;
+  for (int iteration = 0; iteration < maximum_iterations; ++iteration) {
+    // This form of false-position interpolation cannot overflow through the
+    // endpoint-residual products in (lo*f_hi-hi*f_lo)/(f_hi-f_lo).
+    const double abs_lo = std::abs(f_lo);
+    const double abs_hi = std::abs(f_hi);
+    double fraction = 0.5;
+    if (abs_lo < abs_hi) {
+      const double ratio = abs_lo / abs_hi;
+      fraction = ratio / (1.0 + ratio);
+    } else {
+      const double ratio = abs_hi / abs_lo;
+      fraction = 1.0 / (1.0 + ratio);
+    }
+    const double interpolated = lo + fraction * (hi - lo);
+    const double temperature = (interpolated == lo || interpolated == hi)
+                                   ? 0.5 * (lo + hi)
+                                   : interpolated;
+    const double residual = evaluate(temperature);
+    if (!std::isfinite(residual)) {
+      return bracket_result(nan, lo, hi, f_lo, f_hi,
+                            TemperatureSolveStatus::NonfiniteResidual);
+    }
+    if (residual == 0.0 ||
+        (iteration > 0 && std::abs(temperature - previous) <=
+                              relative_tolerance * std::abs(temperature))) {
+      return bracket_result(temperature, lo, hi, f_lo, f_hi,
+                            TemperatureSolveStatus::Converged);
+    }
+
+    if (residual > 0.0) {
+      hi = temperature;
+      f_hi = residual;
+      ++hi_hits;
+      if (hi_hits > 1) {
+        f_lo *= 0.5;
+      }
+      lo_hits = 0;
+    } else {
+      lo = temperature;
+      f_lo = residual;
+      ++lo_hits;
+      if (lo_hits > 1) {
+        f_hi *= 0.5;
+      }
+      hi_hits = 0;
+    }
+    previous = temperature;
+  }
+
+  return bracket_result(previous, lo, hi, f_lo, f_hi,
+                        TemperatureSolveStatus::MaxIterations);
+}
+
+// Solve evaluate(T) = 0 for T in [temperature_floor, saha_max_temperature],
+// starting from a local bracket around the initial guess.
+//
+// residual_scale is the magnitude of the quantity the residual differences.
+// When it is positive, a guess whose residual is below
+// temperature_solve_rtol * residual_scale is returned
+// without a bracket search.
+template <typename Evaluate>
+KOKKOS_INLINE_FUNCTION auto
+solve_temperature_point(const double warm_start, Evaluate evaluate,
+                        const double temperature_floor,
+                        const double residual_scale = 0.0)
+    -> TemperatureSolveResult {
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+  // The warm start is the previous temperature of the same point, so the root
+  // is usually close to it. Grow the local bracket
+  // geometrically from a narrow first step: a bracket that is already tight
+  // saves the regula falsi iteration most of its work. The last factor is
+  // large so that a cold warm start still reaches the ceiling quickly.
+  constexpr double bracket_first_step = 1.0e-3;
+  constexpr double bracket_growth = 8.0;
+  constexpr double bracket_expand = 8.0;
+
+  // Use a local bracket only when the warm start and all local residuals are
+  // finite. Otherwise, evaluate the configured global endpoints directly.
+  if (std::isfinite(warm_start) && warm_start >= temperature_floor &&
+      warm_start <= saha_max_temperature) {
+    const double f_guess = evaluate(warm_start);
+    if (f_guess == 0.0 ||
+        (residual_scale > 0.0 &&
+         std::abs(f_guess) <= temperature_solve_rtol * residual_scale)) {
+      return exact_root(warm_start, f_guess);
+    }
+
+    double lo = warm_start;
+    double hi = warm_start;
+    double f_lo = f_guess;
+    double f_hi = f_guess;
+    bool have_lo = f_guess < 0.0;
+    bool have_hi = f_guess > 0.0;
+    bool local_is_finite = true;
+    double step = bracket_first_step;
+    while (!have_lo && lo > temperature_floor) {
+      lo = std::max(lo * (1.0 - std::min(step, 0.5)), temperature_floor);
+      step *= bracket_growth;
+      f_lo = evaluate(lo);
+      local_is_finite = std::isfinite(f_lo);
+      if (!local_is_finite) {
+        break;
+      }
+
+      have_lo = f_lo < 0.0;
+      if (f_lo == 0.0) {
+        return exact_root(lo, f_lo);
+      }
+    }
+
+    step = bracket_first_step;
+    while (local_is_finite && !have_hi && hi < saha_max_temperature) {
+      hi = std::min(step < 1.0 ? hi * (1.0 + step) : bracket_expand * hi,
+                    saha_max_temperature);
+      step *= bracket_growth;
+      f_hi = evaluate(hi);
+      local_is_finite = std::isfinite(f_hi);
+      if (!local_is_finite) {
+        break;
+      }
+
+      have_hi = f_hi > 0.0;
+      if (f_hi == 0.0) {
+        return exact_root(hi, f_hi);
+      }
+    }
+
+    if (local_is_finite && have_lo && have_hi) {
+      return solve_evaluated_temperature_bracket(lo, f_lo, hi, f_hi, evaluate);
+    }
+
+    if (local_is_finite && lo == temperature_floor && !have_lo) {
+      return bracket_result(temperature_floor, lo, hi, f_lo, f_hi,
+                            TemperatureSolveStatus::BelowFloor);
+    }
+
+    if (local_is_finite && hi == saha_max_temperature && !have_hi) {
+      return bracket_result(nan, lo, hi, f_lo, f_hi,
+                            TemperatureSolveStatus::AboveCeiling);
+    }
+  }
+
+  const double f_floor = evaluate(temperature_floor);
+  const double f_ceiling = evaluate(saha_max_temperature);
+  if (!std::isfinite(f_floor) || !std::isfinite(f_ceiling)) {
+    return bracket_result(nan, temperature_floor, saha_max_temperature, f_floor,
+                          f_ceiling, TemperatureSolveStatus::NonfiniteEndpoint);
+  }
+
+  if (!(f_floor < 0.0)) {
+    return bracket_result(temperature_floor, temperature_floor,
+                          saha_max_temperature, f_floor, f_ceiling,
+                          f_floor == 0.0 ? TemperatureSolveStatus::Converged
+                                         : TemperatureSolveStatus::BelowFloor);
+  }
+
+  if (!(f_ceiling >= 0.0)) {
+    return bracket_result(nan, temperature_floor, saha_max_temperature, f_floor,
+                          f_ceiling, TemperatureSolveStatus::AboveCeiling);
+  }
+
+  return solve_evaluated_temperature_bracket(
+      temperature_floor, f_floor, saha_max_temperature, f_ceiling, evaluate);
+}
+
+struct SahaChargeState {
+  double mean_charge{};
+  double charge_variance{};
+  double log_partition{};
+  double peak_log_weight{};
+  int dominant_state{-1};
+};
+
+struct MeanIonizationState {
+  double mean_charge{};
+  double upper_fraction{};
+  int lower_state{};
+};
+
+// Ignore charge states whose unnormalized weight is more than this distance
+// below the peak. Their combined population is negligible.
+static constexpr double saha_dominant_log_ratio = 32.0;
+
+// Charge states are s = 0..z. The factor and cumulative-potential arrays have
+// state s using entry s - 1.
+
 KOKKOS_INLINE_FUNCTION
-auto ion_frac0(const double zbar, const ScratchPad1D<double> saha_factors,
-               const double nk, const int min_state, const int max_state)
+auto log_saha_factor(const double temperature, const IonLevel &ion_data)
     -> double {
-  const double inv_zbar_nk = 1.0 / (zbar * nk);
-
-  double denominator = 0.0;
-  double prod = 1.0;
-  for (int i = min_state; i < max_state; ++i) {
-    prod *= inv_zbar_nk * saha_factors(i - 1);
-    denominator += i * prod;
-  }
-  denominator += (min_state - 1.0);
-  return zbar / denominator;
+  return (-ion_data.chi / (constants::k_B * temperature)) +
+         std::log(2.0 * ion_data.g_upper / ion_data.g_lower) +
+         constants::ln_k_saha + 1.5 * std::log(temperature);
 }
 
 /**
- * @brief Compute neutral ionization fraction. Eq 8 of Zaghloul et al 2000.
- * @note modified log form
- */
-KOKKOS_INLINE_FUNCTION
-auto ion_frac0(const double lnz, const ScratchPad1D<double> saha_factors,
-               AthelasArray1D<double> ln_i, const double ln_nk,
-               const int min_state, const int max_state) -> double {
-  const double xplnk = lnz + ln_nk;
-
-  double lnD = -std::numeric_limits<double>::infinity();
-
-  double Li = 0.0;
-  for (int i = min_state; i < max_state; ++i) {
-    const double &lni = ln_i(i);
-    Li += saha_factors(i - 1);
-    const double a_i = Li - i * xplnk;
-    const double b_i = a_i + lni;
-
-    lnD = std::max(lnD, b_i) + std::log1p(std::exp(-std::abs(lnD - b_i)));
-  }
-  return lnz - lnD;
-}
-
-/**
- * @brief Root finder target function for Saha solve
- * @note Log solver
- */
-KOKKOS_INLINE_FUNCTION
-auto saha_target_log(const double lnz, const ScratchPad1D<double> saha_factors,
-                     AthelasArray1D<double> ln_i, const double ln_nk,
-                     const int min_state, const int max_state)
-    -> std::tuple<double, double> {
-  const double xplnk = lnz + ln_nk;
-
-  double lnN = 0.0;
-  double lnD = -std::numeric_limits<double>::infinity();
-  double lnE = -std::numeric_limits<double>::infinity();
-
-  double Li = 0.0;
-  for (int i = min_state; i < max_state; ++i) {
-    const double &lni = ln_i(i);
-    Li += saha_factors(i - 1);
-    const double a_i = Li - i * xplnk;
-    const double b_i = a_i + lni;
-    const double c_i = a_i + 2.0 * lni;
-
-    // Numerically stable update of e.g., lnN = ln(sum_i exp(a_i)) using
-    // log-sum-exp
-    lnN = std::max(lnN, a_i) + std::log1p(std::exp(-std::abs(lnN - a_i)));
-    lnD = std::max(lnD, b_i) + std::log1p(std::exp(-std::abs(lnD - b_i)));
-    lnE = std::max(lnE, c_i) + std::log1p(std::exp(-std::abs(lnE - c_i)));
-
-    if (a_i < lnN - 20) {
-      break;
-    }
-  }
-
-  const double f = lnz + lnN - lnD;
-  const double fprime = 1.0 - std::exp(lnD - lnN) + std::exp(lnE - lnD);
-
-  return {f, fprime};
-}
-
-/**
- * @brief Root finder target function for Saha solve
- * @note Original linear solver
- */
-KOKKOS_INLINE_FUNCTION
-auto saha_target_linear(const double Zbar,
-                        const ScratchPad1D<double> saha_factors,
-                        const double nk, const int min_state,
-                        const int max_state) -> std::tuple<double, double> {
-  const double inv_zbar_nk = 1.0 / (Zbar * nk);
-  double f = Zbar;
-  double fp = 0.0;
-
-  double prod = 1.0;
-  double sum0 = 0.0;
-  double sum1 = 0.0;
-  double sum2 = 0.0;
-  double sum3 = 0.0;
-  for (int i = min_state; i < max_state; ++i) {
-    prod *= saha_factors(i - 1) * inv_zbar_nk;
-    sum0 += prod;
-    sum1 += i * prod;
-    sum2 += (i - min_state + 1.0) * prod;
-    sum3 += i * (i - min_state + 1.0) * prod;
-  }
-  const double denominator = (min_state - 1.0 + sum1);
-  const double numerator = 1.0 + sum0;
-
-  const double denom = 1.0 / (min_state - 1.0 + sum1);
-  fp = (sum2 - (1.0 + sum0) * (1.0 + sum3 * denom)) * denom;
-
-  f *= (numerator / denominator);
-  return {1.0 - f, fp};
-}
-
-/**
- * @brief Saha solve on a given cell using original Linear method
- * @return zbar
- */
-KOKKOS_INLINE_FUNCTION
-void saha_solve_linear(AthelasArray1D<double> ionization_states, const int Z,
-                       const ScratchPad1D<double> saha_factors,
-                       const double rho, const double nk, double &zbar_old) {
-
-  using root_finders::RootFinder, root_finders::NewtonAlgorithm,
-      root_finders::NewtonAlgorithmBundled, root_finders::AANewtonAlgorithm,
-      root_finders::AANewtonAlgorithmBundled,
-      root_finders::RegulaFalsiAlgorithm, root_finders::FixedPointAlgorithm,
-      root_finders::RelativeError, root_finders::AbsoluteError;
-  // Set up static root finder for Saha ionization
-  // TODO(astrobarker): make tolerances runtime
-  static RootFinder<double, AANewtonAlgorithmBundled<double>, AbsoluteError>
-      solver({.abs_tol = 1.0e-10, .rel_tol = 1.0e-10, .max_iterations = 32});
-  static constexpr double ZBARTOL = 1.0e-15;
-  static constexpr double ZBARTOLINV = 1.0e15;
-
-  const int num_states = Z + 1;
-  int min_state = 1;
-  int max_state = num_states;
-
-  const double Zbar_nk_inv = 1.0 / (Z * nk);
-
-  for (int i = 1; i < num_states; ++i) {
-    const double f_saha = saha_factors(i - 1);
-
-    if (f_saha * Zbar_nk_inv > ZBARTOLINV) {
-      min_state = i + 1;
-    }
-    if (f_saha * Zbar_nk_inv < ZBARTOL) {
-      max_state = i;
-      break;
-    }
-  }
-
-  if (max_state == 1) {
-    ionization_states(0) = 1.0; // neutral
-    zbar_old = NEUTRAL_ZBAR; // uncharged (but don't want division by 0)
-  } else if (min_state == num_states) {
-    ionization_states(Z) = 1.0; // full ionization
-    zbar_old = Z;
-  } else if (min_state == max_state) {
-    zbar_old = min_state - 1.0;
-    ionization_states(min_state - 1) = 1.0; // only one state possible
-  } else {
-    const double guess = zbar_old;
-
-    // we use a Newton Raphson iteration
-    zbar_old = solver.solve(saha_target_linear, guess, saha_factors, nk,
-                            min_state, max_state);
-  }
-}
-
-/**
- * @brief Saha solve on a given cell using original Log method
- * @note This is currently the preferred method for large Z
- * @return zbar
- */
-KOKKOS_INLINE_FUNCTION
-void saha_solve_log(AthelasArray1D<double> ionization_states, const int Z,
-                    const ScratchPad1D<double> saha_factors,
-                    AthelasArray1D<double> ln_i, const double rho,
-                    const double ln_nk, double &zbar_old) {
-
-  using root_finders::RootFinder, root_finders::NewtonAlgorithm,
-      root_finders::NewtonAlgorithmBundled, root_finders::AANewtonAlgorithm,
-      root_finders::RegulaFalsiAlgorithm, root_finders::FixedPointAlgorithm,
-      root_finders::RelativeError, root_finders::AbsoluteError;
-  // Set up static root finder for Saha ionization
-  // TODO(astrobarker): make tolerances runtime
-  static RootFinder<double, NewtonAlgorithmBundled<double>, AbsoluteError>
-      solver({.abs_tol = 1.0e-10, .rel_tol = 1.0e-10, .max_iterations = 32});
-
-  const int num_states = Z + 1;
-  static constexpr int min_state = 1;
-  const int max_state = num_states;
-
-  // iterative solve
-  const double guess = std::log(zbar_old);
-
-  // we use a Newton Raphson iteration
-  zbar_old = solver.solve(saha_target_log, guess, saha_factors, ln_i, ln_nk,
-                          min_state, max_state);
-}
-
-/**
- * @brief Functionality for saha ionization
+ * @brief Charge distribution for one element at a given electron density.
  *
- * Word of warning: the code here is a gold medalist in index gymnastics.
+ * The Saha recurrence for a mixture contains the free electron number
+ * density n_e:
+ *
+ *   y_{s+1} / y_s = K_s(T) / n_e.
+ *
+ * Accumulate the partition function with an online log-sum-exp operation.
+ * This keeps the full ionization ladder finite for high-Z species at
+ * a mild performance cost.
  */
-template <SahaSolver SolverType>
-void solve_saha_ionization(StageData &stage_data, const Mesh &mesh) {
-  using basis::basis_eval;
+template <typename LogSahaFactors>
+KOKKOS_INLINE_FUNCTION auto
+saha_charge_state_from_factors(const double log_ne,
+                               const LogSahaFactors log_saha_factors,
+                               const int z) -> SahaChargeState {
+  // First locate the dominant charge state with additions only. The second
+  // pass evaluates exponentials only for states that can contribute.
+  double log_weight = 0.0;
+  double max_log_weight = 0.0;
+  for (int s = 1; s <= z; ++s) {
+    log_weight += log_saha_factors(s - 1) - log_ne;
+    max_log_weight = std::max(max_log_weight, log_weight);
+  }
 
-  auto evolved = stage_data.get_field("evolved");
-  auto derived = stage_data.get_field("derived");
-  const int idx_tau = stage_data.var_index("evolved", "specific_volume");
-  const int idx_tgas = stage_data.var_index("derived", "gas_temperature");
-  const auto *const comps = stage_data.comps();
-  auto *const ionization_states = stage_data.ionization_state();
-  const auto *const atomic_data = ionization_states->atomic_data();
-  auto ln_i = ionization_states->ln_i();
-  const auto mass_fractions = stage_data.mass_fractions("evolved");
-  const auto species = comps->charge();
-  const auto neutron_number = comps->neutron_number();
-  auto inv_atomic_mass = comps->inverse_atomic_mass();
-  auto n_e = comps->electron_number_density();
-  auto *species_indexer = comps->species_indexer();
-  auto ionization_fractions = ionization_states->ionization_fractions();
-  auto zbars = ionization_states->zbar();
+  log_weight = 0.0;
+  double sum_weight = 0.0;
+  double sum_charge = 0.0;
+  double sum_charge_squared = 0.0;
+  int contributing_states = 0;
+  int only_state = -1;
+  for (int s = 0; s <= z; ++s) {
+    if (s > 0) {
+      log_weight += log_saha_factors(s - 1) - log_ne;
+    }
 
-  const auto &basis = stage_data.basis();
-  const auto phi = basis.phi();
+    if (log_weight >= max_log_weight - saha_dominant_log_ratio) {
+      const double weight = std::exp(log_weight - max_log_weight);
+      sum_weight += weight;
+      sum_charge += static_cast<double>(s) * weight;
+      sum_charge_squared += static_cast<double>(s * s) * weight;
+      ++contributing_states;
+      only_state = s;
+    }
+  }
 
-  // pull out atomic data containers
-  const auto ion_data = atomic_data->ion_data();
-  const auto species_offsets = atomic_data->offsets();
-
-  const auto &nNodes = mesh.n_nodes();
-  assert(ionization_fractions.extent(2) <=
-         static_cast<std::size_t>(std::numeric_limits<int>::max()));
-  const auto &ncomps_saha = ionization_states->ncomps();
-  const auto &ncomps_all = comps->n_species();
-
-  static const bool has_neuts = species_indexer->contains("neut");
-  static const int start_elem = (has_neuts) ? 1 : 0;
-  static const int end_elem = (has_neuts) ? ncomps_saha : ncomps_saha - 1;
-  const IndexRange ib(mesh.domain<Domain::Interior>());
-  static const IndexRange nb(nNodes + 2);
-  static const IndexRange eb(std::make_pair(start_elem, end_elem));
-
-  athelas::par_for(
-      DEFAULT_LOOP_PATTERN, "Saha :: Zero ioniation fractions and n_e",
-      DevExecSpace(), ib.s, ib.e, nb.s, nb.e,
-      KOKKOS_LAMBDA(const int i, const int q) {
-        n_e(i, q) = 0.0;
-        for (int e = eb.s; e <= eb.e; ++e) {
-          for (int s = 0; s <= species(e); ++s) {
-            ionization_fractions(i, q, e, s) = 0.0;
-          }
-        }
-      });
-
-  // Allocate scratch space
-  static const size_t nstates_total = ionization_fractions.extent(3);
-  const int scratch_level = 0; // 0 is actual scratch (tiny); 1 is HBM
-  const size_t scratch_size = ScratchPad1D<double>::shmem_size(nstates_total);
-  athelas::par_for_outer(
-      DEFAULT_OUTER_LOOP_PATTERN, "Saha :: Solve ionization all",
-      DevExecSpace(), scratch_size, scratch_level, ib.s, ib.e, nb.s, nb.e,
-      KOKKOS_LAMBDA(athelas::team_mbr_t member, const int i, const int q) {
-        ScratchPad1D<double> saha_factors(member.team_scratch(scratch_level),
-                                          nstates_total);
-        const double rho = 1.0 / basis_eval(phi, evolved, i, idx_tau, q);
-        const double temperature = derived(i, q, idx_tgas);
-
-        // TODO(astrobarker): Profile; faster as hierarchical reduction?
-        // This loop is over Saha species
-        athelas::par_for_inner(
-            DEFAULT_INNER_LOOP_PATTERN, member, eb.s, eb.e, [&](const int e) {
-              const int z = species(e);
-              const double x_e = basis_eval(phi, mass_fractions, i, e, q);
-
-              const double inv_A = inv_atomic_mass(e);
-              const double nk = element_number_density(x_e, inv_A, rho);
-
-              // pull out element info
-              const auto species_atomic_data =
-                  species_data(ion_data, species_offsets, z);
-              auto ionization_fractions_e =
-                  Kokkos::subview(ionization_fractions, i, q, e, Kokkos::ALL);
-
-              for (int s = 0; s <= z; ++s) {
-                saha_factors(s) =
-                    saha_f<SolverType>(temperature, species_atomic_data(s));
-              }
-
-              double &zbar = zbars(i, q, e);
-              const double inv_zbar_nk = 1.0 / (zbar * nk);
-              if constexpr (SolverType == SahaSolver::Log) {
-                const double ln_nk = std::log(nk);
-
-                saha_solve_log(ionization_fractions_e, z, saha_factors, ln_i,
-                               rho, ln_nk, zbar);
-                ionization_fractions_e(0) = std::exp(
-                    ion_frac0(zbar, saha_factors, ln_i, ln_nk, 1, z + 1));
-                zbar = std::exp(zbar);
-                for (int i = 1; i <= z; ++i) {
-                  ionization_fractions_e(i) = ionization_fractions_e(i - 1) *
-                                              std::exp(saha_factors(i - 1)) *
-                                              inv_zbar_nk;
-                }
-              } else {
-                saha_solve_linear(ionization_fractions_e, z, saha_factors, rho,
-                                  nk, zbar);
-                ionization_fractions_e(0) =
-                    ion_frac0(zbar, saha_factors, nk, 1, z + 1);
-                for (int i = 1; i <= z; ++i) {
-                  ionization_fractions_e(i) = ionization_fractions_e(i - 1) *
-                                              saha_factors(i - 1) * inv_zbar_nk;
-                }
-              }
-              n_e(i, q) += zbar * nk;
-            });
-
-        // loop over remaining species, assume complete ionization.
-        athelas::par_for_inner(DEFAULT_INNER_LOOP_PATTERN, member, eb.e + 1,
-                               ncomps_all - 1, [&](const int e) {
-                                 const int z = species(e);
-                                 const double x_e =
-                                     basis_eval(phi, mass_fractions, i, e, q);
-                                 const double inv_A = inv_atomic_mass(e);
-                                 const double nk =
-                                     element_number_density(x_e, inv_A, rho);
-                                 ionization_fractions(i, q, e, z) = 1.0;
-                                 n_e(i, q) += z * nk;
-                               });
-      });
+  const double inv_sum_weight = 1.0 / sum_weight;
+  const double mean_charge = sum_charge * inv_sum_weight;
+  return {.mean_charge = mean_charge,
+          .charge_variance = std::max(0.0, sum_charge_squared * inv_sum_weight -
+                                               mean_charge * mean_charge),
+          .log_partition = max_log_weight + std::log(sum_weight),
+          .peak_log_weight = max_log_weight,
+          .dominant_state = contributing_states == 1 ? only_state : -1};
 }
 
-struct CoupledSolverContent {
-  using AA1D = AthelasArray1D<double>;
-  using AA2D = AthelasArray2D<double>;
-  using AA3D = AthelasArray3D<double>;
-  using AA4D = AthelasArray4D<double>;
+template <typename AtomicDataView>
+KOKKOS_INLINE_FUNCTION auto
+saha_charge_state(const double temperature, const double log_ne,
+                  const AtomicDataView species_atomic_data, const int z)
+    -> SahaChargeState {
+  const auto log_saha_factor = [=](const int s) {
+    return atom::log_saha_factor(temperature, species_atomic_data(s));
+  };
+  return saha_charge_state_from_factors(log_ne, log_saha_factor, z);
+}
 
-  AA3D evolved;
-  AA3D derived;
-  AA3D mass_fractions;
-  AA3D mass_fractions_nodal;
-  AA3D phi;
-  AA3D zbar;
-  AA2D ye;
-  AA2D n_e;
-  AA2D number_density;
-  AA2D ybar;
-  AA2D abar;
-  AA2D e_ion_corr;
-  AA2D sigma1;
-  AA2D sigma2;
-  AA2D sigma3;
+/**
+ * @brief More fit to the finite-temperature Thomas-Fermi mean charge.
+ *
+ * The fit uses temperature in eV, density in g/cm^3, and atomic mass in
+ * atomic mass units. It includes pressure ionization and approaches the
+ * nuclear charge at high temperature. Species outside the Saha set
+ * use this closure.
+ *
+ * @see R. M. More (1985), "Pressure Ionization, Resonances, and the
+ *      Continuity of Bound and Free States", Adv. At. Mol. Phys. 21, 305.
+ *      https://doi.org/10.1016/S0065-2199(08)60145-1
+ * @see D. Salzmann (1998), "Atomic Physics in Hot Plasmas", Oxford
+ *      University Press. This book also gives the fit coefficients.
+ */
+KOKKOS_INLINE_FUNCTION
+auto more_mean_ionization_precomputed(const double temperature, const int z,
+                                      const double z_four_thirds,
+                                      const double log_density)
+    -> MeanIonizationState {
+  assert(temperature > 0.0 && "Temperature must be positive!");
+  assert(z_four_thirds > 0.0 && "z_four_thirds must be positive!");
+  assert(std::isfinite(log_density) && "logrho most be finite!");
 
-  AA4D ionization_fractions;
-  ScratchPad1D<double> saha_factors;
-  AthelasArray1D<double> ln_i;
+  static constexpr double a1 = 0.003323;
+  static constexpr double a2 = 9.26148e-5;
+  static constexpr double alpha1 = 0.971832;
+  static constexpr double alpha2 = 3.10165;
+  static constexpr double q_scale = 14.3139;
+  static constexpr double q_power = 0.6624;
+
+  const double temperature_ev =
+      constants::k_B * temperature / constants::ev_to_erg;
+  const double t0 = temperature_ev / z_four_thirds;
+  const double tf = t0 / (1.0 + t0);
+
+  // Evaluate the positive sums in log space. This avoids overflow.
+  const double log_t0 = std::log(t0);
+  const double log_a_term_1 = std::log(a1) + alpha1 * log_t0;
+  const double log_a_term_2 = std::log(a2) + alpha2 * log_t0;
+  const double max_log_a = std::max(log_a_term_1, log_a_term_2);
+  const double log_a = max_log_a + std::log(std::exp(log_a_term_1 - max_log_a) +
+                                            std::exp(log_a_term_2 - max_log_a));
+
+  const double tf2 = tf * tf;
+  const double tf4 = tf2 * tf2;
+  const double tf7 = tf4 * tf2 * tf;
+  const double b = -std::exp(-1.7630 + 1.43175 * tf + 0.315463 * tf7);
+  const double c = -0.366667 * tf + 0.983333;
+  const double log_q1 = log_a + b * log_density;
+  const double c_log_density = c * log_density;
+  const double c_log_q1 = c * log_q1;
+  const double max_log_q = std::max(c_log_density, c_log_q1);
+  const double log_q =
+      (max_log_q + std::log(std::exp(c_log_density - max_log_q) +
+                            std::exp(c_log_q1 - max_log_q))) /
+      c;
+  const double log_x = std::log(q_scale) + q_power * log_q;
+
+  double mean_charge = 0.0;
+  if (log_x > 40.0) {
+    const double inv_x = std::exp(-log_x);
+    mean_charge = static_cast<double>(z) /
+                  (1.0 + inv_x + std::sqrt(inv_x * inv_x + 2.0 * inv_x));
+  } else {
+    const double x = std::exp(log_x);
+    mean_charge =
+        static_cast<double>(z) * x / (1.0 + x + std::sqrt(1.0 + 2.0 * x));
+  }
+  mean_charge = std::max(0.0, std::min(mean_charge, static_cast<double>(z)));
+
+  int lower_state = static_cast<int>(std::floor(mean_charge));
+  lower_state = std::max(0, std::min(lower_state, z));
+  const double upper_fraction =
+      lower_state < z ? mean_charge - static_cast<double>(lower_state) : 0.0;
+  return {.mean_charge = mean_charge,
+          .upper_fraction = upper_fraction,
+          .lower_state = lower_state};
+}
+
+KOKKOS_INLINE_FUNCTION
+auto more_mean_ionization(const double temperature, const double rho,
+                          const int z, const double inv_atomic_mass)
+    -> MeanIonizationState {
+  assert(rho > 0.0 && "Density must be positive!");
+  assert(inv_atomic_mass > 0.0 && "inv_atomic_mass must be positive!");
+
+  static constexpr double four_thirds = 4.0 / 3.0;
+  const double z_four_thirds = std::pow(static_cast<double>(z), four_thirds);
+  const double log_density =
+      std::log(rho * inv_atomic_mass / static_cast<double>(z));
+  return more_mean_ionization_precomputed(temperature, z, z_four_thirds,
+                                          log_density);
+}
+
+/**
+ * Views for the coupled temperature/Saha solve. A converged solve
+ * writes these to the first-class Views.
+ */
+struct SahaViews {
+  AthelasArray3D<double> mass_fractions_nodal;
+  AthelasArray3D<double> zbar;
+  AthelasArray2D<double> free_ye;
+  AthelasArray2D<double> n_e;
+  AthelasArray2D<double> number_density;
+  AthelasArray2D<double> ybar;
+  AthelasArray2D<double> abar;
+  AthelasArray2D<double> e_ion_corr;
+  AthelasArray2D<double> sigma1;
+  AthelasArray2D<double> sigma2;
+  AthelasArray2D<double> sigma3;
 
   AthelasArray1D<int> species;
-  AthelasArray1D<int> neutron_number;
+  AthelasArray1D<int> detailed_species;
   AthelasArray1D<double> inv_atomic_mass;
+  AthelasArray1D<double> mean_z_four_thirds;
+  AthelasArray1D<double> mean_log_density_scale;
   AthelasArray1D<int> species_offsets;
 
   AthelasArray1D<IonLevel> ion_data;
   AthelasArray1D<double> sum_pots;
 
-  IndexRange eb_saha;
   IndexRange eb;
+};
 
+/**
+ * One node of the coupled solve: the shared views, the Saha-factor scratch
+ * of this point, the point indices, and the inversion target.
+ */
+struct CoupledSolverContent {
+  const SahaViews &views;
+  ScratchPad1D<double> log_saha_factors;
   int i;
   int q;
-
   double target_var; // sie or pressure
 };
+
+struct MeanIonizationTotals {
+  double electron_density{};
+  double normalized_ionization_energy{};
+};
+
+struct ChargeNeutralityState {
+  double residual{};
+  double derivative{};
+  double scale{};
+};
+
+// TODO(astrobarker): port this to root finding infra
+template <typename Evaluate>
+KOKKOS_INLINE_FUNCTION auto
+solve_log_electron_density(const double minimum_ne, const double maximum_ne,
+                           const double electron_density_guess,
+                           Evaluate evaluate) -> double {
+  if (!(minimum_ne < maximum_ne)) {
+    return maximum_ne;
+  }
+
+  double lo = std::log(minimum_ne);
+  double hi = std::log(maximum_ne);
+
+  double x = (electron_density_guess > minimum_ne &&
+              electron_density_guess < maximum_ne)
+                 ? std::log(electron_density_guess)
+                 : 0.5 * (lo + hi);
+  constexpr double neutrality_tolerance = 1.0e-10;
+  constexpr int maximum_iterations = 48;
+  for (int iteration = 0; iteration < maximum_iterations; ++iteration) {
+    const auto state = evaluate(x);
+    if (std::abs(state.residual) <= neutrality_tolerance * state.scale) {
+      break;
+    }
+    if (state.residual < 0.0) {
+      lo = x;
+    } else {
+      hi = x;
+    }
+
+    double next = x - state.residual / state.derivative;
+    if (!(next > lo && next < hi)) {
+      next = 0.5 * (lo + hi);
+    }
+    if (std::abs(next - x) <= neutrality_tolerance) {
+      x = next;
+      break;
+    }
+    x = next;
+  }
+  return std::exp(x);
+}
+
+KOKKOS_INLINE_FUNCTION
+auto evaluate_mean_ionization_species(const double temperature,
+                                      const double rho,
+                                      const CoupledSolverContent &content,
+                                      const bool write_state)
+    -> MeanIonizationTotals {
+  const SahaViews &v = content.views;
+  MeanIonizationTotals totals{};
+  const double abar = v.abar(content.i, content.q);
+  const double log_rho = std::log(rho);
+  constexpr double minimum_mass_fraction =
+      std::numeric_limits<double>::epsilon();
+  for (int e = v.eb.s; e <= v.eb.e; ++e) {
+    if (v.detailed_species(e) != 0) {
+      continue;
+    }
+    const int z = v.species(e);
+    // A neutron (z = 0) has no ionization ladder and no electrons.
+    if (z == 0) {
+      if (write_state) {
+        v.zbar(content.i, content.q, e) = NEUTRAL_ZBAR;
+      }
+      continue;
+    }
+    const double x_e = v.mass_fractions_nodal(content.i, content.q, e);
+    // Machine precision mass fractions are unimportant here. Smoothing and
+    // mixing models may leave such tails -- ignore them.
+    if (!(x_e > minimum_mass_fraction)) {
+      if (write_state) {
+        v.zbar(content.i, content.q, e) = NEUTRAL_ZBAR;
+      }
+      continue;
+    }
+
+    const double inv_A = v.inv_atomic_mass(e);
+    const double nk = atom::element_number_density(x_e, inv_A, rho);
+    const auto state = more_mean_ionization_precomputed(
+        temperature, z, v.mean_z_four_thirds(e),
+        log_rho + v.mean_log_density_scale(e));
+
+    // Index the packed atomic arrays directly.
+    const int offset = v.species_offsets(z - 1);
+    double ionization_energy = 0.0;
+    if (state.lower_state >= z) {
+      ionization_energy = v.sum_pots(offset + z - 1);
+    } else {
+      if (state.lower_state > 0) {
+        ionization_energy = v.sum_pots(offset + state.lower_state - 1);
+      }
+      ionization_energy +=
+          state.upper_fraction * v.ion_data(offset + state.lower_state).chi;
+    }
+
+    totals.electron_density += nk * state.mean_charge;
+    totals.normalized_ionization_energy +=
+        abar * x_e * inv_A * ionization_energy;
+
+    if (write_state) {
+      v.zbar(content.i, content.q, e) = state.mean_charge;
+    }
+  }
+  return totals;
+}
 
 KOKKOS_INLINE_FUNCTION
 void set_low_temperature_ionization_state(const double temperature,
                                           const double rho,
                                           const CoupledSolverContent &content,
-                                          double *lambda) {
-  auto species = content.species;
-  auto inv_atomic_mass = content.inv_atomic_mass;
-  auto number_density = content.number_density;
-  auto mass_fractions_nodal = content.mass_fractions_nodal;
-  auto sum_pots = content.sum_pots;
-  auto species_offsets = content.species_offsets;
-  auto ye = content.ye;
-  auto n_e = content.n_e;
-  auto ybar = content.ybar;
-  auto zbars = content.zbar;
-  auto e_ion_corr = content.e_ion_corr;
-  auto sigma1 = content.sigma1;
-  auto sigma2 = content.sigma2;
-  auto sigma3 = content.sigma3;
-  auto ionization_fractions = content.ionization_fractions;
+                                          double *lambda,
+                                          const bool write_state = true) {
+  const SahaViews &v = content.views;
+  const IndexRange &eb = v.eb;
+  const int i = content.i;
+  const int q = content.q;
 
-  const auto &eb = content.eb;
-  const auto &eb_saha = content.eb_saha;
-  const int &i = content.i;
-  const int &q = content.q;
-
+  const double N = v.number_density(i, q);
   double n_e_solve = 0.0;
-  double sum_e_ion_corr = 0.0;
-  const double N = number_density(i, q);
-  const double abar = content.abar(i, q);
 
-  for (int e = eb_saha.s; e <= eb_saha.e; ++e) {
-    const int z = species(e);
-    const double x_e = mass_fractions_nodal(i, q, e);
-    const double inv_A = inv_atomic_mass(e);
-    const double nk = atom::element_number_density(x_e, inv_A, rho);
-    auto ionization_fractions_e =
-        Kokkos::subview(ionization_fractions, i, q, e, Kokkos::ALL);
-    for (int s = 0; s <= z; ++s) {
-      ionization_fractions_e(s) = 0.0;
+  for (int e = eb.s; e <= eb.e; ++e) {
+    if (v.detailed_species(e) == 0) {
+      continue;
     }
-    ionization_fractions_e(0) = 1.0;
-    zbars(i, q, e) = NEUTRAL_ZBAR;
+
+    const double x_e = v.mass_fractions_nodal(i, q, e);
+    const double inv_A = v.inv_atomic_mass(e);
+    const double nk = atom::element_number_density(x_e, inv_A, rho);
+    if (write_state) {
+      v.zbar(i, q, e) = NEUTRAL_ZBAR;
+    }
     n_e_solve += NEUTRAL_ZBAR * nk;
   }
 
-  for (int e = eb_saha.e + 1; e <= eb.e; ++e) {
-    const int z = species(e);
-    const double x_e = mass_fractions_nodal(i, q, e);
-    const double inv_A = inv_atomic_mass(e);
-    const double nk = atom::element_number_density(x_e, inv_A, rho);
-    const auto species_sum_pot = species_data(sum_pots, species_offsets, z);
-    auto ionization_fractions_e =
-        Kokkos::subview(ionization_fractions, i, q, e, Kokkos::ALL);
+  const auto mean_totals = evaluate_mean_ionization_species(
+      saha_min_temperature, rho, content, write_state);
+  n_e_solve += mean_totals.electron_density;
 
-    for (int s = 0; s <= z; ++s) {
-      ionization_fractions_e(s) = 0.0;
-    }
-    ionization_fractions_e(z) = 1.0;
-
-    const double nu_k = abar * x_e * inv_A;
-    n_e_solve += z * nk;
-    sum_e_ion_corr += nu_k * species_sum_pot(z - 1);
+  const double solved_free_ye = n_e_solve / (rho * constants::N_A);
+  const double solved_ybar = n_e_solve / N / rho;
+  const double solved_e_ion_corr = N * mean_totals.normalized_ionization_energy;
+  if (write_state) {
+    v.n_e(i, q) = n_e_solve;
+    v.free_ye(i, q) = solved_free_ye;
+    v.ybar(i, q) = solved_ybar;
+    v.sigma1(i, q) = 0.0;
+    v.sigma2(i, q) = 0.0;
+    v.sigma3(i, q) = 0.0;
+    v.e_ion_corr(i, q) = solved_e_ion_corr;
   }
 
-  n_e(i, q) = n_e_solve;
-  ybar(i, q) = n_e_solve / N / rho;
-  sigma1(i, q) = 0.0;
-  sigma2(i, q) = 0.0;
-  sigma3(i, q) = 0.0;
-  e_ion_corr(i, q) = N * sum_e_ion_corr;
-
   lambda[eos::paczynski_lambda::number_density] = N;
-  lambda[eos::paczynski_lambda::ye] = ye(i, q);
-  lambda[eos::paczynski_lambda::ybar] = ybar(i, q);
-  lambda[eos::paczynski_lambda::sigma1] = sigma1(i, q);
-  lambda[eos::paczynski_lambda::sigma2] = sigma2(i, q);
-  lambda[eos::paczynski_lambda::sigma3] = sigma3(i, q);
-  lambda[eos::paczynski_lambda::e_ion_corr] = e_ion_corr(i, q);
+  lambda[eos::paczynski_lambda::free_ye] = solved_free_ye;
+  lambda[eos::paczynski_lambda::ybar] = solved_ybar;
+  lambda[eos::paczynski_lambda::sigma1] = 0.0;
+  lambda[eos::paczynski_lambda::sigma2] = 0.0;
+  lambda[eos::paczynski_lambda::sigma3] = 0.0;
+  lambda[eos::paczynski_lambda::e_ion_corr] = solved_e_ion_corr;
   lambda[eos::EOS_LAMBDA_TEMPERATURE] =
       temperature > saha_min_temperature ? temperature : saha_min_temperature;
 }
 
-// Compute the coupled Saha ionization state at a trial temperature, writing
-// the per-cell ionization views and the EOS lambda as side effects. At or
-// below saha_min_temperature this is the floor state: Saha species neutral,
-// non-Saha species fully ionized.
-KOKKOS_FUNCTION
-template <SahaSolver SolverType>
-void compute_coupled_saha_state(const double temperature, const double rho,
-                                const CoupledSolverContent &content,
-                                double *lambda) {
-  auto evolved = content.evolved;
-  auto derived = content.derived;
-
-  auto phi = content.phi;
-
-  auto species = content.species;
-  auto neutron_number = content.neutron_number;
-  auto inv_atomic_mass = content.inv_atomic_mass;
-  auto ye = content.ye;
-  auto n_e = content.n_e;
-  auto number_density = content.number_density;
-  auto mass_fractions = content.mass_fractions;
-  auto mass_fractions_nodal = content.mass_fractions_nodal;
-
-  auto ion_data = content.ion_data;
-  auto sum_pots = content.sum_pots;
-  auto species_offsets = content.species_offsets;
-
-  auto ybar = content.ybar;
-  auto ionization_fractions = content.ionization_fractions;
-  auto saha_factors = content.saha_factors;
-  auto ln_i = content.ln_i;
-  auto zbars = content.zbar;
-  auto e_ion_corr = content.e_ion_corr;
-  auto sigma1 = content.sigma1;
-  auto sigma2 = content.sigma2;
-  auto sigma3 = content.sigma3;
-
-  const auto &eb = content.eb;
-  const auto &eb_saha = content.eb_saha;
-
-  const int &i = content.i;
-  const int &q = content.q;
+// Compute the coupled Saha ionization state at a trial temperature. With
+// write_state, also store the state of point (i, q) in the persistent views.
+// Without write_state, lambda[sigma1..3] is zero. Use that only for
+// sie or pressure, not for derivatives or the sound speed.
+KOKKOS_INLINE_FUNCTION
+void compute_coupled_saha_state(
+    const double temperature, const double rho,
+    const CoupledSolverContent &content, double *lambda, const bool write_state,
+    double *const electron_density_guess = nullptr) {
+  const SahaViews &v = content.views;
+  const auto log_saha_factors = content.log_saha_factors;
+  const IndexRange &eb = v.eb;
+  const int i = content.i;
+  const int q = content.q;
 
   double n_e_solve = 0.0;
   double sum_e_ion_corr = 0.0;
   double sum1 = 0.0;
   double sum2 = 0.0;
   double sum3 = 0.0;
-  const double N = number_density(i, q);
-  const auto abar = content.abar(i, q);
+  const double N = v.number_density(i, q);
+  const auto abar = v.abar(i, q);
 
   if (temperature <= saha_min_temperature) {
-    set_low_temperature_ionization_state(temperature, rho, content, lambda);
+    set_low_temperature_ionization_state(temperature, rho, content, lambda,
+                                         write_state);
     return;
   }
 
-  // Loop over Saha species – solve ionization for the Saha subset
-  for (int e = eb_saha.s; e <= eb_saha.e; ++e) {
-    const int z = species(e);
-    const double x_e = mass_fractions_nodal(i, q, e);
+  // The Saha factors depend on temperature and atomic data, but not on n_e.
+  // Compute once.
+  for (int e = eb.s; e <= eb.e; ++e) {
+    if (v.detailed_species(e) == 0) {
+      continue;
+    }
 
-    const double inv_A = inv_atomic_mass(e);
+    const int z = v.species(e);
+    bool already_computed = false;
+    for (int previous = eb.s; previous < e; ++previous) {
+      already_computed =
+          already_computed ||
+          (v.detailed_species(previous) != 0 && v.species(previous) == z);
+    }
+
+    if (already_computed) {
+      continue;
+    }
+
+    const int offset = v.species_offsets(z - 1);
+    const auto species_atomic_data =
+        species_data(v.ion_data, v.species_offsets, z);
+    for (int s = 0; s < z; ++s) {
+      log_saha_factors(offset + s) =
+          log_saha_factor(temperature, species_atomic_data(s));
+    }
+  }
+
+  // Species outside the Saha subset supply their mean-charge
+  // electron density to the shared charge-neutrality solve.
+  const auto mean_totals =
+      evaluate_mean_ionization_species(temperature, rho, content, write_state);
+  const double mean_ne = mean_totals.electron_density;
+  sum_e_ion_corr = mean_totals.normalized_ionization_energy;
+
+  double maximum_ne = 0.0;
+  double active_nuclei = 0.0;
+  for (int e = eb.s; e <= eb.e; ++e) {
+    if (v.detailed_species(e) == 0) {
+      continue;
+    }
+    const int z = v.species(e);
+    const double x_e = v.mass_fractions_nodal(i, q, e);
+    const double inv_A = v.inv_atomic_mass(e);
     const double nk = atom::element_number_density(x_e, inv_A, rho);
 
-    // species atomic data
-    const auto species_atomic_data = species_data(ion_data, species_offsets, z);
-    const auto species_sum_pot = species_data(sum_pots, species_offsets, z);
-
-    auto ionization_fractions_e =
-        Kokkos::subview(ionization_fractions, i, q, e, Kokkos::ALL);
-
-    // reset ionization fractions, setup saha factors
-    for (int s = 0; s <= z; ++s) {
-      ionization_fractions_e(s) = 0.0;
-      saha_factors(s) = saha_f<SolverType>(temperature, species_atomic_data(s));
+    if (!(nk > 0.0)) {
+      continue;
     }
+    active_nuclei += nk;
+    maximum_ne += static_cast<double>(z) * nk;
+  }
+  maximum_ne += mean_ne;
 
-    double &zbar = zbars(i, q, e);
-    if constexpr (SolverType == SahaSolver::Log) {
-      const double ln_nk = std::log(nk);
+  // All active elements use one shared electron density.
+  // Solve charge neutrality in log space
+  //
+  //   exp(x) - n_e,mean - sum_k(n_k <Z_k>(T, exp(x))) = 0,
+  //
+  // where x = log(n_e). Increasing n_e shifts every Saha distribution toward
+  // lower charge, so this residual is monotone increasing.
+  const auto charge_neutrality = [=](const double log_ne) {
+    const double trial_ne = std::exp(log_ne);
+    double charge_rhs = mean_ne;
+    double derivative = trial_ne;
 
-      saha_solve_log(ionization_fractions_e, z, saha_factors, ln_i, rho, ln_nk,
-                     zbar);
-      if (zbar <= std::log(10.0 * NEUTRAL_ZBAR)) {
-        zbar = NEUTRAL_ZBAR;
-        ionization_fractions_e(0) = 1.0;
-        n_e_solve += zbar * nk;
+    for (int e = eb.s; e <= eb.e; ++e) {
+      if (v.detailed_species(e) == 0) {
         continue;
       }
-      ionization_fractions_e(0) =
-          std::exp(ion_frac0(zbar, saha_factors, ln_i, ln_nk, 1, z + 1));
-      zbar = std::exp(zbar);
-    } else {
-      saha_solve_linear(ionization_fractions_e, z, saha_factors, rho, nk, zbar);
-      if (zbar <= 10 * NEUTRAL_ZBAR) {
-        zbar = NEUTRAL_ZBAR;
-        ionization_fractions_e(0) = 1.0;
-        n_e_solve += zbar * nk;
+      const int z = v.species(e);
+      const double x_e = v.mass_fractions_nodal(i, q, e);
+      const double nuclei =
+          atom::element_number_density(x_e, v.inv_atomic_mass(e), rho);
+
+      if (!(nuclei > 0.0)) {
         continue;
       }
-      ionization_fractions_e(0) = ion_frac0(zbar, saha_factors, nk, 1, z + 1);
+
+      const int offset = v.species_offsets(z - 1);
+      const auto species_log_saha = Kokkos::subview(
+          log_saha_factors, Kokkos::make_pair(offset, offset + z));
+      const auto charge =
+          saha_charge_state_from_factors(log_ne, species_log_saha, z);
+      charge_rhs += nuclei * charge.mean_charge;
+      derivative += nuclei * charge.charge_variance;
     }
+
+    return ChargeNeutralityState{.residual = trial_ne - charge_rhs,
+                                 .derivative = derivative,
+                                 .scale = trial_ne + charge_rhs};
+  };
+
+  const double minimum_ne = mean_ne + NEUTRAL_ZBAR * active_nuclei;
+  const double initial_ne =
+      electron_density_guess != nullptr ? *electron_density_guess : v.n_e(i, q);
+  const double shared_ne = solve_log_electron_density(
+      minimum_ne, maximum_ne, initial_ne, charge_neutrality);
+  if (electron_density_guess != nullptr) {
+    *electron_density_guess = shared_ne;
+  }
+  const double log_shared_ne = std::log(shared_ne);
+
+  // Evaluate and store each Saha ladder once at the converged shared electron
+  // density.
+  n_e_solve = mean_ne;
+  for (int e = eb.s; e <= eb.e; ++e) {
+    if (v.detailed_species(e) == 0) {
+      continue;
+    }
+
+    const int z = v.species(e);
+    const double x_e = v.mass_fractions_nodal(i, q, e);
+    const double inv_A = v.inv_atomic_mass(e);
+    const double nuclei = atom::element_number_density(x_e, inv_A, rho);
+    if (!(nuclei > 0.0)) {
+      if (write_state) {
+        v.zbar(i, q, e) = NEUTRAL_ZBAR;
+      }
+      continue;
+    }
+    const double nu = abar * x_e * inv_A;
+
+    const auto species_sum_pot = species_data(v.sum_pots, v.species_offsets, z);
+    const int offset = v.species_offsets(z - 1);
+    const auto species_log_saha = Kokkos::subview(
+        log_saha_factors, Kokkos::make_pair(offset, offset + z));
+
+    const auto charge =
+        saha_charge_state_from_factors(log_shared_ne, species_log_saha, z);
+    if (charge.dominant_state == 0 || !(charge.mean_charge > NEUTRAL_ZBAR)) {
+      if (write_state) {
+        v.zbar(i, q, e) = NEUTRAL_ZBAR;
+      }
+      n_e_solve += NEUTRAL_ZBAR * nuclei;
+      continue;
+    }
+
+    if (charge.dominant_state == z) {
+      if (write_state) {
+        v.zbar(i, q, e) = static_cast<double>(z);
+      }
+      n_e_solve += static_cast<double>(z) * nuclei;
+      sum_e_ion_corr += nu * species_sum_pot(z - 1);
+      continue;
+    }
+
+    if (write_state) {
+      v.zbar(i, q, e) = charge.mean_charge;
+    }
+    n_e_solve += charge.mean_charge * nuclei;
+
+    // Charge-state populations f_s, s = 0..z, at the converged n_e. States
+    // more than saha_dominant_log_ratio e-folds below the peak are neglected.
+    // Phi_s is the cumulative ionization energy of state s:
+    // Phi_0 = 0, Phi_s = species_sum_pot(s - 1) = \sum_0^{s-1} chi_i
+    const double log_partition = charge.log_partition;
+    const double window = charge.peak_log_weight - saha_dominant_log_ratio;
+
+    const auto population = [=](const double log_weight) {
+      return log_weight >= window ? std::exp(log_weight - log_partition) : 0.0;
+    };
+
     const int nstates = z + 1;
-    n_e_solve += zbar * nk;
-    const double inv_zbar_nk = 1.0 / (zbar * nk);
-    double y_r = ionization_fractions_e(0);
-    double chi_r = 0.0;
+    double mean_z = 0.0;
     double sum_ion_pot = 0.0;
+    double log_weight = 0.0;
     for (int s = 1; s < nstates; ++s) {
-      if constexpr (SolverType == SahaSolver::Log) {
-        ionization_fractions_e(s) = ionization_fractions_e(s - 1) *
-                                    std::exp(saha_factors(s - 1)) * inv_zbar_nk;
-      } else {
-        ionization_fractions_e(s) =
-            ionization_fractions_e(s - 1) * saha_factors(s - 1) * inv_zbar_nk;
-      }
-      sum_ion_pot += ionization_fractions_e(s) * species_sum_pot(s - 1);
-      const double y = ionization_fractions_e(s);
-      if (y > y_r) {
-        y_r = y;
-        chi_r = species_atomic_data(s).chi;
-      }
+      log_weight += species_log_saha(s - 1) - log_shared_ne;
+      const double fraction = population(log_weight);
+      mean_z += fraction * static_cast<double>(s);
+      sum_ion_pot += fraction * species_sum_pot(s - 1);
     }
 
-    const double nu_k = abar * x_e * inv_A;
-    const double term = nu_k * y_r * (1.0 - y_r);
-    sum1 += term;
-    sum2 += chi_r * term;
-    sum3 += chi_r * chi_r * term;
-    sum_e_ion_corr += nu_k * sum_ion_pot;
+    // Linear response of the Saha populations (see saha.rst):
+    //   sigma1 = sum_k nu_k Var_k(s), sigma2 = sum_k nu_k Cov_k(s, Phi),
+    //   sigma3 = sum_k nu_k Var_k(Phi), over charge states s.
+    // Use central moments about the means of the first pass, so a nearly
+    // single-state element does not lose its variance due to cancellation.
+    if (write_state) {
+      double var_z = 0.0;
+      double cov_z_phi = 0.0;
+      double var_phi = 0.0;
+      log_weight = 0.0;
+      for (int s = 0; s < nstates; ++s) {
+        if (s > 0) {
+          log_weight += species_log_saha(s - 1) - log_shared_ne;
+        }
+        const double fraction = population(log_weight);
+        const double dz = static_cast<double>(s) - mean_z;
+        const double dphi =
+            (s > 0 ? species_sum_pot(s - 1) : 0.0) - sum_ion_pot;
+        var_z += fraction * dz * dz;
+        cov_z_phi += fraction * dz * dphi;
+        var_phi += fraction * dphi * dphi;
+      }
+      sum1 += nu * var_z;
+      sum2 += nu * cov_z_phi;
+      sum3 += nu * var_phi;
+    }
+    sum_e_ion_corr += nu * sum_ion_pot;
   }
 
-  // Sum over non-Saha species
-  for (int e = eb_saha.e + 1; e <= eb.e; ++e) {
-    const int z = species(e);
-    const double x_e = mass_fractions_nodal(i, q, e);
-    const double inv_A = inv_atomic_mass(e);
-    const double nk = atom::element_number_density(x_e, inv_A, rho);
+  const double tau = 1.0 / rho;
+  const double solved_free_ye = tau * n_e_solve * constants::amu_to_g;
+  const double solved_ybar = tau * n_e_solve / N;
+  const double solved_e_ion_corr = N * sum_e_ion_corr;
 
-    // species atomic data
-    const auto species_sum_pot = species_data(sum_pots, species_offsets, z);
-
-    const double sum_ion_pot = species_sum_pot(z - 1);
-    const double nu_k = abar * x_e * inv_A;
-    n_e_solve += z * nk;
-
-    sum_e_ion_corr += nu_k * sum_ion_pot;
+  if (write_state) {
+    v.n_e(i, q) = n_e_solve;
+    v.free_ye(i, q) = solved_free_ye;
+    v.ybar(i, q) = solved_ybar;
+    v.sigma1(i, q) = sum1;
+    v.sigma2(i, q) = sum2;
+    v.sigma3(i, q) = sum3;
+    v.e_ion_corr(i, q) = solved_e_ion_corr;
   }
-
-  n_e(i, q) = n_e_solve;
-  ybar(i, q) = n_e_solve / N / rho;
-  sigma1(i, q) = sum1;
-  sigma2(i, q) = sum2;
-  sigma3(i, q) = sum3;
-  e_ion_corr(i, q) = N * sum_e_ion_corr;
 
   // Fill lambda
   lambda[eos::paczynski_lambda::number_density] = N;
-  lambda[eos::paczynski_lambda::ye] = ye(i, q);
-  lambda[eos::paczynski_lambda::ybar] = ybar(i, q);
-  lambda[eos::paczynski_lambda::sigma1] = sigma1(i, q);
-  lambda[eos::paczynski_lambda::sigma2] = sigma2(i, q);
-  lambda[eos::paczynski_lambda::sigma3] = sigma3(i, q);
-  lambda[eos::paczynski_lambda::e_ion_corr] = e_ion_corr(i, q);
+  lambda[eos::paczynski_lambda::free_ye] = solved_free_ye;
+  lambda[eos::paczynski_lambda::ybar] = solved_ybar;
+  lambda[eos::paczynski_lambda::sigma1] = sum1;
+  lambda[eos::paczynski_lambda::sigma2] = sum2;
+  lambda[eos::paczynski_lambda::sigma3] = sum3;
+  lambda[eos::paczynski_lambda::e_ion_corr] = solved_e_ion_corr;
   lambda[eos::EOS_LAMBDA_TEMPERATURE] = temperature;
 }
 
 // Root-form residual of the coupled temperature/ionization system:
 // f(T) = model(rho, T, lambda(T)) - target, with lambda(T) the Saha state
-// evaluated at the trial temperature. Thermal, ionization, and degeneracy
-// contributions all grow with temperature, so f is monotone increasing and
-// its root on a sign-changing bracket is the consistent temperature.
-// Side effect: leaves the stored ionization state evaluated at `temperature`.
-KOKKOS_FUNCTION
-template <eos::EOSInversion Inversion, SahaSolver SolverType>
-auto coupled_temperature_residual(const double temperature, const double rho,
-                                  const eos::EOS &eos,
-                                  const CoupledSolverContent &content)
-    -> double {
-  double lambda[eos::EOS_LAMBDA_SIZE];
-  compute_coupled_saha_state<SolverType>(temperature, rho, content, lambda);
+// A non-null lambda_out receives lambda(T), and the Saha state of the point
+// is then also written to the persistent views.
+template <eos::EOSInversion Inversion>
+KOKKOS_FUNCTION auto
+coupled_temperature_residual(const double temperature, const double rho,
+                             const eos::EOS &eos,
+                             const CoupledSolverContent &content,
+                             double *const electron_density_guess = nullptr,
+                             double *const lambda_out = nullptr) -> double {
+  double local_lambda[eos::EOS_LAMBDA_SIZE];
+  double *const lambda = lambda_out != nullptr ? lambda_out : local_lambda;
+  compute_coupled_saha_state(temperature, rho, content, lambda,
+                             lambda_out != nullptr, electron_density_guess);
   if constexpr (Inversion == eos::EOSInversion::Pressure) {
     return pressure_from_density_temperature(eos, rho, temperature, lambda) -
            content.target_var;
@@ -703,7 +983,53 @@ auto coupled_temperature_residual(const double temperature, const double rho,
   }
 }
 
-template <eos::EOSInversion Inversion, SahaSolver SolverType>
-void compute_temperature_with_saha(StageData &stage_data, const Mesh &mesh);
+struct SahaRefreshOptions {
+  // Also write density, momentum density, sie, pressure, and sound speed.
+  bool fill_thermodynamics = false;
+  // Energy inversion only. When allocated, coupled_cv receives
+  // d sie / dT of the coupled map sie(rho, T, lambda(T)), and
+  // coupled_cv_temperature the temperature of that value. A point whose
+  // temperature is within coupled_cv_rtol of its temperature keeps
+  // its value. Set coupled_cv_temperature to zero to force a reset.
+  AthelasArray2D<double> coupled_cv;
+  AthelasArray2D<double> coupled_cv_temperature;
+};
+
+// Relative temperature change below which a stored coupled cv is kept.
+// This is for performance.
+static constexpr double coupled_cv_rtol = 1.0e-4;
+
+// The first point where the coupled temperature/Saha solve failed.
+struct SahaFailure {
+  int cell = -1;
+  int node = -1;
+  TemperatureSolveStatus status = TemperatureSolveStatus::NonfiniteEndpoint;
+  double density = 0.0;
+  double target = 0.0; // The specific internal energy or pressure.
+  double warm_start = 0.0; // The temperature guess.
+  double lower_temperature = 0.0;
+  double upper_temperature = 0.0;
+  double lower_residual = 0.0;
+  double upper_residual = 0.0;
+};
+
+// Result of a coupled temperature/Saha solve: success, or the first failed
+// point.
+using SahaResult = std::expected<void, SahaFailure>;
+
+// Solve the coupled temperature/Saha state at every point. Return success,
+// otherwise the first failed point. After a failure, the failed points keep a
+// trial state. Use it where a failure is an expected result, for example at a
+// Newton trial state.
+template <eos::EOSInversion Inversion>
+[[nodiscard]] auto
+try_compute_temperature_with_saha(StageData &stage_data, const Mesh &mesh,
+                                  SahaRefreshOptions options = {})
+    -> SahaResult;
+
+// As try_compute_temperature_with_saha, but a failure is an error.
+template <eos::EOSInversion Inversion>
+void compute_temperature_with_saha(StageData &stage_data, const Mesh &mesh,
+                                   SahaRefreshOptions options = {});
 
 } // namespace athelas::atom

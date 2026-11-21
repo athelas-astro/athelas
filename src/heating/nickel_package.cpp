@@ -1,4 +1,7 @@
 #include "heating/nickel_package.hpp"
+
+#include <limits>
+
 #include "basic_types.hpp"
 #include "compdata.hpp"
 #include "constants.hpp"
@@ -25,6 +28,8 @@ NickelHeatingPackage::NickelHeatingPackage(const ProblemIn *pin,
   const auto model_str =
       to_lower(pin->param()->get<std::string>("heating.nickel.model"));
   model_ = parse_model(model_str);
+
+  cfl_ = pin->param()->get<double>("heating.nickel.cfl");
 
   const int nx = pin->param()->get<int>("mesh.nx");
   tau_gamma_ = AthelasArray3D<double>("tau_gamma", nx + 2, nq,
@@ -154,16 +159,78 @@ void NickelHeatingPackage::zero_delta() const noexcept {
 }
 
 /**
- * @brief Nickel 56 heating timestep restriction
- * @note We simply require the timestep to be smaller than the 56Ni mean
- * lifetime / 10. I doubt that this will ever be needed.
+ * @brief Deposition timestep restriction.
+ *
+ * Limits the heating source to changing the specific internal energy by a
+ * fraction cfl_ in one step:
+ *
+ *   dt <= cfl * min_{i,q} sie(i,q) / q_heating(i,q)
+ *
+ * @note The reduction is over q_heating / sie, not its reciprocal, to avoid
+ * division by zero (or effectively zero).
+ *
+ * @note q_heating is recomputed here, not read from the diagnostic field.
  **/
-auto NickelHeatingPackage::min_timestep(const StageData & /*stage_data*/,
+template <NiHeatingModel Model>
+auto NickelHeatingPackage::energy_timestep(const StageData &stage_data) const
+    -> double {
+  static constexpr double MAX_DT = std::numeric_limits<double>::max() / 100.0;
+
+  const auto &mesh = stage_data.mesh();
+
+  auto derived = stage_data.get_field("derived");
+  auto mass_fractions = stage_data.mass_fractions("evolved");
+  const int idx_sie =
+      stage_data.var_index("derived", "specific_internal_energy");
+
+  const int nNodes = mesh.n_nodes();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+  const IndexRange qb(nNodes);
+
+  // max_{i,q} q_heating / sie [1 / s]
+  double max_rate = 0.0;
+  athelas::par_reduce(
+      DEFAULT_FLAT_LOOP_PATTERN, "Nickel :: Timestep", DevExecSpace(), ib.s,
+      ib.e, qb.s, qb.e,
+      KOKKOS_CLASS_LAMBDA(const int i, const int q, double &lmax) {
+        const double sie = derived(i, q + 1, idx_sie);
+        if (sie <= 0.0) {
+          return;
+        }
+
+        const double x_ni = mass_fractions(i, q, ind_ni_local_);
+        const double x_co = mass_fractions(i, q, ind_co_local_);
+        const double f_dep = this->template deposition_function<Model>(i, q);
+        const double source = ni_source(x_ni, x_co, f_dep);
+
+        lmax = std::max(lmax, source / sie);
+      },
+      Kokkos::Max<double>(max_rate));
+
+  return (max_rate > 0.0) ? cfl_ / max_rate : MAX_DT;
+}
+
+/**
+ * @brief Nickel 56 heating timestep restriction
+ *
+ * Two independent limits:
+ *
+ * 1. Decay network: dt <= tau_Ni / 10, a bound on the explicit integration of
+ *    the abundance ODEs. This restriction is loose.
+ * 2. Deposition: Timestep resitriction based on heating rates.
+ **/
+auto NickelHeatingPackage::min_timestep(const StageData &stage_data,
                                         const TimeStepInfo & /*dt_info*/) const
     -> double {
-  static constexpr double MAX_DT = TAU_NI_ / 10.0;
-  static constexpr double dt_out = MAX_DT;
-  return dt_out;
+  // This is fairly arbitrary.
+  static constexpr double DT_DECAY = TAU_NI_ / 10.0;
+
+  const double dt_energy =
+      (model_ == NiHeatingModel::Jeffery)
+          ? energy_timestep<NiHeatingModel::Jeffery>(stage_data)
+          : energy_timestep<NiHeatingModel::FullTrapping>(stage_data);
+
+  return std::min(DT_DECAY, dt_energy);
 }
 
 template <NiHeatingModel Model>

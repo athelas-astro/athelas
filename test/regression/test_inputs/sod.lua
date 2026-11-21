@@ -20,7 +20,7 @@ config.mesh = {
   nx = 512,
   xl = 0.0,
   xr = 1.0,
-  grid_type = "uniform",
+  type = "uniform",
 }
 
 config.basis = {
@@ -48,14 +48,9 @@ config.output = {
   dt_hdf5 = 1.0,
 }
 
-config.fluid = {
-  limiter = {
-    enabled = true,
-    type = "minmod",
-    b_tvd = 1.0,
-    m_tvb = 0.0,
-    tci_opt = false,
-    tci_val = 1.0,
+config.limiter = {
+  slope = {
+    method = "minmod",
     characteristic = true,
   },
 }

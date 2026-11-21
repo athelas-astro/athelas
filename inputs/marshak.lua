@@ -17,7 +17,7 @@ config.mesh = {
   nx = 512,
   xl = 0.0,
   xr = 3.466205e-3,
-  grid_type = "uniform",
+  type = "uniform",
 }
 
 config.physics = {
@@ -32,8 +32,8 @@ config.physics = {
 config.time = {
   t_end = 5.781e-14,
   nlim = -1,
-  -- integrator = "IMEX_ARK32_ESDIRK",
-  integrator = "IMEX_PDARS_ESDIRK",
+  -- integrator = "IMEX_ARS222",
+  integrator = "IMEX_ARS222",
   -- integrator = "IMEX_SSPRK11",
 }
 
@@ -55,44 +55,32 @@ config.bc = {
 
 config.output = {
   ncycle_out = 100,
-  dt_growth_frac = 2.0,
-  dt_init = 1.0e-21,
-  --   dt_hdf5 = 1.0,
+  dt_growth_frac = 1.01,
+  dt_init = 1.0e-18,
   history = {
     fn = config.problem.name .. ".hst",
   },
 }
 
-config.fluid = {
-  limiter = {
-    enabled = true,
-    type = "minmod",
-    m_tvb = 0.0,
-    b_tvd = 1.0,
-    tci_opt = false,
-    tci_val = 0.1,
-    characteristic = false,
+config.limiter = {
+  slope = {
+    method = "minmod",
   },
 }
 
 config.radiation = {
   discretization = "implicit",
+  model = "m1_sipg",
+  llf_damping_coefficient = 0.0,
   timestep = {
-    max_fractional_change_e = 0.01,
-    max_change_f = 0.01,
+    max_fractional_change_e = 0.05,
+    max_change_f = 0.05,
   },
   newton = {
-    max_iter = 10,
-    tol = 1.0e-8,
-  },
-  limiter = {
-    enabled = true,
-    type = "minmod",
-    m_tvb = 0.0,
-    b_tvd = 1.0,
-    tci_opt = false,
-    tci_val = 0.1,
-    characteristic = false,
+    inner = {
+      max_iter = 16,
+      rtol = 1.0e-7,
+    },
   },
 }
 

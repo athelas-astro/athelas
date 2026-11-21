@@ -14,7 +14,6 @@
 namespace athelas::thermal_engine {
 using atom::CompositionData;
 using basis::NodalBasis;
-using constants::FOURPI;
 using utilities::to_lower;
 
 /**
@@ -40,6 +39,8 @@ ThermalEnginePackage::ThermalEnginePackage(const ProblemIn *pin,
       to_lower(pin->param()->get<std::string>("physics.engine.thermal.mode"));
   tend_ = pin->param()->get<double>("physics.engine.thermal.tend");
   mstart_ = pin->param()->get<int>("physics.engine.thermal.mstart");
+  ratio_mass_ = pin->param()->get<double>("physics.engine.thermal.ratio_mass");
+  ratio_time_ = pin->param()->get<double>("physics.engine.thermal.ratio_time");
 
   // I think we may want to divorce from assuming units comparable to Msun
   mend_ = pin->param()->get<double>("physics.engine.thermal.mend") *
@@ -48,6 +49,8 @@ ThermalEnginePackage::ThermalEnginePackage(const ProblemIn *pin,
   // Find index of mass spread
   auto mass_enc_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(),
                                                         mesh->enclosed_mass());
+  using constants::FOURPI;
+
   const double m_start = mass_enc_h(mstart_, 0);
   mend_ += m_start;
   const int nnodes = pin->param()->get<int>("basis.nnodes");
@@ -88,6 +91,7 @@ ThermalEnginePackage::ThermalEnginePackage(const ProblemIn *pin,
       idx_rad_energy =
           stage_data.var_index("evolved", "specific_radiation_energy");
     }
+
     auto r = mesh->nodal_grid();
     auto weights = mesh->weights();
     const double geom_fac = mesh->do_geometry() ? FOURPI : 1.0;
@@ -119,9 +123,9 @@ ThermalEnginePackage::ThermalEnginePackage(const ProblemIn *pin,
   }
 
   // Below are the a, c, d coefficients for the injection profile
-  c_coeff_ = std::log(RATIO_TIME_) / (tend_); // assuming t_start = 0.0
+  c_coeff_ = std::log(ratio_time_) / (tend_); // assuming t_start = 0.0
   d_coeff_ = c_coeff_ * energy_dep_ / (1.0 - std::exp(-c_coeff_ * tend_));
-  a_coeff_ = std::log(RATIO_MASS_) / (mend_ - m_start);
+  a_coeff_ = std::log(ratio_mass_) / (mend_ - m_start);
 
   // integral for b_coeff_
   double b_int = 0.0;
@@ -133,7 +137,7 @@ ThermalEnginePackage::ThermalEnginePackage(const ProblemIn *pin,
       KOKKOS_CLASS_LAMBDA(const int i, double &lb) {
         for (int q = 0; q < nnodes; ++q) {
           const double dm = geom_fac * weights(q) * dm_deta(i, q);
-          lb += std::exp(-a_coeff_ * menc(i, q + 1)) * dm;
+          lb += mass_profile(menc(i, q + 1)) * dm;
         }
       },
       Kokkos::Sum<double>(b_int));
@@ -165,7 +169,7 @@ auto ThermalEnginePackage::update_explicit(const StageData &stage_data,
       ib_dep.s, ib_dep.e, qb.s, qb.e,
       KOKKOS_CLASS_LAMBDA(const int i, const int q) {
         const double b_coeff = d_coeff_ * std::exp(-c_coeff_ * time) / b_int_;
-        const double source = b_coeff * std::exp(-a_coeff_ * menc(i, q + 1));
+        const double source = b_coeff * mass_profile(menc(i, q + 1));
         delta_(stage, i, q, pkg_vars::Energy) = source;
       });
 
@@ -225,7 +229,8 @@ void ThermalEnginePackage::zero_delta() const noexcept {
 auto ThermalEnginePackage::min_timestep(const StageData & /*stage_data*/,
                                         const TimeStepInfo & /*dt_info*/) const
     -> double {
-  static constexpr double inv_n_steps = 1.0 / 5000.0;
+  // At least 2500 steps across the injection window.
+  static constexpr double inv_n_steps = 1.0 / 2500.0;
   return tend_ * inv_n_steps;
 }
 

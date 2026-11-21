@@ -28,6 +28,53 @@ void fill_ghost_zone_range(AthelasArray3D<double> U, const IndexRange &vars,
       });
 }
 
+// Free-surface ghost for the fluid columns (tau, v, E): continue the interior
+// gradient into the ghost, node by node.
+//
+// A copied ghost makes the slope limiter see a zero jump on the outside of
+// the edge cell, so minmod flattens that cell on every step. The surface
+// flux then moves the boundary face at the cell-average velocity while the
+// inner face moves at the Riemann velocity, and the cell expands slower
+// than its neighbors.
+//
+// Extrapolate tau, v and the internal energy, then rebuild the total energy
+// from the extrapolated velocity. Extrapolating the total energy directly
+// would subtract (dv)^2 from the ghost's internal energy, which can be bad.
+void extrapolate_surface_ghost(AthelasArray3D<double> U, const bool inner,
+                               const bool outer) {
+  const int num_nodes = static_cast<int>(U.extent(1));
+  const int nx = static_cast<int>(U.extent(0)) - 2;
+  athelas::par_for(
+      DEFAULT_FLAT_LOOP_PATTERN, "Fill surface ghosts", DevExecSpace(), 0,
+      num_nodes - 1, KOKKOS_LAMBDA(const int k) {
+        // (ghost, edge, next) for each requested side.
+        const int ghost[2] = {0, nx + 1};
+        const int edge[2] = {1, nx};
+        const int next[2] = {2, nx - 1};
+        const bool active[2] = {inner, outer};
+        for (int s = 0; s < 2; ++s) {
+          if (!active[s] || nx < 2) {
+            continue;
+          }
+
+          const int g = ghost[s];
+          const int e = edge[s];
+          const int n = next[s];
+          const double tau = 2.0 * U(e, k, 0) - U(n, k, 0);
+          const double vel = 2.0 * U(e, k, 1) - U(n, k, 1);
+          const double sie_e = U(e, k, 2) - 0.5 * U(e, k, 1) * U(e, k, 1);
+          const double sie_n = U(n, k, 2) - 0.5 * U(n, k, 1) * U(n, k, 1);
+          const double sie = 2.0 * sie_e - sie_n;
+
+          if (tau > 0.0 && sie > 0.0) {
+            U(g, k, 0) = tau;
+            U(g, k, 1) = vel;
+            U(g, k, 2) = sie + 0.5 * vel * vel;
+          }
+        }
+      });
+}
+
 void ghost_fill_array(AthelasArray3D<double> U, BoundaryConditions *bcs,
                       const bool radiation_enabled,
                       const bool composition_enabled) {
@@ -35,6 +82,13 @@ void ghost_fill_array(AthelasArray3D<double> U, BoundaryConditions *bcs,
   const bool fluid_periodic = bcs->fluid_bc[0].type == BcType::Periodic;
 
   fill_ghost_zone_range(U, IndexRange(std::make_pair(0, 2)), fluid_periodic);
+  const bool inner_surface = bcs->fluid_bc[0].type == BcType::Surface &&
+                             bcs->fluid_bc[0].surface_ghost_extrapolate;
+  const bool outer_surface = bcs->fluid_bc[1].type == BcType::Surface &&
+                             bcs->fluid_bc[1].surface_ghost_extrapolate;
+  if (inner_surface || outer_surface) {
+    extrapolate_surface_ghost(U, inner_surface, outer_surface);
+  }
 
   int composition_start = 3;
   if (radiation_enabled) {
@@ -131,18 +185,14 @@ void validate_fluid_bc(const BcType type) {
   throw_athelas_error("Null BC is not valid.");
 }
 
-void validate_radiation_bc(const Boundary side, const BcType type) {
+void validate_radiation_bc([[maybe_unused]] const Boundary side,
+                           const BcType type) {
   switch (type) {
   case BcType::Reflecting:
   case BcType::Periodic:
   case BcType::InteriorFlux:
   case BcType::FreeStreaming:
-    return;
   case BcType::Marshak:
-    if (side == Boundary::Exterior) {
-      throw_athelas_error(
-          "Outer Marshak radiation boundaries are not implemented.");
-    }
     return;
   case BcType::Outflow:
     throw_athelas_error(
@@ -157,58 +207,52 @@ void validate_radiation_bc(const Boundary side, const BcType type) {
 }
 
 auto make_boundary_conditions(const ProblemIn *pin) -> BoundaryConditions {
+  const auto *const params = pin->param();
   BoundaryConditions my_bc;
-  const auto do_rad = pin->param()->get<bool>("physics.radiation.enabled");
-  const auto fluid_bc_i = pin->param()->get<std::string>("fluid.bc.i");
-  const auto fluid_bc_o = pin->param()->get<std::string>("fluid.bc.o");
-  const auto fluid_i_surface_pressure =
-      pin->param()->get<double>("fluid.bc.i.surface_pressure", 0.0);
-  const auto fluid_o_surface_pressure =
-      pin->param()->get<double>("fluid.bc.o.surface_pressure", 0.0);
-  const auto rad_bc_i =
-      pin->param()->get<std::string>("radiation.bc.i", "interior");
-  const auto rad_bc_o =
-      pin->param()->get<std::string>("radiation.bc.o", "interior");
-  const auto rad_i_marshak_incoming_energy =
-      pin->param()->get<double>("radiation.bc.i.marshak_incoming_energy", 0.0);
-  const auto rad_o_marshak_incoming_energy =
-      pin->param()->get<double>("radiation.bc.o.marshak_incoming_energy", 0.0);
 
   // --- Fluid BCs ---
-  BcType f_inner = parse_bc_type(fluid_bc_i);
-  BcType f_outer = parse_bc_type(fluid_bc_o);
+  const BcType f_inner = parse_bc_type(params->get<std::string>("fluid.bc.i"));
+  const BcType f_outer = parse_bc_type(params->get<std::string>("fluid.bc.o"));
+  const bool surface_rarefaction =
+      params->get<bool>("fluid.bc.surface_rarefaction");
+  const bool surface_ghost_extrapolate =
+      params->get<bool>("fluid.bc.surface_ghost_extrapolate");
 
   if (f_inner == BcType::Surface) {
-    my_bc.fluid_bc[0] = make_surface_bc(fluid_i_surface_pressure);
+    my_bc.fluid_bc[0] =
+        make_surface_bc(params->get<double>("fluid.bc.i.surface_pressure"),
+                        surface_rarefaction, surface_ghost_extrapolate);
   } else {
     my_bc.fluid_bc[0] = make_bc(f_inner);
   }
 
   if (f_outer == BcType::Surface) {
-    my_bc.fluid_bc[1] = make_surface_bc(fluid_o_surface_pressure);
+    my_bc.fluid_bc[1] =
+        make_surface_bc(params->get<double>("fluid.bc.o.surface_pressure"),
+                        surface_rarefaction, surface_ghost_extrapolate);
   } else {
     my_bc.fluid_bc[1] = make_bc(f_outer);
   }
 
   // --- Radiation BCs ---
-  if (do_rad) {
-    if (rad_bc_i == "" || rad_bc_o == "") {
-      throw_athelas_error(" ! Radiation enabled but rad_bc_i/o is not set.");
-    }
-
+  if (params->get<bool>("physics.radiation.enabled")) {
     my_bc.do_rad = true;
 
-    BcType r_inner = parse_bc_type(rad_bc_i);
-    BcType r_outer = parse_bc_type(rad_bc_o);
+    const BcType r_inner =
+        parse_bc_type(params->get<std::string>("radiation.bc.i"));
+    const BcType r_outer =
+        parse_bc_type(params->get<std::string>("radiation.bc.o"));
 
     if (r_inner == BcType::Marshak) {
-      my_bc.rad_bc[0] = make_marshak_bc(rad_i_marshak_incoming_energy);
+      my_bc.rad_bc[0] = make_marshak_bc(
+          params->get<double>("radiation.bc.i.marshak_incoming_energy"));
     } else {
       my_bc.rad_bc[0] = make_bc(r_inner);
     }
 
     if (r_outer == BcType::Marshak) {
-      my_bc.rad_bc[1] = make_marshak_bc(rad_o_marshak_incoming_energy);
+      my_bc.rad_bc[1] = make_marshak_bc(
+          params->get<double>("radiation.bc.o.marshak_incoming_energy"));
     } else {
       my_bc.rad_bc[1] = make_bc(r_outer);
     }

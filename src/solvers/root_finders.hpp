@@ -847,12 +847,15 @@ KOKKOS_INLINE_FUNCTION void refine_bracket(F &func, const double guess,
  * @par Usage Note:
  * The bracket [a, b] must satisfy f(a) * f(b) < 0 (opposite signs).
  * The algorithm will converge to a root within the initial bracket.
+ * A guess inside [a, b] splits the bracket there (refine_bracket): the
+ * iteration starts on the half that holds the root. A guess outside [a, b]
+ * is not used.
  */
 template <typename T>
 class RegulaFalsiAlgorithm {
  public:
   template <typename F, typename ErrorMetric, typename... Args>
-  auto operator()(F target, T a, T b, [[maybe_unused]] T guess,
+  auto operator()(F target, T a, T b, T guess,
                   const ToleranceConfig<T, ErrorMetric> &config,
                   Args &&...args) const -> T {
 
@@ -862,9 +865,7 @@ class RegulaFalsiAlgorithm {
 
     T fa = 0.0;
     T fb = 0.0;
-    // refine_bracket(target, guess, a, b, fa, fb, std::forward<Args>(args)...);
-    fa = target(a, std::forward<Args>(args)...);
-    fb = target(b, std::forward<Args>(args)...);
+    refine_bracket(target, guess, a, b, fa, fb, std::forward<Args>(args)...);
 
     if (fa == 0) {
       return a;
@@ -894,11 +895,9 @@ class RegulaFalsiAlgorithm {
     int b_hits = 0;
 
     for (int i = 0; i < config.max_iterations; ++i) {
-      const T c = (a * fb - b * fa) / (fb - fa);
-
-      if (c == a || c == b) {
-        return (a + b) * 0.5;
-      }
+      const T interpolated = (a * fb - b * fa) / (fb - fa);
+      const T c = (interpolated == a || interpolated == b) ? (a + b) * T(0.5)
+                                                           : interpolated;
 
       const T fc = sign * target(c, std::forward<Args>(args)...);
 

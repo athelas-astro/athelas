@@ -1,10 +1,15 @@
 #include "driver.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <print>
+#include <string>
 #include <vector>
 
 #include "basic_types.hpp"
 #include "basis/nodal_basis.hpp"
-#include "basis/polynomial_basis.hpp"
 #include "bc/boundary_conditions.hpp"
 #include "engines/thermal.hpp"
 #include "eos/eos.hpp"
@@ -19,8 +24,6 @@
 #include "io/io.hpp"
 #include "io/restart.hpp"
 #include "kokkos_types.hpp"
-#include "limiters/bound_enforcing_limiter.hpp"
-#include "limiters/slope_limiter.hpp"
 #include "loop_layout.hpp"
 #include "pgen/pgen.hpp"
 #include "pgen/problem_in.hpp"
@@ -32,7 +35,6 @@
 
 namespace athelas {
 
-using basis::ModalBasis;
 using basis::NodalBasis;
 using io::write_output, io::print_simulation_parameters;
 
@@ -55,9 +57,29 @@ auto Driver::execute() -> int {
   const auto dt_hdf5 = pin_->param()->get<double>("output.dt_hdf5");
   const auto fixed_dt = pin_->param()->contains("output.dt_fixed");
 
+  // Step rejection controls. A step that reports a failure is
+  // retried at dt * step_retry_factor, up to max_step_retries times.
+  const auto max_step_retries =
+      pin_->param()->get<int>("time.max_step_retries");
+  const auto step_retry_factor =
+      pin_->param()->get<double>("time.step_retry_factor");
+
+  // Absolute floor below which retrying is pointless.
+  static constexpr double MIN_DT = 100.0 * std::numeric_limits<double>::min();
+
+  // Failure memory. On failure set a timestep cap and restrict growth.
+  const auto rejection_cap_factor =
+      pin_->param()->get<double>("time.rejection_cap_factor");
+  const auto rejection_cap_relax =
+      pin_->param()->get<double>("time.rejection_cap_relax");
+  // A restart resumes with the cap of the step it was written after.
+  double dt_cap = restart_ ? restart_info_.dt_cap
+                           : std::numeric_limits<double>::infinity();
+
   if (!restart_) {
     dt_ = dt_init;
   }
+
   TimeStepInfo dt_info{.t = time_,
                        .dt = dt_,
                        .dt_coef_implicit = dt_,
@@ -65,27 +87,52 @@ auto Driver::execute() -> int {
                        .stage = 0,
                        .cycle = 1};
 
+  // Lambda function to update dt_info which happens often.
+  auto sync_dt_info = [&]() {
+    dt_info.t = time_;
+    dt_info.dt = dt_;
+    dt_info.dt_coef_implicit = dt_;
+    dt_info.dt_coef = dt_;
+    dt_info.stage = 0;
+  };
+
   auto sd0 = mesh_state_(0);
 
   // Apply limiters and fill derived quantities on initial state.
+  // Unless it is a restart.
   if (!restart_) {
     // Apply bound enforcing limiter
-    bel::apply_bound_enforcing_limiter(sd0);
-  }
-  manager_->fill_derived(sd0, dt_info);
-  if (operator_split_physics_) {
-    split_manager_->fill_derived(sd0, dt_info);
-  }
-  if (!restart_) {
-    // Refill derived after limiters because they mutate evolved variables.
-    apply_slope_limiter(&sl_hydro_, sd0.get_field("evolved"), sd0, sd0.basis(),
-                        sd0.eos());
-    bel::apply_bound_enforcing_limiter(sd0);
+    limiters_.apply_radiation_bounds(sd0);
+    limiters_.apply_fluid_bounds(sd0);
     manager_->fill_derived(sd0, dt_info);
     if (operator_split_physics_) {
       split_manager_->fill_derived(sd0, dt_info);
     }
+
+    // Refill derived after limiters because they mutate evolved variables.
+    limiters_.limit_slopes(sd0);
+    limiters_.apply_radiation_bounds(sd0);
+    limiters_.apply_fluid_bounds(sd0);
+    manager_->fill_derived(sd0, dt_info);
+    if (operator_split_physics_) {
+      split_manager_->fill_derived(sd0, dt_info);
+    }
+  } else {
+    // A restart restores the evolved and derived fields, but not views that a
+    // package fills in fill_derived. The nickel deposition view sets the
+    // nickel timestep of the first step, so refill it from the restored state.
+    // A full fill_derived is not used here: it would re-run the temperature
+    // and Saha solves from the stored state and could change the restored
+    // derived fields at round-off.
+    for (const auto *manager : {manager_.get(), split_manager_.get()}) {
+      if (const auto *const nickel =
+              manager->get_package<nickel::NickelHeatingPackage>(
+                  "NickelHeating")) {
+        nickel->fill_derived(sd0, dt_info);
+      }
+    }
   }
+
   // some startup io
   print_simulation_parameters(mesh_state_.mesh(), pin_.get(), manager_.get(),
                               split_manager_.get(), restart_);
@@ -101,7 +148,7 @@ auto Driver::execute() -> int {
   if (!restart_) {
     pre_output_work();
     write_output(mesh_state_, mesh_state_.mesh(), manager_.get(),
-                 split_manager_.get(), &sl_hydro_, pin_.get(), info, 0);
+                 split_manager_.get(), pin_.get(), info, 0);
     history_->write(mesh_state_, mesh_state_.mesh(), time_);
   }
 
@@ -112,11 +159,7 @@ auto Driver::execute() -> int {
   int i_out_hist = restart_ ? restart_info_.last_out_hist + 1 : 1;
   std::println("# Cycle      t       dt       zone_cycles / wall_second");
   while (time_ < t_end_ && cycle <= nlim) {
-    dt_info.t = time_;
-    dt_info.dt = dt_;
-    dt_info.dt_coef_implicit = dt_;
-    dt_info.dt_coef = dt_;
-    dt_info.stage = 0;
+    sync_dt_info();
     dt_info.cycle = cycle;
 
     if (!fixed_dt) {
@@ -125,7 +168,7 @@ auto Driver::execute() -> int {
         physics_dt = std::min(
             physics_dt, split_manager_->min_timestep(mesh_state_(0), dt_info));
       }
-      dt_ = std::min(physics_dt, dt_ * dt_growth_frac);
+      dt_ = std::min({physics_dt, dt_ * dt_growth_frac, dt_cap});
     } else {
       dt_ = pin_->param()->get<double>("output.dt_fixed");
     }
@@ -133,76 +176,119 @@ auto Driver::execute() -> int {
     if (time_ + dt_ > t_end_) {
       dt_ = t_end_ - time_;
     }
-
-    dt_info.dt = dt_;
-    dt_info.dt_coef_implicit = dt_;
-    dt_info.dt_coef = dt_;
+    sync_dt_info();
 
     // This logic could probably be cleaner..
     if (!rad_active) {
-      ssprk_.step(manager_.get(), mesh_state_, dt_info, &sl_hydro_);
+      ssprk_.step(manager_.get(), mesh_state_, dt_info, &limiters_);
     } else {
-      try {
-        ssprk_.step_imex(manager_.get(), mesh_state_, dt_info, &sl_hydro_,
-                         &sl_rad_);
-      } catch (const AthelasError &e) {
-        std::cerr << e.what() << "\n";
-        return AthelasExitCodes::FAILURE;
-      } catch (const std::exception &e) {
-        std::cerr << "Library Error: " << e.what() << "\n";
-        return AthelasExitCodes::FAILURE;
+      // Retry a failed stage at a smaller dt.
+      // This while (true) is technically safe but feels bad.
+      // TODO(astrobarker): [driver] Replace while(true) with while(bool)
+      int retries = 0;
+      while (true) {
+        auto status = UpdateStatus::Failure;
+        bool threw = false;
+        try {
+          status = ssprk_.step_imex(manager_.get(), mesh_state_, dt_info,
+                                    &limiters_);
+        } catch (const AthelasError &e) {
+          // Timestep error (nonfinite residual, ..)
+          // Unclear if this trips anymore.
+          std::println(std::cerr, "# Step error at t = {:.6e}: {}", time_,
+                       e.what());
+          ssprk_.restore_step_entry_state(manager_.get(), mesh_state_);
+          threw = true;
+        } catch (const std::exception &e) {
+          std::println(std::cerr, "# Library error at t = {:.6e}: {}", time_,
+                       e.what());
+          ssprk_.restore_step_entry_state(manager_.get(), mesh_state_);
+          threw = true;
+        }
+
+        // Success!
+        if (!threw && status == UpdateStatus::Success) {
+          break;
+        }
+
+        // Retry :(
+        ++retries;
+        ++n_step_retries_;
+        if (rejection_cap_factor < 1.0) {
+          dt_cap = rejection_cap_factor * dt_;
+        }
+
+        const double dt_retry = std::min(dt_ * step_retry_factor, dt_cap);
+        if (retries > max_step_retries || dt_retry < MIN_DT) {
+          std::println(
+              std::cerr,
+              "# Step failed at t = {:.6e} after {} retries (dt = {:.6e}). "
+              "Giving up.",
+              time_, retries - 1, dt_);
+          return AthelasExitCodes::FAILURE;
+        }
+
+        std::println("# Step rejected at t = {:.6e}: retry {} of {}, "
+                     "dt {:.6e} -> {:.6e}",
+                     time_, retries, max_step_retries, dt_, dt_retry);
+        dt_ = dt_retry;
+        sync_dt_info();
       }
     }
 
     // Call the operator split time stepper
     // Likely will need work if implicit physics is split.
     if (operator_split_physics_) {
-      dt_info.t = time_;
-      dt_info.dt = dt_;
-      dt_info.dt_coef_implicit = dt_;
-      dt_info.dt_coef = dt_;
-      dt_info.stage = 0;
+      sync_dt_info();
       split_stepper_->step(split_manager_.get(), mesh_state_, dt_info);
     }
 
     time_ += dt_;
-    dt_info.t = time_;
-    dt_info.dt = dt_;
-    dt_info.dt_coef_implicit = dt_;
-    dt_info.dt_coef = dt_;
-    dt_info.stage = 0;
+    if (std::isfinite(dt_cap)) {
+      dt_cap *= rejection_cap_relax;
+    }
+    sync_dt_info();
     post_step_work();
 
-    // Write state, other io. Refresh derived state and output-only diagnostics
-    // once when either output is due, then run the (independent) IO blocks.
-    const double hist_dt = pin_->param()->get<double>("output.hist_dt");
+    manager_->fill_derived(sd0, dt_info);
+    if (operator_split_physics_) {
+      split_manager_->fill_derived(sd0, dt_info);
+    }
+
+    // Write state and other IO. Output-only diagnostics only need a refresh
+    // when either output is due.
+    // TODO(astrobarker): Pull out param.
+    const auto hist_dt = pin_->param()->get<double>("output.hist_dt");
+    // TODO(astrobarker): i_out_h5 is both the output file index and the
+    // cadence counter. A restart that changes output.dt_hdf5 resumes at
+    // last_out_h5 + 1 with the new cadence, so i_out_h5 * dt_hdf5 can lie far
+    // below time_: the run then writes an output every cycle until the
+    // counter catches up (seen: about 255 extra outputs after a change from
+    // 2500 s to 500 s). Keep a separate cadence counter, or set it from
+    // floor(time_ / dt_hdf5) + 1 on restart. hist_dt has the same issue.
     const bool do_hdf5 = time_ >= i_out_h5 * dt_hdf5;
     const bool do_hist = time_ >= i_out_hist * hist_dt;
     if (do_hdf5 || do_hist) {
-      manager_->fill_derived(sd0, dt_info);
-      if (operator_split_physics_) {
-        split_manager_->fill_derived(sd0, dt_info);
-      }
       pre_output_work();
     }
 
     if (do_hdf5) {
-      // History is checked AFTER the HDF5 dump, so i_out_hist here is still
-      // the pre-history-fire value. Record the index of the most-recently-
+      // History is checked after the HDF5 dump, so i_out_hist here is still
+      // the pre-history value. Record the index of the most-recently-
       // written history entry so restart's "next = recorded + 1" rule works
       // regardless of whether HDF5 and history cadences align. If history is
-      // also due this cycle, the about-to-be-written entry counts as the
+      // also due this cycle, the next-written entry counts as the
       // most-recent (= i_out_hist); otherwise the most-recent is one less
       // than the pending value.
       const int last_out_hist = do_hist ? i_out_hist : i_out_hist - 1;
       info = {.time = time_,
               .dt = dt_,
+              .dt_cap = dt_cap,
               .last_cycle = cycle,
               .last_out_h5 = i_out_h5,
               .last_out_hist = last_out_hist};
       write_output(mesh_state_, mesh_state_.mesh(), manager_.get(),
-                   split_manager_.get(), &sl_hydro_, pin_.get(), info,
-                   i_out_h5);
+                   split_manager_.get(), pin_.get(), info, i_out_h5);
       i_out_h5 += 1;
     }
 
@@ -222,21 +308,23 @@ auto Driver::execute() -> int {
     ++cycle;
   }
 
-  manager_->fill_derived(sd0, dt_info);
-  if (operator_split_physics_) {
-    split_manager_->fill_derived(sd0, dt_info);
-  }
   pre_output_work();
   // Loop variables are post-increment here ("next-pending"). Normalize to the
   // "last completed" SimInfo convention so restart-from-_final (with extended
   // tf or nlim) doesn't skip a cycle / HDF5 / history index.
   info = {.time = time_,
           .dt = dt_,
+          .dt_cap = dt_cap,
           .last_cycle = cycle - 1,
           .last_out_h5 = i_out_h5 - 1,
           .last_out_hist = i_out_hist - 1};
   write_output(mesh_state_, mesh_state_.mesh(), manager_.get(),
-               split_manager_.get(), &sl_hydro_, pin_.get(), info, -1);
+               split_manager_.get(), pin_.get(), info, -1);
+
+  if (n_step_retries_ > 0) {
+    std::println("# {} step(s) were rejected and retried at a smaller dt.",
+                 n_step_retries_);
+  }
 
   return AthelasExitCodes::SUCCESS;
 }
@@ -252,16 +340,19 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
 
   const auto nx = pin_->param()->get<int>("mesh.nx");
   const int nnodes = pin_->param()->get<int>("basis.nnodes");
-  // For nodal DG, evolved is (ix, node, var); for modal, (ix, mode, var)
+
+  // For nodal DG, evolved is (ix, node, var)
   const auto cfl =
       compute_cfl(pin_->param()->get<double>("problem.cfl"), nnodes);
   const bool rad_active = pin->param()->get<bool>("physics.radiation.enabled");
-  const double radiation_ap_coefficient =
-      pin->param()->get<double>("radiation.ap_coefficient", 0.0);
+  const auto radiation_discretization =
+      rad_active ? pin->param()->get<std::string>("radiation.discretization")
+                 : std::string{};
   const bool comps_active =
       pin->param()->get<bool>("physics.composition.enabled");
   const bool ni_heating_active =
       pin->param()->get<bool>("physics.heating.nickel.enabled");
+
   // --- Set up mesh state ---
   // Field taxonomy:
   // - evolved: timestep state advanced by physics packages.
@@ -328,6 +419,21 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
   mesh_state_.register_field("dtau_dt", DataPolicy::OneCopy,
                              "Specific-volume RHS", nx + 2, nnodes);
 
+  if (rad_active && radiation_discretization == "implicit") {
+    mesh_state_.register_field(
+        "radiation_timestep_history", DataPolicy::OneCopy,
+        "Previous accepted radiation state for timestep control",
+        {"previous_specific_radiation_energy",
+         "previous_specific_radiation_flux"},
+        nx + 2, nnodes, 2);
+    // Remaining implicit stages of each P0 radiation cell (see
+    // ImplicitRadiationMomentsPackage::update_implicit). OneCopy, so a
+    // checkpoint keeps it and a rejected step restores it.
+    mesh_state_.register_field("radiation_p0", DataPolicy::OneCopy,
+                               "Remaining implicit stages of P0 radiation",
+                               {"radiation_p0_stages"}, nx + 2, 1);
+  }
+
   // Optical-depth profile field, filled at output cadence (see
   // pre_output_work). The photosphere tracker reads it, so it is registered
   // whenever optical-depth output is enabled (a prerequisite for photosphere).
@@ -348,6 +454,16 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
 
   if (!restart_) {
     initialize_fields(mesh_state_, &mesh_state_.mesh(), pin);
+    // The mesh is built before any problem generator runs, so a non-radius
+    // variable can only be honored by a generator that rebuilds the mesh
+    // with a coordinate provider. If none did, the faces are still in radius
+    // and the deck did not get the grid it asked for. Bad!
+    athelas_requires(
+        !mesh_state_.mesh().grid_is_provisional(),
+        "mesh.variable is not 'radius', but this problem generator "
+        "supplied no coordinate provider, so the grid was built in radius. "
+        "Only generators that know the initial structure (currently "
+        "'progenitor') can grid in another variable.");
     bc::ghost_fill(mesh_state_, bcs_.get());
     auto evolved = mesh_state_(0).get_field("evolved");
     mesh_state_.mesh().compute_mass_measure(evolved);
@@ -359,6 +475,9 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
     restart_info_ = io::load_info_from_h5(reader);
     restart_package_state_ = io::load_package_restart_scalars(reader);
 
+    const bool ionization_active =
+        pin->param()->get<bool>("physics.ionization.enabled");
+
     if (comps_active) {
       const auto ncomps = pin->param()->get<int>("composition.ncomps");
       auto comps =
@@ -367,29 +486,20 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
       io::load_composition_from_h5(*comps, reader);
     }
 
-    const bool ionization_active =
-        pin->param()->get<bool>("physics.ionization.enabled");
     if (ionization_active) {
-      // n_states (= max_charge + 1) isn't a param — read it from the
-      // shape of the dumped ionization_fractions array.
-      const auto ifrac_dims =
-          reader.dataset_extent("/ionization/ionization_fractions");
-      athelas_requires(ifrac_dims.size() == 4,
-                       "Restart: /ionization/ionization_fractions must be 4D");
-      const int n_states = static_cast<int>(ifrac_dims[3]);
-      const auto ncomps = pin->param()->get<int>("composition.ncomps");
-      const auto saha_ncomps = pin->param()->get<int>("ionization.ncomps");
+      const auto saha_charge =
+          pin->param()->get<std::vector<int>>("ionization.saha_charge");
+      const auto saha_atomic_mass =
+          pin->param()->get<std::vector<int>>("ionization.saha_atomic_mass");
       const auto fn_ion =
           pin->param()->get<std::string>("ionization.fn_ionization");
       const auto fn_deg =
           pin->param()->get<std::string>("ionization.fn_degeneracy");
-      const auto solver = pin->param()->get<std::string>("ionization.solver");
       auto ion = std::make_shared<atom::IonizationState>(
-          nx + 2, nnodes, ncomps, n_states, saha_ncomps, fn_ion, fn_deg,
-          solver);
+          nx + 2, nnodes, mesh_state_(0).comps()->charge(),
+          mesh_state_(0).comps()->neutron_number(), saha_charge,
+          saha_atomic_mass, fn_ion, fn_deg);
       mesh_state_.setup_ionization(ion);
-      // Loaded zbar/ionization_fractions serve as the Saha solver's initial
-      // guess on the first fill_derived call — required for bit-exact restart.
       io::load_ionization_from_h5(*ion, reader);
     }
 
@@ -398,7 +508,7 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
 
     time_ = restart_info_.time;
     dt_ = restart_info_.dt;
-    std::println("# Restart resumed at t = {:.5e}, cycle = {}, dt = {:.5e}",
+    std::println("# Restart resumed at t = {:.5e}, cycle = {}, dt = {:.5e}\n",
                  time_, restart_info_.last_cycle, dt_);
   }
 
@@ -432,15 +542,13 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
   // NOTE: Hydro/RadHydro should be registered first
   const bool pkg_active = true;
   if (rad_active) {
-    const auto discretization =
-        pin_->param()->get<std::string>("radiation.discretization");
-    if (discretization == "implicit") {
+    if (radiation_discretization == "implicit") {
       manager_->add_package(
           HydroPackage{pin, n_stages, nnodes, bcs_.get(), cfl, nx, pkg_active});
       manager_->add_package(ImplicitRadiationMomentsPackage{
           pin, n_stages, nnodes, bcs_.get(), nx, pkg_active});
     }
-    if (discretization == "explicit") {
+    if (radiation_discretization == "explicit") {
       manager_->add_package(RadHydroPackage{pin, n_stages, nnodes, bcs_.get(),
                                             cfl, nx, pkg_active});
     }
@@ -449,6 +557,7 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
     manager_->add_package(
         HydroPackage{pin, n_stages, nnodes, bcs_.get(), cfl, nx, pkg_active});
   }
+
   if (gravity_active) {
     if (!pin->param()->get<bool>("physics.gravity.split")) {
       manager_->add_package(
@@ -463,6 +572,7 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
                          n_stages, pkg_active});
     }
   }
+
   if (ni_heating_active) {
     if (!pin->param()->get<bool>("physics.heating.nickel.split")) {
       manager_->add_package(NickelHeatingPackage{
@@ -473,6 +583,7 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
           pin, sd0.comps()->species_indexer(), n_stages, nnodes, pkg_active});
     }
   }
+
   if (thermal_engine_active) {
     if (!pin->param()->get<bool>("physics.engine.thermal.split")) {
       manager_->add_package(ThermalEnginePackage{pin, sd0, &mesh_state_.mesh(),
@@ -483,6 +594,7 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
           pin, sd0, &mesh_state_.mesh(), n_stages, pkg_active});
     }
   }
+
   // TODO(astrobarker): [split, geometry] Could add option to split.. not
   // important..
   if (geometry) {
@@ -543,6 +655,12 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
                            return analysis::fluid_boundary_energy_rate(
                                mesh_state, mesh, bcs_.get());
                          });
+  history_->add_quantities(
+      {"Inner Boundary Radius [cm]", "Outer Boundary Radius [cm]"},
+      [](const MeshState &, const Mesh &mesh) {
+        const auto radii = diagnostics::boundary_radii(mesh);
+        return std::vector<double>{radii.inner, radii.outer};
+      });
 
   if (gravity_active) {
     // Work around the history function API
@@ -577,13 +695,6 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
                            analysis::total_rad_momentum);
     history_->add_quantity("Total Radiation Energy [erg]",
                            analysis::total_rad_energy);
-    history_->add_quantity("Radiation Boundary Energy Rate [erg / s]",
-                           [this, radiation_ap_coefficient](
-                               const MeshState &mesh_state, const Mesh &mesh) {
-                             return analysis::radiation_boundary_energy_rate(
-                                 mesh_state, mesh, bcs_.get(),
-                                 radiation_ap_coefficient);
-                           });
   }
 
   // total nickel56, cobalt56, iron56
@@ -595,10 +706,10 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
 
   // diagnostics history trackers
   if (pin->param()->get<bool>("diagnostics.photosphere.enabled")) {
-    const double tau = pin->param()->get<double>("diagnostics.photosphere.tau");
+    const auto tau = pin->param()->get<double>("diagnostics.photosphere.tau");
     history_->add_quantities(
         {"Photosphere Radius [cm]", "Photosphere Cell Index",
-         "Photosphere Valid", "Photospheric Luminosity [erg / s]",
+         "Photosphere Valid", "Photospheric Luminosity (cell avg) [erg / s]",
          "Exterior Radioactive Heating [erg / s]"},
         [tau](const MeshState &s, const Mesh &m) {
           const auto ph = diagnostics::photosphere_diagnostics(s, m, tau);
@@ -608,13 +719,28 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
         });
   }
 
+  if (pin->param()->get<bool>("diagnostics.outer_luminosity.enabled")) {
+    history_->add_quantity("Outer Luminosity (cell avg) [erg / s]",
+                           diagnostics::outer_luminosity);
+  }
+
+  if (ni_heating_active && diag_optical_depth_enabled_) {
+    history_->add_quantity("Total Radioactive Heating [erg / s]",
+                           diagnostics::total_radioactive_heating);
+  }
+
   if (pin->param()->get<bool>("diagnostics.shock.enabled")) {
+    const auto min_strength =
+        pin->param()->get<double>("diagnostics.shock.min_strength", 0.1);
     history_->add_quantities(
-        {"Shock Radius [cm]", "Shock Cell Index", "Shock Compression [1 / s]"},
-        [](const MeshState &s, const Mesh &m) {
-          const auto shock = diagnostics::detect_shock(s, m);
-          return std::vector<double>{shock.radius, shock.cell,
-                                     shock.compression};
+        {"Inner Shock Radius [cm]", "Inner Shock Cell Index",
+         "Inner Shock Strength", "Outer Shock Radius [cm]",
+         "Outer Shock Cell Index", "Outer Shock Strength"},
+        [min_strength](const MeshState &s, const Mesh &m) {
+          const auto shocks = diagnostics::detect_shocks(s, m, min_strength);
+          return std::vector<double>{
+              shocks.inner.radius, shocks.inner.cell, shocks.inner.strength,
+              shocks.outer.radius, shocks.outer.cell, shocks.outer.strength};
         });
   }
 }
@@ -625,9 +751,8 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
  * - Call mesh's compute enclosed mass.
  * - If composition is enabled
  *   - Compute inv_atomic_mass
- * - If ionization if enabled
- *   - Ensure that if neutrons are present
- *     - saha_ncomps < ncomps
+ * - If ionization is enabled
+ *   - Require composition
  */
 void Driver::post_init_work() {
   auto sd0 = mesh_state_(0);
@@ -681,17 +806,6 @@ void Driver::post_init_work() {
     // Likely checked elsewhere
     athelas_requires(comps_active,
                      "Ionization cannot be enabled without composition!");
-    auto *comps = mesh_state_(0).comps();
-    auto *species_indexer = comps->species_indexer();
-    const bool neut_present = species_indexer->contains("neut");
-    if (neut_present) {
-      const auto saha_ncomps = pin_->param()->get<int>("ionization.ncomps");
-      const auto ncomps = pin_->param()->get<int>("composition.ncomps");
-      athelas_requires(
-          saha_ncomps < ncomps,
-          "Ionization is enabled and neutrons are present in the composition. "
-          "Please set [ionization.ncomps] < [composition.ncomps].");
-    }
   }
 } // post_init_work
 
@@ -756,7 +870,7 @@ void Driver::post_step_work() {
                            .last_out_h5 = -1,
                            .last_out_hist = -1};
     write_output(mesh_state_, mesh_state_.mesh(), manager_.get(),
-                 split_manager_.get(), &sl_hydro_, pin_.get(), info, -1);
+                 split_manager_.get(), pin_.get(), info, -1);
   }
 #endif
 } // post_step_work
