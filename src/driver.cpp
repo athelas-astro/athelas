@@ -117,20 +117,6 @@ auto Driver::execute() -> int {
     if (operator_split_physics_) {
       split_manager_->fill_derived(sd0, dt_info);
     }
-  } else {
-    // A restart restores the evolved and derived fields, but not views that a
-    // package fills in fill_derived. The nickel deposition view sets the
-    // nickel timestep of the first step, so refill it from the restored state.
-    // A full fill_derived is not used here: it would re-run the temperature
-    // and Saha solves from the stored state and could change the restored
-    // derived fields at round-off.
-    for (const auto *manager : {manager_.get(), split_manager_.get()}) {
-      if (const auto *const nickel =
-              manager->get_package<nickel::NickelHeatingPackage>(
-                  "NickelHeating")) {
-        nickel->fill_derived(sd0, dt_info);
-      }
-    }
   }
 
   // some startup io
@@ -225,6 +211,20 @@ auto Driver::execute() -> int {
               "# Step failed at t = {:.6e} after {} retries (dt = {:.6e}). "
               "Giving up.",
               time_, retries - 1, dt_);
+          // The state is the step-entry state, the last accepted one. Write
+          // it as a restart file, so the failing step can be reproduced.
+          const io::SimInfo failed_info = {.time = time_,
+                                           .dt = dt_,
+                                           .dt_cap = dt_cap,
+                                           .last_cycle = cycle - 1,
+                                           .last_out_h5 = i_out_h5 - 1,
+                                           .last_out_hist = i_out_hist - 1};
+          write_output(mesh_state_, mesh_state_.mesh(), manager_.get(),
+                       split_manager_.get(), pin_.get(), failed_info,
+                       "failed");
+          std::println(std::cerr,
+                       "# Wrote the last accepted state as the \"failed\" "
+                       "output");
           return AthelasExitCodes::FAILURE;
         }
 
@@ -319,7 +319,7 @@ auto Driver::execute() -> int {
           .last_out_h5 = i_out_h5 - 1,
           .last_out_hist = i_out_hist - 1};
   write_output(mesh_state_, mesh_state_.mesh(), manager_.get(),
-               split_manager_.get(), pin_.get(), info, -1);
+               split_manager_.get(), pin_.get(), info, "final");
 
   if (n_step_retries_ > 0) {
     std::println("# {} step(s) were rejected and retried at a smaller dt.",
@@ -695,6 +695,12 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
                            analysis::total_rad_momentum);
     history_->add_quantity("Total Radiation Energy [erg]",
                            analysis::total_rad_energy);
+    history_->add_quantity(
+        "Radiation Boundary Energy Rate [erg / s]",
+        [this](const MeshState &mesh_state, const Mesh &mesh) {
+          return analysis::radiation_boundary_energy_rate(mesh_state, mesh,
+                                                          bcs_.get());
+        });
   }
 
   // total nickel56, cobalt56, iron56
@@ -870,7 +876,7 @@ void Driver::post_step_work() {
                            .last_out_h5 = -1,
                            .last_out_hist = -1};
     write_output(mesh_state_, mesh_state_.mesh(), manager_.get(),
-                 split_manager_.get(), pin_.get(), info, -1);
+                 split_manager_.get(), pin_.get(), info, "final");
   }
 #endif
 } // post_step_work
