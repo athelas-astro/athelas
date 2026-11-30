@@ -25,6 +25,7 @@
 #include "kokkos_abstraction.hpp"
 #include "loop_layout.hpp"
 #include "polynomial_basis.hpp"
+#include "radiation/rad_utilities.hpp"
 #include "utils/constants.hpp"
 
 namespace athelas::analysis {
@@ -250,14 +251,36 @@ inline auto total_rad_momentum(const MeshState &mesh_state, const Mesh &mesh)
   return output / (constants::c_cgs * constants::c_cgs);
 }
 
+// Fluid flux at a boundary face, with the boundary conditions, as the hydro
+// package computes it. Its u is the face velocity.
+KOKKOS_INLINE_FUNCTION
+auto boundary_fluid_flux(const AthelasArray3D<double> &phi,
+                         const AthelasArray3D<double> &evolved,
+                         const AthelasArray3D<double> &derived,
+                         const Kokkos::Array<bc::BoundaryConditionData, 2> &bcs,
+                         const IndexRange &ib, const int face,
+                         const int n_nodes, const int idx_tau,
+                         const int idx_vel, const int idx_pre,
+                         const int idx_cs) -> fluid::FluidNumericalFlux {
+  using basis::basis_eval;
+  const fluid::FluidRiemannState left{
+      .tau = basis_eval<Interface::Right>(phi, evolved, face - 1, idx_tau),
+      .v = basis_eval<Interface::Right>(phi, evolved, face - 1, idx_vel),
+      .p = derived(face - 1, n_nodes + 1, idx_pre),
+      .cs = derived(face - 1, n_nodes + 1, idx_cs)};
+  const fluid::FluidRiemannState right{
+      .tau = basis_eval<Interface::Left>(phi, evolved, face, idx_tau),
+      .v = basis_eval<Interface::Left>(phi, evolved, face, idx_vel),
+      .p = derived(face, 0, idx_pre),
+      .cs = derived(face, 0, idx_cs)};
+  return fluid::numerical_flux_fluid_with_boundary(face, ib.s, ib.e + 1, bcs,
+                                                   left, right);
+}
+
 inline auto fluid_boundary_energy_rate(const MeshState &mesh_state,
                                        const Mesh &mesh,
                                        bc::BoundaryConditions *bcs) -> double {
-  using basis::basis_eval;
-  using fluid::FluidRiemannState;
-  using fluid::numerical_flux_fluid_with_boundary;
-
-  const auto &nNodes = mesh.n_nodes();
+  const int nNodes = mesh.n_nodes();
   const IndexRange ib(mesh.domain<Domain::Interior>());
 
   auto evolved = mesh_state(0).get_field("evolved");
@@ -281,22 +304,83 @@ inline auto fluid_boundary_energy_rate(const MeshState &mesh_state,
         const int cell = inner ? ib.s : ib.e;
         const int q_face = inner ? 0 : nNodes + 1;
 
-        const FluidRiemannState left{
-            .tau =
-                basis_eval<Interface::Right>(phi, evolved, face - 1, idx_tau),
-            .v = basis_eval<Interface::Right>(phi, evolved, face - 1, idx_vel),
-            .p = derived(face - 1, nNodes + 1, idx_pre),
-            .cs = derived(face - 1, nNodes + 1, idx_cs)};
-        const FluidRiemannState right{
-            .tau = basis_eval<Interface::Left>(phi, evolved, face, idx_tau),
-            .v = basis_eval<Interface::Left>(phi, evolved, face, idx_vel),
-            .p = derived(face, 0, idx_pre),
-            .cs = derived(face, 0, idx_cs)};
-
-        const auto flux = numerical_flux_fluid_with_boundary(
-            face, ib.s, ib.e + 1, fluid_bcs, left, right);
+        const auto flux =
+            boundary_fluid_flux(phi, evolved, derived, fluid_bcs, ib, face,
+                                nNodes, idx_tau, idx_vel, idx_pre, idx_cs);
         const double sign = inner ? 1.0 : -1.0;
         lsum += sign * flux.u * flux.p * sqrt_gm(cell, q_face);
+      },
+      Kokkos::Sum<double>(output));
+
+  return geometry_factor(mesh) * output;
+}
+
+/**
+ * @brief Radiation energy that enters the domain through its boundary faces
+ *        per unit time.
+ *
+ * The rate is the energy component of the radiation flux at each boundary
+ * face, 4 pi r_f^2 (F - v* E), with v* the face velocity, as the radiation
+ * solver applies it.
+ */
+inline auto radiation_boundary_energy_rate(const MeshState &mesh_state,
+                                           const Mesh &mesh,
+                                           bc::BoundaryConditions *bcs)
+    -> double {
+  using basis::basis_eval;
+
+  const int nNodes = mesh.n_nodes();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+
+  auto evolved = mesh_state(0).get_field("evolved");
+  auto derived = mesh_state.get_field<AthelasArray3D<double>>("derived");
+  auto sqrt_gm = mesh.sqrt_gm();
+  auto phi = mesh_state.basis().phi();
+  const auto fluid_bcs = bc::fluid_bc_data(bcs);
+  const auto rad_bcs = bc::radiation_bc_data(bcs);
+
+  const int idx_tau = mesh_state.var_index("evolved", "specific_volume");
+  const int idx_vel = mesh_state.var_index("evolved", "velocity");
+  const int idx_er =
+      mesh_state.var_index("evolved", "specific_radiation_energy");
+  const int idx_fr = mesh_state.var_index("evolved", "specific_radiation_flux");
+  const int idx_pre = mesh_state.var_index("derived", "pressure");
+  const int idx_cs = mesh_state.var_index("derived", "sound_speed");
+
+  double output = 0.0;
+  athelas::par_reduce(
+      DEFAULT_FLAT_LOOP_PATTERN, "History :: RadiationBoundaryEnergyRate",
+      DevExecSpace(), 0, 1,
+      KOKKOS_LAMBDA(const int side, double &lsum) {
+        const bool inner = side == 0;
+        const int face = inner ? ib.s : ib.e + 1;
+        const int cell = inner ? ib.s : ib.e;
+        const int q_face = inner ? 0 : nNodes + 1;
+
+        const double vstar =
+            boundary_fluid_flux(phi, evolved, derived, fluid_bcs, ib, face,
+                                nNodes, idx_tau, idx_vel, idx_pre, idx_cs).u;
+
+        // Volumetric traces on the two sides of the face.
+        const double tau_l =
+            basis_eval<Interface::Right>(phi, evolved, face - 1, idx_tau);
+        const double tau_r =
+            basis_eval<Interface::Left>(phi, evolved, face, idx_tau);
+        const radiation::RadState left{
+            .E = basis_eval<Interface::Right>(phi, evolved, face - 1, idx_er) /
+                 tau_l,
+            .F = basis_eval<Interface::Right>(phi, evolved, face - 1, idx_fr) /
+                 tau_l};
+        const radiation::RadState right{
+            .E = basis_eval<Interface::Left>(phi, evolved, face, idx_er) /
+                 tau_r,
+            .F = basis_eval<Interface::Left>(phi, evolved, face, idx_fr) /
+                 tau_r};
+        const auto flux = radiation::numerical_flux_rad_with_boundary(
+            face, ib.s, ib.e + 1, rad_bcs, left, right, vstar);
+
+        const double sign = inner ? 1.0 : -1.0;
+        lsum += sign * flux.e * sqrt_gm(cell, q_face);
       },
       Kokkos::Sum<double>(output));
 
