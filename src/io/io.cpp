@@ -773,25 +773,18 @@ void write_output(const MeshState &mesh_state, Mesh &mesh,
   writer.write_string("/metadata/build/optimization", build_info::OPTIMIZATION);
 }
 
-// Generate filename with proper padding
+// The output file name <output_dir>/<basename>_<problem_name>_<tag>.ath, with
+// the basename part left out when it is empty.
 auto generate_filename(const std::string &basename,
                        const std::string &problem_name,
-                       const std::string &output_dir, int i_write,
-                       int max_digits = 4) -> std::string {
+                       const std::string &output_dir, const std::string &tag)
+    -> std::string {
   std::ostringstream oss;
   oss << output_dir << "/";
   if (!basename.empty()) {
     oss << basename << "_";
   }
-  oss << problem_name << "_";
-
-  if (i_write != -1) {
-    oss << std::setfill('0') << std::setw(max_digits) << i_write;
-  } else {
-    oss << "final";
-  }
-
-  oss << ".ath";
+  oss << problem_name << "_" << tag << ".ath";
   return oss.str();
 }
 
@@ -801,24 +794,33 @@ auto generate_filename(const std::string &basename,
 void write_output(const MeshState &mesh_state, Mesh &mesh,
                   const PackageManager *packages,
                   const PackageManager *split_packages, ProblemIn *pin,
-                  const SimInfo &info, int i_write) {
+                  const SimInfo &info, const std::string &tag) {
   Kokkos::Profiling::pushRegion("IO");
   Kokkos::Profiling::pushRegion("HDF5");
   Kokkos::Profiling::pushRegion("Out");
 
-  // Generate filename
-  static constexpr int max_digits = 6;
   const auto &output_dir = pin->param()->get_ref<std::string>("output.dir");
   const auto &basename = pin->param()->get_ref<std::string>("output.basename");
   const auto &problem_name = pin->param()->get_ref<std::string>("problem.name");
-  std::string filename = generate_filename(basename, problem_name, output_dir,
-                                           i_write, max_digits);
+  const std::string filename =
+      generate_filename(basename, problem_name, output_dir, tag);
 
   write_output(mesh_state, mesh, packages, split_packages, pin, filename, info);
 
   Kokkos::Profiling::popRegion();
   Kokkos::Profiling::popRegion();
   Kokkos::Profiling::popRegion();
+}
+
+void write_output(const MeshState &mesh_state, Mesh &mesh,
+                  const PackageManager *packages,
+                  const PackageManager *split_packages, ProblemIn *pin,
+                  const SimInfo &info, const int i_write) {
+  static constexpr int max_digits = 6;
+  std::ostringstream tag;
+  tag << std::setfill('0') << std::setw(max_digits) << i_write;
+  write_output(mesh_state, mesh, packages, split_packages, pin, info,
+               tag.str());
 }
 } // namespace io
 } // namespace athelas

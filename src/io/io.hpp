@@ -103,6 +103,13 @@ void write_output(const MeshState &mesh_state, Mesh &mesh,
                   const PackageManager *split_packages, ProblemIn *pin,
                   const std::string &filename, const SimInfo &info);
 
+// Write <dir>/<basename>_<problem>_<tag>.ath, for example tag "final".
+void write_output(const MeshState &mesh_state, Mesh &mesh,
+                  const PackageManager *packages,
+                  const PackageManager *split_packages, ProblemIn *pin,
+                  const SimInfo &info, const std::string &tag);
+
+// Write the numbered output i_write, zero-padded to six digits.
 void write_output(const MeshState &mesh_state, Mesh &mesh,
                   const PackageManager *packages,
                   const PackageManager *split_packages, ProblemIn *pin,
