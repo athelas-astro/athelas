@@ -5,9 +5,19 @@ set_license("BSD-3-Clause")
 
 on_fetch("linux", function(package, opt)
   if opt.system and package.find_package then
+    -- The C++ classes (H5::H5File, H5::Group, ...) are in hdf5_cpp. The HDF5
+    -- 1.12 hdf5_hl_cpp.pc requires hdf5_hl but not hdf5_cpp, so its link line
+    -- misses them. Use the paths it gives, with the full list of libraries.
     for _, name in ipairs({ "hdf5_hl_cpp", "hdf5_serial_hl_cpp" }) do
       local result = package:find_package("pkgconfig::" .. name)
       if result then
+        result = table.clone(result)
+        result.links = {
+          "hdf5_hl_cpp",
+          "hdf5_cpp",
+          "hdf5_hl",
+          "hdf5",
+        }
         return result
       end
     end
