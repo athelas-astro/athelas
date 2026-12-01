@@ -1,4 +1,7 @@
 #include "heating/nickel_package.hpp"
+
+#include <limits>
+
 #include "basic_types.hpp"
 #include "compdata.hpp"
 #include "constants.hpp"
@@ -26,11 +29,43 @@ NickelHeatingPackage::NickelHeatingPackage(const ProblemIn *pin,
       to_lower(pin->param()->get<std::string>("heating.nickel.model"));
   model_ = parse_model(model_str);
 
+  cfl_ = pin->param()->get<double>("heating.nickel.cfl");
+
   const int nx = pin->param()->get<int>("mesh.nx");
-  tau_gamma_ = AthelasArray3D<double>("tau_gamma", nx + 2, nq,
-                                      8); // TODO(astrobarker): make runtime
-  int_etau_domega_ = AthelasArray2D<double>("int_etau_domega", nx + 2,
-                                            nq); // integration of e^-tau dOmega
+  if (model_ == NiHeatingModel::GrayEscape) {
+    n_angles_ = pin->param()->get<int>("heating.nickel.n_angles");
+    athelas_requires(n_angles_ > 0,
+                     "heating.nickel.n_angles must be positive!");
+    athelas_requires(pin->param()->get<std::string>("mesh.geometry") ==
+                         "spherical",
+                     "The gray_escape nickel heating model traces rays "
+                     "through spherical shells: it requires "
+                     "mesh.geometry = 'spherical'!");
+    n_shells_ = pin->param()->get<int>("heating.nickel.n_shells", nx);
+    athelas_requires(n_shells_ > 0 && n_shells_ <= nx,
+                     "heating.nickel.n_shells must be in [1, mesh.nx]!");
+
+    // Shell s holds the consecutive elements [first(s), first(s + 1)), with
+    // the interior elements 1 .. nx divided as evenly as the count allows.
+    shell_first_element_ =
+        AthelasArray1D<int>("nickel shell first element", n_shells_ + 1);
+    auto first_h = Kokkos::create_mirror_view(shell_first_element_);
+    for (int s = 0; s <= n_shells_; ++s) {
+      first_h(s) =
+          1 + static_cast<int>((static_cast<long>(s) * nx) / n_shells_);
+    }
+    Kokkos::deep_copy(shell_first_element_, first_h);
+
+    element_attenuation_ =
+        AthelasArray1D<double>("nickel element attenuation", nx + 2);
+    element_volume_ = AthelasArray1D<double>("nickel element volume", nx + 2);
+    shell_faces_ = AthelasArray1D<double>("nickel shell faces", n_shells_ + 1);
+    shell_attenuation_ =
+        AthelasArray1D<double>("nickel shell attenuation", n_shells_);
+  }
+
+  escape_probability_ =
+      AthelasArray2D<double>("gamma escape probability", nx + 2, nq);
   delta_ = AthelasArray4D<double>("nickel delta", n_stages, nx + 2, nq, 4);
 
   ind_ni_local_ = indexer->get<int>("ni56");
@@ -50,8 +85,9 @@ auto NickelHeatingPackage::update_explicit(const StageData &stage_data,
   const auto &mesh = stage_data.mesh();
   auto *comps = stage_data.comps();
 
-  if (model_ == NiHeatingModel::Jeffery) {
-    ni_update<NiHeatingModel::Jeffery>(stage_data, comps, mesh, dt_info);
+  if (model_ == NiHeatingModel::GrayEscape) {
+    compute_escape_probability(stage_data);
+    ni_update<NiHeatingModel::GrayEscape>(stage_data, comps, mesh, dt_info);
   } else {
     ni_update<NiHeatingModel::FullTrapping>(stage_data, comps, mesh, dt_info);
   }
@@ -154,16 +190,80 @@ void NickelHeatingPackage::zero_delta() const noexcept {
 }
 
 /**
- * @brief Nickel 56 heating timestep restriction
- * @note We simply require the timestep to be smaller than the 56Ni mean
- * lifetime / 10. I doubt that this will ever be needed.
+ * @brief Deposition timestep restriction.
+ *
+ * Limits the heating source to changing the specific internal energy by a
+ * fraction cfl_ in one step:
+ *
+ *   dt <= cfl * min_{i,q} sie(i,q) / q_heating(i,q)
+ *
+ * @note The reduction is over q_heating / sie, not its reciprocal, to avoid
+ * division by zero (or effectively zero).
+ *
+ * @note q_heating is recomputed here, not read from the diagnostic field.
  **/
-auto NickelHeatingPackage::min_timestep(const StageData & /*stage_data*/,
+template <NiHeatingModel Model>
+auto NickelHeatingPackage::energy_timestep(const StageData &stage_data) const
+    -> double {
+  static constexpr double MAX_DT = std::numeric_limits<double>::max() / 100.0;
+
+  const auto &mesh = stage_data.mesh();
+
+  auto derived = stage_data.get_field("derived");
+  auto mass_fractions = stage_data.mass_fractions("evolved");
+  const int idx_sie =
+      stage_data.var_index("derived", "specific_internal_energy");
+
+  const int nNodes = mesh.n_nodes();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+  const IndexRange qb(nNodes);
+
+  // max_{i,q} q_heating / sie [1 / s]
+  double max_rate = 0.0;
+  athelas::par_reduce(
+      DEFAULT_FLAT_LOOP_PATTERN, "Nickel :: Timestep", DevExecSpace(), ib.s,
+      ib.e, qb.s, qb.e,
+      KOKKOS_CLASS_LAMBDA(const int i, const int q, double &lmax) {
+        const double sie = derived(i, q + 1, idx_sie);
+        if (sie <= 0.0) {
+          return;
+        }
+
+        const double x_ni = mass_fractions(i, q, ind_ni_local_);
+        const double x_co = mass_fractions(i, q, ind_co_local_);
+        const double f_dep = this->template deposition_function<Model>(i, q);
+        const double source = ni_source(x_ni, x_co, f_dep);
+
+        lmax = std::max(lmax, source / sie);
+      },
+      Kokkos::Max<double>(max_rate));
+
+  return (max_rate > 0.0) ? cfl_ / max_rate : MAX_DT;
+}
+
+/**
+ * @brief Nickel 56 heating timestep restriction
+ *
+ * Two independent limits:
+ *
+ * 1. Decay network: dt <= tau_Ni / 10, a bound on the explicit integration of
+ *    the abundance ODEs. This restriction is loose.
+ * 2. Deposition: the heating changes the specific internal energy by at
+ *    most the fraction cfl_ per step, with the full-trapping heating.
+ **/
+auto NickelHeatingPackage::min_timestep(const StageData &stage_data,
                                         const TimeStepInfo & /*dt_info*/) const
     -> double {
-  static constexpr double MAX_DT = TAU_NI_ / 10.0;
-  static constexpr double dt_out = MAX_DT;
-  return dt_out;
+  // This is fairly arbitrary.
+  static constexpr double DT_DECAY = TAU_NI_ / 10.0;
+
+  // The limit uses the full-trapping heating, an upper bound for every model.
+  // The step then does not depend on the gray_escape escape probability,
+  // which update_explicit computes from the stage states.
+  const double dt_energy =
+      energy_timestep<NiHeatingModel::FullTrapping>(stage_data);
+
+  return std::min(DT_DECAY, dt_energy);
 }
 
 template <NiHeatingModel Model>
@@ -193,111 +293,90 @@ void NickelHeatingPackage::fill_diagnostic_heating_rate(
       });
 }
 
-void NickelHeatingPackage::fill_derived(StageData &stage_data,
-                                        const TimeStepInfo &dt_info) const {
-  const auto &mesh = stage_data.mesh();
-
-  if (model_ != NiHeatingModel::Jeffery) {
+void NickelHeatingPackage::fill_derived(
+    StageData &stage_data, const TimeStepInfo & /*dt_info*/) const {
+  if (model_ != NiHeatingModel::GrayEscape) {
     fill_diagnostic_heating_rate<NiHeatingModel::FullTrapping>(stage_data);
     return;
   }
-  using math::interp::find_closest_cell;
-  using math::interp::linterp;
-  // TODO(astrobarker): possibly compute r_min_ni here.
-  // fill dtau_gamma, tau_gamma
-  // I think we assume that tau = 0 at the outer interface, but
-  // don't include that point on the array, so start from
-  // outermost quadrature point
+  // update_explicit computes the escape probability from each stage state.
+  // Here it is computed only when no value exists yet, as for the initial
+  // output. Otherwise the diagnostic heating rate uses the value of the
+  // latest stage.
+  if (!escape_probability_filled_) {
+    compute_escape_probability(stage_data);
+  }
+  fill_diagnostic_heating_rate<NiHeatingModel::GrayEscape>(stage_data);
+}
 
+void NickelHeatingPackage::compute_escape_probability(
+    const StageData &stage_data) const {
+  const auto &mesh = stage_data.mesh();
   auto evolved = stage_data.get_field("evolved");
-  // hacky
-  // if (stage == -1) {
-  //  evolved = stage_data.get_field("evolved");
-  //}
-  auto derived = stage_data.get_field("derived");
   const int idx_tau = stage_data.var_index("evolved", "specific_volume");
-
   const auto ye = stage_data.comps()->ye();
 
   const int nnodes = mesh.n_nodes();
-  const int nx = mesh.n_elements();
-  static const RadialMeshIndexer grid_indexer(nx, nnodes);
   auto coords = mesh.nodal_grid();
-  static const IndexRange ib(mesh.domain<Domain::Interior>());
-  static const IndexRange qb(nnodes);
+  auto weights = mesh.weights();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+  const IndexRange qb(nnodes);
+  const int n_shells = n_shells_;
 
-  const int nangles = tau_gamma_.extent(2); // TODO(astrobarker): make runtime!
-  const int nr = 8; // TODO(astrobarker): make runtime!
-  const double inv_nr = 1.0 / nr;
-  const double th_max =
-      constants::PI; // Perhaps make this not go into the excised region
-  const double th_min = th_max / 4.0;
-  const double dtheta = (th_max - th_min) / (nangles);
-  const double r_outer = mesh.get_x_r();
-  const double r_outer2 = r_outer * r_outer;
-  auto centers = mesh.centers();
-
-  const std::size_t scratch_size = 0;
-  const int scratch_level = 1;
-  athelas::par_for_outer(
-      DEFAULT_OUTER_LOOP_PATTERN,
-      "NickelHeating :: FillDerived :: OpticalDepth", DevExecSpace(),
-      scratch_size, scratch_level, ib.s, ib.e, qb.s, qb.e,
-      KOKKOS_CLASS_LAMBDA(athelas::team_mbr_t member, const int i,
-                          const int q) {
-        const double ri = coords(i, q + 1);
-        const double ri2 = ri * ri;
-
-        // TODO(astrobarker) Use team shared memory for tau values
-        auto *const taugamma = &tau_gamma_(i, q, 0);
-
-        // Inner parallel loop over angles (thread level parallelism)
-        athelas::par_for_inner(
-            DEFAULT_INNER_LOOP_PATTERN, member, 0, nangles,
-            [&](const int iangle) {
-              // Angle-specific calculations here
-              const double cos_theta = std::cos(th_min + iangle * dtheta);
-              const double two_ri_cos = 2.0 * ri * cos_theta;
-              const double rmax =
-                  std::sqrt(r_outer2 + ri2 - two_ri_cos * r_outer);
-              const double dr = rmax * inv_nr;
-
-              // Compute optical depth for this specific (ix, node, iangle)
-              double optical_depth = 0.0;
-              for (int l = 0; l < nr; ++l) {
-                const double rx = l * dr;
-                const double rj = std::sqrt(ri2 + rx * rx + two_ri_cos * rx);
-                const int index =
-                    std::min(find_closest_cell(centers, rj, nx), nx - 2);
-                const double rho_interp =
-                    linterp(centers(index), centers(index + 1),
-                            1.0 / evolved(index, q, idx_tau),
-                            1.0 / evolved(index + 1, q, idx_tau), rj);
-
-                const double ye_interp =
-                    linterp(centers(index), centers(index + 1), ye(index, 0),
-                            ye(index + 1, nnodes + 1), rj);
-                optical_depth += dtau(rho_interp, kappa_gamma(ye_interp), dr);
-              }
-
-              taugamma[iangle] = optical_depth;
-            });
-
-        member.team_barrier();
-
-        double angle_integrated_tau = 0.0;
-        athelas::par_reduce_inner(
-            inner_loop_pattern_ttr_tag, member, 0, nangles,
-            [=](const int iangle, double &local_sum) {
-              const double tau = taugamma[iangle];
-              local_sum += jeffery_attenuation(tau) *
-                           std::sin(th_min + iangle * dtheta) * dtheta;
-            },
-            Kokkos::Sum<double>(angle_integrated_tau));
-        int_etau_domega_(i, q) = angle_integrated_tau;
+  // Each element: the averages of its nodal values, the volume-weighted
+  // density and the mass-weighted Y_e (weights w_q r_q^2), and its volume
+  // from the current face radii of the Lagrangian mesh.
+  athelas::par_for(
+      DEFAULT_FLAT_LOOP_PATTERN, "NickelHeating :: Escape :: Elements",
+      DevExecSpace(), ib.s, ib.e, KOKKOS_CLASS_LAMBDA(const int k) {
+        double volume = 0.0;
+        double mass = 0.0;
+        double electrons = 0.0;
+        for (int q = qb.s; q <= qb.e; ++q) {
+          const double r = coords(k, q + 1);
+          const double dv = weights(q) * r * r;
+          const double dm = dv / evolved(k, q, idx_tau);
+          volume += dv;
+          mass += dm;
+          electrons += dm * ye(k, q + 1);
+        }
+        const double rho = mass / volume;
+        element_attenuation_(k) = kappa_gamma(electrons / mass) * rho;
+        const double r_in = coords(k, 0);
+        const double r_out = coords(k, nnodes + 1);
+        element_volume_(k) = (r_out * r_out * r_out) - (r_in * r_in * r_in);
       });
 
-  fill_diagnostic_heating_rate<NiHeatingModel::Jeffery>(stage_data);
+  // Each shell: the volume-weighted attenuation coefficient of its elements,
+  // which conserves the integral of kappa_gamma rho over the volume.
+  athelas::par_for(
+      DEFAULT_FLAT_LOOP_PATTERN, "NickelHeating :: Escape :: Shells",
+      DevExecSpace(), 0, n_shells - 1, KOKKOS_CLASS_LAMBDA(const int s) {
+        const int first = shell_first_element_(s);
+        const int last = shell_first_element_(s + 1) - 1;
+        double weighted = 0.0;
+        double volume = 0.0;
+        for (int j = first; j <= last; ++j) {
+          weighted += element_attenuation_(j) * element_volume_(j);
+          volume += element_volume_(j);
+        }
+
+        shell_attenuation_(s) = weighted / volume;
+        shell_faces_(s) = coords(first, 0);
+        if (s == n_shells - 1) {
+          shell_faces_(s + 1) = coords(last, nnodes + 1);
+        }
+      });
+
+  athelas::par_for(
+      DEFAULT_LOOP_PATTERN, "NickelHeating :: Escape :: Probability",
+      DevExecSpace(), ib.s, ib.e, qb.s, qb.e,
+      KOKKOS_CLASS_LAMBDA(const int i, const int q) {
+        escape_probability_(i, q) =
+            gamma_escape_probability(coords(i, q + 1), n_angles_, shell_faces_,
+                                     shell_attenuation_, 0, n_shells - 1);
+      });
+  escape_probability_filled_ = true;
 }
 
 [[nodiscard]] KOKKOS_FUNCTION auto NickelHeatingPackage::name() const noexcept

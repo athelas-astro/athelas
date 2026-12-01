@@ -6,6 +6,7 @@
 #include "limiters/slope_limiter.hpp"
 #include "limiters/slope_limiter_utilities.hpp"
 #include "loop_layout.hpp"
+#include "utils/error.hpp"
 
 namespace athelas {
 
@@ -18,7 +19,8 @@ using namespace vars::modes;
  **/
 void TVDMinmod::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
                                     const NodalBasis &basis, const EOS &eos,
-                                    AthelasArray2D<double> lambda_cell) {
+                                    AthelasArray2D<double> lambda_cell,
+                                    AthelasArray1D<double> troubled_cells) {
 
   // Do not apply for first order method or if we don't want to.
   if (order_ == 1 || !enabled_) {
@@ -39,8 +41,12 @@ void TVDMinmod::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
       KOKKOS_CLASS_LAMBDA(const int i) { limited_cell_(i) = 0; });
 
   // --- Apply troubled cell indicator ---
+  // LimiterSuite computes one troubled-cell mask for the active system.
   if (tci_opt_) {
-    detect_troubled_cells(U, D_, mesh, basis, vb_);
+    athelas_requires(troubled_cells.extent(0) > 0,
+                     "Slope limiter: troubled-cell limiting requires the "
+                     "LimiterSuite troubled-cell mask.");
+    Kokkos::deep_copy(D_, troubled_cells);
   }
 
   // --- Map to modal basis ---
@@ -58,6 +64,9 @@ void TVDMinmod::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
         if (tci_opt_ && D_(i) <= tci_val_) {
           return;
         }
+        // An edge element has no neighbor element on its boundary side.
+        const bool no_minus = i == ilo;
+        const bool no_plus = i == ihi;
 
         // --- Component-wise limiting (no characteristic transform) --- //
         if (!characteristic) {
@@ -66,7 +75,8 @@ void TVDMinmod::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
             const double new_slope = limit_slope_minmod(
                 u_k_(i, Slope, v), u_k_(i - 1, CellAverage, v),
                 u_k_(i, CellAverage, v), u_k_(i + 1, CellAverage, v), dr(i),
-                dr(i - 1), dr(i + 1), b_tvd_, m_tvb_, sl_threshold_, changed);
+                dr(i - 1), dr(i + 1), b_tvd_, m_tvb_, sl_threshold_, changed,
+                no_minus, no_plus);
             if (changed) {
               u_k_(i, Slope, v) = new_slope;
               for (int k = 2; k < order_; ++k) {
@@ -79,20 +89,18 @@ void TVDMinmod::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
         }
 
         // --- Characteristic limiting in cell i's eigenbasis --- //
-        // Build the decomposition from cell i's cell average, then project the
-        // *neighbor* data with cell i's left eigenvectors (R_inv_i). Using one
-        // common basis for all three cells keeps the field-by-field differences
-        // meaningful; projecting each cell with its own basis (a global
-        // pre-pass) injects a spurious term ~d(R)/dx that over-limits smooth
-        // flow (e.g. rarefaction fans).
+        // TODO(astrobarker): Following comments flagged for removal.
+        // Build the decomposition from cell i's cell average. Using one
+        // common basis for all three cells keeps the differences
+        // meaningful; projecting each cell with its own basis
+        // injects a spurious term ~d(R)/dx that over-limits smooth flow.
         auto R_i = Kokkos::subview(R_, i, Kokkos::ALL, Kokkos::ALL);
         auto R_inv_i = Kokkos::subview(R_inv_, i, Kokkos::ALL, Kokkos::ALL);
         auto avg_i = Kokkos::subview(mult_, i, Kokkos::ALL);
         for (int v = 0; v < nvars; ++v) {
           avg_i(v) = u_k_(i, CellAverage, v);
         }
-        // Per-cell EOS lambda (slot 7 = temperature; ionizing EOS also reads
-        // the cell-average ionization slots).
+
         compute_characteristic_decomposition(avg_i, R_i, R_inv_i, eos,
                                              &lambda_cell(i, 0));
 
@@ -116,12 +124,12 @@ void TVDMinmod::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
         bool any_limited = false;
         for (int m = 0; m < nvars; ++m) {
           bool changed = false;
-          const double ns = limit_slope_minmod(
+          const double new_slope = limit_slope_minmod(
               w_i(Slope, m), w_m(CellAverage, m), w_i(CellAverage, m),
               w_p(CellAverage, m), dr(i), dr(i - 1), dr(i + 1), b_tvd_, m_tvb_,
-              sl_threshold_, changed);
+              sl_threshold_, changed, no_minus, no_plus);
           if (changed) {
-            w_i(Slope, m) = ns;
+            w_i(Slope, m) = new_slope;
             field_limited[m] = true;
             any_limited = true;
           }
@@ -131,7 +139,7 @@ void TVDMinmod::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
           return;
         }
 
-        // Drop higher modes of the limited characteristic fields (go linear).
+        // Drop higher modes of the limited characteristic fields.
         for (int m = 0; m < nvars; ++m) {
           if (field_limited[m]) {
             for (int k = 2; k < order_; ++k) {
@@ -141,7 +149,7 @@ void TVDMinmod::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
         }
 
         // Map the limited block back to conserved variables, preserving the
-        // cell average exactly (it is never limited).
+        // cell average exactly.
         auto u_cell_i = Kokkos::subview(u_k_, i, Kokkos::ALL, Kokkos::ALL);
         from_characteristic(R_i, w_i, u_cell_i, order_, nvars);
         for (int v = 0; v < nvars; ++v) {
@@ -157,9 +165,5 @@ void TVDMinmod::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
 } // end apply slope limiter
 
 // limited_cell_ accessor
-auto TVDMinmod::get_limited(const int i) const -> int {
-  return (!enabled_) ? 0 : limited_cell_(i);
-}
-
 auto TVDMinmod::limited() const -> AthelasArray1D<int> { return limited_cell_; }
 } // namespace athelas

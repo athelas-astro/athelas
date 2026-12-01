@@ -16,7 +16,6 @@
  *          - IdealGas (default): ideal gas EOS
  *          - Polytropic: Stellar polytrope EOS
  *          - Marshak: Weird ideal gas for Marshak test.
- *          - Stellar: currently an unused placceholder
  *
  *          Note: implementations are supplied in eos-specific cpp files.
  */
@@ -27,18 +26,41 @@
 
 namespace athelas::eos {
 
-using root_finders::RootFinder, root_finders::NewtonAlgorithm,
-    root_finders::RelativeError, root_finders::HybridError,
-    root_finders::ToleranceConfig, root_finders::RegulaFalsiAlgorithm;
-
-// Sets the size of an EOS lambda
-// 8 is needed for Paczynski
+// Sets the size of an EOS lambda.
 constexpr int EOS_LAMBDA_SIZE = 8;
 constexpr int EOS_LAMBDA_TEMPERATURE = 7;
 
+// Upper end of every temperature inversion bracket [K]. The coupled
+// temperature/Saha solve uses the same ceiling.
+inline constexpr double temperature_ceiling = 1.0e12;
+
+/**
+ * Slots of the EOS lambda used by the Paczynski EOS. The Saha solve fills
+ * slots 0 to 6 (see docs/src/saha.rst). Slot EOS_LAMBDA_TEMPERATURE (7) holds
+ * the temperature, which the inversions use as the initial guess.
+ * This may warrent renaming.
+ *
+ * For species k: nu_k = abar X_k / A_k is its number fraction of nuclei,
+ * y_{k,s} the population of charge state s, and
+ * Phi_{k,s} = chi_{k,0} + ... + chi_{k,s-1} the energy to ionize a
+ * neutral atom to state s (Phi_{k,0} = 0). Var_k and Cov_k are moments over
+ * the populations y_{k,s}.
+ *
+ *   0: number_density -- N, nuclei per gram
+ *                        Ion pressure is N rho k_B T.
+ *   1: free_ye        -- free electrons per baryon, n_e / (rho N_A).
+ *   2: ybar           -- free electrons per nucleus, n_e / (N rho).
+ *   3: sigma1         -- sum_k nu_k Var_k(s)
+ *   4: sigma2         -- sum_k nu_k Cov_k(s, Phi)
+ *   5: sigma3         -- sum_k nu_k Var_k(Phi)
+ *   6: e_ion_corr     -- ionization energy per gram, N sum_k nu_k <Phi>_k
+ *                        relative to neutral atoms.
+ *
+ * sigma1-3 are the linear response of the populations to T and n_e.
+ */
 namespace paczynski_lambda {
 constexpr int number_density = 0;
-constexpr int ye = 1;
+constexpr int free_ye = 1;
 constexpr int ybar = 2;
 constexpr int sigma1 = 3;
 constexpr int sigma2 = 4;
@@ -64,16 +86,27 @@ struct EOSLambda {
  * @brief Paczynski stellar equation of state
  *
  * @details The Paczynski equation of state adjusted for partial ionization.
- * TODO(astrobarker): describe.
+ *          The pressure is the ion pressure plus an electron pressure that
+ *          combines the nondegenerate and the (nonrelativistic and
+ *          relativistic) degenerate limits.
  */
 class Paczynski : public EosBase<Paczynski> {
  public:
+  static constexpr double default_temperature_floor = 500.0; // K
+
   Paczynski() = default;
-  Paczynski(const double abstol, const double reltol, const int max_iters)
-      : root_finder_(ToleranceConfig<double, RelativeError>{.abs_tol = abstol,
-                                                            .rel_tol = reltol,
-                                                            .max_iterations =
-                                                                max_iters}) {}
+  Paczynski(const double abstol, const double reltol, const int max_iters,
+            const double temperature_floor = default_temperature_floor)
+      : root_finder_(
+            root_finders::ToleranceConfig<double, root_finders::RelativeError>{
+                .abs_tol = abstol,
+                .rel_tol = reltol,
+                .max_iterations = max_iters}),
+        temperature_floor_(temperature_floor) {}
+
+  [[nodiscard]] auto temperature_floor() const noexcept -> double {
+    return temperature_floor_;
+  }
 
   static auto pressure_from_density_temperature(double rho, double temp,
                                                 const double *lambda) -> double;
@@ -111,15 +144,10 @@ class Paczynski : public EosBase<Paczynski> {
   [[nodiscard]] static auto p_ed(double p_ednr, double p_edr) -> double;
   [[nodiscard]] static auto p_e(double p_end, double p_ed) -> double;
   [[nodiscard]] static auto p_ion(double rho, double T, double N) -> double;
-  [[nodiscard]] static auto degeneracy_factor(double p_ed, double p_ednr,
-                                              double p_edr) -> double;
-
-  // --- internal funcs ---
-  [[nodiscard]] static auto pressure_from_rho_temperature(double temperature,
-                                                          double rho,
-                                                          const double *lambda)
+  [[nodiscard]] static auto degeneracy_factor(double p_ednr, double p_edr)
       -> double;
 
+  // --- internal funcs ---
   // TODO(astrobarker): The following 2 functions need an identical API.
   // However, I recompute some things unnecessarily. Make the arg lists bigger.
   [[nodiscard]] static auto dsie_dt(double T, double rho, const double *lambda)
@@ -129,11 +157,13 @@ class Paczynski : public EosBase<Paczynski> {
   [[nodiscard]] static auto dp_drho(double T, double rho, double ybar,
                                     double pend, double ped, double f, double N,
                                     double sigma1) -> double;
-  [[nodiscard]] static auto eps_min(double rho, const double *lambda) -> double;
+  [[nodiscard]] auto eps_min(double rho, const double *lambda) const -> double;
 
  private:
-  // RootFinder<double, NewtonAlgorithm<double>, RelativeError> root_finder_;
-  RootFinder<double, RegulaFalsiAlgorithm<double>, RelativeError> root_finder_;
+  root_finders::RootFinder<double, root_finders::RegulaFalsiAlgorithm<double>,
+                           root_finders::RelativeError>
+      root_finder_;
+  double temperature_floor_ = default_temperature_floor;
 };
 
 /**
@@ -299,9 +329,28 @@ template <class EOS>
  */
 template <>
 [[nodiscard]] inline auto
-min_sie<athelas::eos::Paczynski>(const athelas::eos::Paczynski & /*eos*/,
-                                 double rho, const double *lambda) -> double {
-  return athelas::eos::Paczynski::eps_min(rho, lambda);
+min_sie<athelas::eos::Paczynski>(const athelas::eos::Paczynski &eos, double rho,
+                                 const double *lambda) -> double {
+  return eos.eps_min(rho, lambda);
+}
+
+/**
+ * @brief Lower end of an EOS's temperature domain.
+ *
+ * @details Default implementation returns 0.0: the temperature is only
+ *          required to be positive. The Paczynski EOS has a configurable
+ *          floor.
+ */
+template <class EOS>
+[[nodiscard]] auto temperature_floor(const EOS & /*eos*/) -> double {
+  return 0.0;
+}
+
+template <>
+[[nodiscard]] inline auto
+temperature_floor<athelas::eos::Paczynski>(const athelas::eos::Paczynski &eos)
+    -> double {
+  return eos.temperature_floor();
 }
 
 } // namespace athelas::eos

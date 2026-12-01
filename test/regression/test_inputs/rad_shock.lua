@@ -6,11 +6,12 @@ config.problem = {
 
   params = {
     vL = 5.19e+07,
-    vR = 1.73e+07,
+    vR = 1.7294118231e+07,
     rhoL = 5.69,
-    rhoR = 17.1,
+    rhoR = 1.7075805545e+01,
     T_L = 2.18e+06,
-    T_R = 7.98e+06,
+    T_R = 7.9735871443e+06,
+    x_d = 0.013,
   },
 }
 
@@ -19,7 +20,7 @@ config.mesh = {
   nx = 256,
   xl = 0.0,
   xr = 0.01575,
-  grid_type = "uniform",
+  type = "uniform",
 }
 
 config.physics = {
@@ -34,7 +35,7 @@ config.physics = {
 config.time = {
   t_end = 1.0e-10,
   nlim = -1,
-  integrator = "IMEX_PDARS_ESDIRK",
+  integrator = "IMEX_ARS222",
 }
 
 config.basis = {
@@ -61,35 +62,31 @@ config.output = {
   },
 }
 
-config.fluid = {
-  limiter = {
-    enabled = true,
-    type = "minmod",
-    m_tvb = 0.5,
-    b_tvd = 1.0,
-    tci_opt = true,
-    tci_val = 0.45,
-    characteristic = false,
+config.limiter = {
+  slope = {
+    method = "minmod",
+    troubled_cell = { enabled = true, threshold = 0.45 },
+    minmod = { m_tvb = 0.5 },
   },
 }
 
 config.radiation = {
   discretization = "implicit",
+  model = "m1_sipg",
+  sipg = {
+    penalty = 1.0,
+    thick_exponent = 2,
+    flux_limiter = true,
+  },
   timestep = {
     max_fractional_change_e = 0.05,
     max_change_f = 0.05,
   },
   newton = {
-    max_iter = 9,
-    tol = 1.0e-8,
-  },
-  limiter = {
-    type = "minmod",
-    m_tvb = 0.0,
-    b_tvd = 1.0,
-    tci_opt = false,
-    tci_val = 0.1,
-    characteristic = false,
+    inner = {
+      max_iter = 9,
+      rtol = 1.0e-8,
+    },
   },
 }
 

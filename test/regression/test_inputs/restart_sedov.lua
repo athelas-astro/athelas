@@ -1,7 +1,3 @@
--- Sedov configuration for the restart regression test.
--- dt_hdf5 is tuned so a midpoint dump (sedov_000001.ath @ t ~ 0.025) lands
--- well before t_end, giving us a checkpoint to restart from.
-
 local config = {}
 
 config.problem = {
@@ -20,7 +16,7 @@ config.mesh = {
   nx = 64,
   xl = 0.0,
   xr = 1.0,
-  grid_type = "uniform",
+  type = "uniform",
 }
 
 config.physics = {
@@ -48,16 +44,10 @@ config.output = {
   dt_hdf5 = 0.025,
 }
 
-config.fluid = {
-  limiter = {
-    enabled = true,
-    type = "minmod",
-    b_tvd = 1.0,
-    m_tvb = 0.0,
-    tci_opt = true,
-    tci_val = 0.1,
-    characteristic = false,
-    gamma_i = 0.998,
+config.limiter = {
+  slope = {
+    method = "minmod",
+    troubled_cell = { enabled = true, threshold = 0.1 },
   },
 }
 

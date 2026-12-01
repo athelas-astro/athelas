@@ -2,7 +2,7 @@ Engines
 ========
 ``Athelas`` supports methods for artificially driving a supernova called ``engines``.
 These ``engines`` are ``packages`` which may implement one or more source terms 
-and other options. Currently, we implmenent a ``ThermalEngine`` to drive a supernova. 
+and other options. Currently, we implement a ``ThermalEngine`` to drive a supernova. 
 This is often referred to as a "thermal bomb."
 
 Thermal Engine
@@ -10,7 +10,7 @@ Thermal Engine
 The ``ThermalEngine`` model for driving an explosion injects a fixed amount of energy 
 through a time dependent heating source term over a fixed interval in mass coordinate 
 and in time. The energy injection profile is an exponential decay in mass and in time,
-described delow.
+described below.
 
 We chose the energy per unit time injected into the star to be given by:
 
@@ -22,8 +22,8 @@ We set the ratio
 .. math::
     \frac{Q_{\text{engine}}(t_{\text{start}})}{Q_{\text{engine}}(t_{\text{end}})} = R_t,
 
-where R\_t controls the steepness of the exponential decay in time 
-and is set to 100.0 in ``engines/thermal.hpp``. Note that the start time 
+where R\_t controls the steepness of the exponential decay in time. It is
+set by ``engine.thermal.ratio_time`` (default 100). Note that the start time 
 of energy injection is taken to be time 0.0. Then, using this ratio and 
 integrating over the injection timescale,
 
@@ -37,15 +37,17 @@ The energy injected per unit time per unit mass is then of the form
 .. math::
     Q_{\text{engine}, i}(m_i) = b' e^{-a' m_i}.
 
-The above is the source term implemented in the ``ThermalEngine`` package. 
+The above is the source term implemented in the ``ThermalEngine`` package.
+It is a part of the heating source :math:`S^H_E` of the hydrodynamic energy
+equation (:doc:`hydro`).
 Similarly to above, we control the steepness of the decay in mass coordinate
 
 .. math::
     \frac{Q_{\text{engine}, m_i}(m_{\text{start}})}{Q_{\text{engine}, m_i}(m_{\text{end}})} 
     = R_m,
 
-where R_m is again set to 100.0 in ``engines/thermal.hpp``. 
-we obtain the final coefficients
+where R_m is set by ``engine.thermal.ratio_mass`` (default 100). We obtain
+the final coefficients
 
 .. math::
     a' = \frac{\ln R_m}{m_{\text{end}} - m_{\text{start}}}
@@ -66,8 +68,9 @@ and the source term no longer computed or applied.
 
 .. admonition:: Timestep Restriction
 
-  The ``ThermalEngine`` requires that the energy injection is spread out over 
-  at least 2500 timesteps.
+  The ``ThermalEngine`` limits the timestep to :math:`t_{\text{end}}/2500`
+  during injection, so the energy injection is spread out over at least 2500
+  timesteps.
 
 Configuration
 --------------
@@ -82,11 +85,6 @@ the stellar model is calculated and the injection energy is adjust such that
 the energy of the ejecta reaches the desired energy after unbinding the 
 star. If for some reason the calculated energy is determined to be less than 
 the binding energy of the progenitor the code will crash.
-
-.. note::
-
-   We do not at present allow runtime configuration of the steepness 
-   parameters R\_t and R\_m. This is simple to add.
 
 Input Deck
 ----------
@@ -109,5 +107,7 @@ The ``ThermalEngine`` is controlled in the input deck as follows:
         energy = 1.0 * foe,
         tend = 0.1, -- seconds
         mend = 0.1, -- Msun
+        ratio_time = 100.0, -- R_t, optional
+        ratio_mass = 100.0, -- R_m, optional
       },
     }

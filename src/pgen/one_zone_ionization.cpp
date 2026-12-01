@@ -12,24 +12,21 @@ namespace athelas::pgen::one_zone_ionization {
 
 /**
  * Initialize one_zone_ionization test
+ * TODO: We should not require H/He/C mixture here.
  **/
 void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   const bool ionization_active =
       pin->param()->get<bool>("physics.ionization.enabled");
-  const int saha_ncomps =
-      pin->param()->get<int>("ionization.ncomps"); // for ionization
+  const auto saha_charge =
+      pin->param()->get<std::vector<int>>("ionization.saha_charge");
+  const auto saha_atomic_mass =
+      pin->param()->get<std::vector<int>>("ionization.saha_atomic_mass");
   const auto ncomps =
       pin->param()->get<int>("composition.ncomps", 3); // mass fractions
   athelas_requires(ncomps == 3, "One zone ionization requires ncomps = 3.");
   athelas_requires(ionization_active,
                    "One zone ionization requires ionization enabled!");
   const auto eos_type = pin->param()->get<std::string>("eos.type");
-  // athelas_requires(eos_type == "ideal", "One zone ionization requires ideal
-  // gas eos!");
-  //  Don't try to track ionization for more species than we use.
-  //  We will track ionization for the first saha_ncomps species
-  athelas_requires(saha_ncomps == 3,
-                   "One zone ionization requires [ionization.ncomps] = 3.");
 
   auto evolved = mesh_state(0).get_field("evolved");
   auto derived = mesh_state(0).get_field("derived");
@@ -64,16 +61,10 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   std::shared_ptr<atom::CompositionData> comps =
       std::make_shared<atom::CompositionData>(mesh->n_elements() + 2, nNodes,
                                               ncomps);
-  std::shared_ptr<atom::IonizationState> ionization_state =
-      std::make_shared<atom::IonizationState>(
-          mesh->n_elements() + 2, nNodes, ncomps, 7, saha_ncomps, fn_ionization,
-          fn_deg, pin->param()->get<std::string>("ionization.solver"));
   auto mass_fractions = mesh_state.mass_fractions("evolved");
   auto charges = comps->charge();
   auto neutrons = comps->neutron_number();
   auto inv_atomic_mass = comps->inverse_atomic_mass();
-  auto ionization_states = ionization_state->ionization_fractions();
-  auto zbar = ionization_state->zbar();
 
   // Set up ball of hydrogen, helium, carbon.
   constexpr int i_H = 0;
@@ -94,11 +85,6 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
         for (int q = 0; q < nNodes + 2; q++) {
           derived(i, q, idx_density) = rho;
           derived(i, q, idx_tgas) = temperature;
-
-          // Set Zbar assuming full ionization -- used as guess in Saha below.
-          zbar(i, q, i_H) = 1;
-          zbar(i, q, i_He) = 2;
-          zbar(i, q, i_C) = 6;
         }
 
         charges(i_H) = 1;
@@ -113,6 +99,10 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
         neutrons(i_C) = 6;
         inv_atomic_mass(i_C) = 1.0 / 12.0;
       });
+  std::shared_ptr<atom::IonizationState> ionization_state =
+      std::make_shared<atom::IonizationState>(
+          mesh->n_elements() + 2, nNodes, charges, neutrons, saha_charge,
+          saha_atomic_mass, fn_ionization, fn_deg);
   mesh_state.setup_composition(comps);
   mesh_state.setup_ionization(ionization_state);
 

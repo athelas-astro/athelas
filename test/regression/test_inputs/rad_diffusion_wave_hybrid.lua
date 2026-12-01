@@ -1,11 +1,11 @@
 local config = {}
 
 config.problem = {
-  name = "rad_diffusion_wave",
+  name = "rad_diffusion",
   cfl = 0.8,
 
   params = {
-    profile = "diffusion_wave",
+    profile = "mode",
     v0 = 0.0,
     rho = 1.0,
     amp = 1.0,
@@ -20,7 +20,7 @@ config.mesh = {
   nx = 128,
   xl = 0.0,
   xr = 1.0,
-  grid_type = "uniform",
+  type = "uniform",
 }
 
 config.physics = {
@@ -35,7 +35,7 @@ config.physics = {
 config.time = {
   t_end = 2.0e-8,
   nlim = -1,
-  integrator = "IMEX_PDARS_ESDIRK",
+  integrator = "IMEX_ARS222",
 }
 
 config.basis = {
@@ -58,38 +58,32 @@ config.output = {
   dt_init = 1.0e-10,
 }
 
-config.fluid = {
-  limiter = {
-    enabled = true,
-    type = "minmod",
-    m_tvb = 0.0,
-    b_tvd = 1.0,
-    tci_opt = false,
-    tci_val = 0.1,
-    characteristic = false,
+config.limiter = {
+  slope = {
+    fluid = { enabled = false },
+    radiation = { enabled = false },
   },
 }
 
 config.radiation = {
   discretization = "implicit",
-  ap_coefficient = 3.0,
+  model = "m1_sipg",
+  sipg = {
+    penalty = 1.0,
+    thick_exponent = 2,
+    flux_limiter = true,
+  },
+  llf_damping_coefficient = 0.0,
   timestep = {
     max_fractional_change_e = 0.2,
     max_change_f = 0.2,
     energy_change_scale = 1.0e-12,
   },
   newton = {
-    max_iter = 10,
-    tol = 1.0e-10,
-  },
-  limiter = {
-    enabled = true,
-    type = "minmod",
-    m_tvb = 0.0,
-    b_tvd = 1.0,
-    tci_opt = false,
-    tci_val = 0.1,
-    characteristic = false,
+    inner = {
+      max_iter = 10,
+      rtol = 1.0e-10,
+    },
   },
 }
 

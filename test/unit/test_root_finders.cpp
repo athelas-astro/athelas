@@ -138,3 +138,14 @@ TEST_CASE("Regula Falsi algorithm: reversed bracket", "[regula_falsi]") {
   double root = regula_falsi(f, 2.0, 1.0, 0.0, config);
   REQUIRE(soft_equal(root, sqrt2, tol));
 }
+
+TEST_CASE("Regula Falsi continues when interpolation reaches an endpoint",
+          "[regula_falsi]") {
+  const auto f = [](const double x) { return std::exp(x) - 1.0; };
+
+  RegulaFalsiAlgorithm<double> regula_falsi;
+  ToleranceConfig<double> config{1e-14, 1e-14, 100};
+
+  const double root = regula_falsi(f, -100.0, 100.0, 50.0, config);
+  REQUIRE(soft_equal(root, 0.0, tol));
+}

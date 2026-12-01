@@ -130,4 +130,4 @@ which will automatically symlink the hook into `.git/hooks`.
 # Contributors
 | Name | Handle | Affiliation |
 | :--- | :--- | :--- |
-| Brandon L. Barker | @AstroBarker | LANL |
+| Brandon L. Barker | @AstroBarker | Flatiron |

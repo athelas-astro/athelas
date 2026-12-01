@@ -147,12 +147,12 @@ void GravityPackage::gravity_update(const Mesh &mesh, const NodalBasis &basis,
 
   const double gval = gval_;
   // Gravity pressure Pi: the discrete variational derivative of the
-  // gravitational potential energy W_h with respect to the specific volume,
+  // gravitational potential energy W_h w.r.t. the specific volume,
   //   M Pi = J^T M (-g/A),
   // where J is the tangent of Mesh::reconstruct_mesh (tau -> spherical volume
   // coordinate). It is built as the reverse-mode sweep of that reconstruction:
   // an inward (outer -> inner) prefix scan whose face accumulator lambda_right
-  // is the exclusive potential of all exterior cells, plus the transpose of the
+  // is the potential of all exterior cells, plus the transpose of the
   // within-cell placement (high-order integration matrix, or the frozen
   // mass-fraction fallback). Anchoring lambda = 0 at the surface gives the
   // well-conditioned gauge P = Pi + p_surface for a star. Making Pi the exact
@@ -392,11 +392,16 @@ void GravityPackage::apply_limiter_energy_correction(
   // same lambda slots limit_internal_energy fills.
   const eos::EOS eos = stage_data.eos();
   const bool ionization = stage_data.enabled("ionization");
-  AthelasArray2D<double> ye;
+  AthelasArray2D<double> number_density;
+  AthelasArray2D<double> free_ye;
+  AthelasArray2D<double> ybar;
   AthelasArray2D<double> e_ion_corr;
   if (ionization) {
-    ye = stage_data.comps()->ye();
-    e_ion_corr = stage_data.ionization_state()->e_ion_corr();
+    const auto *const ionization_state = stage_data.ionization_state();
+    number_density = stage_data.comps()->number_density();
+    free_ye = ionization_state->free_ye();
+    ybar = ionization_state->ybar();
+    e_ion_corr = ionization_state->e_ion_corr();
   }
 
   // mesh_work is the total W_h change the limiter caused (always measured);
@@ -448,8 +453,12 @@ void GravityPackage::apply_limiter_energy_correction(
           const double rho_q = 1.0 / evolved(i, q, idx_tau);
           eos::EOSLambda lambda_q;
           if (ionization) {
-            lambda_q.data[1] = ye(i, q);
-            lambda_q.data[6] = e_ion_corr(i, q);
+            lambda_q.data[eos::paczynski_lambda::number_density] =
+                number_density(i, q + 1);
+            lambda_q.data[eos::paczynski_lambda::free_ye] = free_ye(i, q + 1);
+            lambda_q.data[eos::paczynski_lambda::ybar] = ybar(i, q + 1);
+            lambda_q.data[eos::paczynski_lambda::e_ion_corr] =
+                e_ion_corr(i, q + 1);
           }
           const double e_min_q = eos::min_sie(eos, rho_q, lambda_q.ptr());
           headroom = std::min(headroom, e - e_min_q);

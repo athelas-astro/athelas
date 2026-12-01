@@ -50,6 +50,18 @@ function(WriteBuildInfo force)
         )
     if (NOT GIT_HASH)
         set(GIT_HASH "unknown")
+    else ()
+        # Mark a build from a tree with uncommitted changes to tracked files.
+        execute_process(
+            COMMAND git status --porcelain --untracked-files=no
+            WORKING_DIRECTORY ${CURRENT_LIST_DIR}
+            OUTPUT_VARIABLE GIT_CHANGES
+            OUTPUT_STRIP_TRAILING_WHITESPACE
+            ERROR_QUIET
+            )
+        if (GIT_CHANGES)
+            set(GIT_HASH "${GIT_HASH}-dirty")
+        endif ()
     endif ()
 
     if (NOT EXISTS ${post_configure_dir})

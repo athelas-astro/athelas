@@ -40,17 +40,19 @@ Gravity contributes acceleration and work to the Lagrangian fluid equations:
 
 .. math::
 
-   \frac{\partial v}{\partial t} = -\frac{\partial\varphi}{\partial r} ,
+   \frac{\partial u}{\partial t} = -\frac{\partial\varphi}{\partial r} ,
    \qquad
-   \frac{\partial E}{\partial t} = -v\,\frac{\partial\varphi}{\partial r} .
+   \frac{\partial E}{\partial t} = -u\,\frac{\partial\varphi}{\partial r} .
 
-Here :math:`v` is velocity and :math:`E` is specific total fluid energy.
+Here :math:`u` is velocity and :math:`E` is specific total fluid energy. The
+two right-hand sides are the gravitational sources :math:`S^\Phi_u` and
+:math:`S^\Phi_E` of the hydrodynamic equations (:doc:`hydro`).
 
 Numerical model
 ---------------
 
-Coupled gravity
-^^^^^^^^^^^^^^^
+Weak form gravity
+^^^^^^^^^^^^^^^^^
 
 A pointwise discretization of these source terms would neither preserve
 hydrostatic balance nor conserve the discrete potential energy.
@@ -59,7 +61,7 @@ operators used for the hydrodynamic flux divergence and geometric source.
 Moreover, in the Lagrangian picture, the gravitational potential evolves
 through mesh advection, so any treatment of gravity must be consistent with
 mesh motion.
-The coupled package builds a *gravity pressure* :math:`\tilde\Pi`, defined in
+We construct a *gravity pressure* :math:`\tilde\Pi`, defined in
 the continuum by
 
 .. math::
@@ -164,7 +166,7 @@ The coupled energy source uses a weak product rule,
 
 .. math::
 
-   M\dot E_g = \mathcal{D}_h(\sqrt{\gamma}\,v\tilde\Pi)
+   M\dot E_g = \mathcal{D}_h(\sqrt{\gamma}\,u\tilde\Pi)
                 - M(\tilde\Pi\dot\tau),
 
 assembled as ``(face - volume - dilatation)``. The face term telescopes across
@@ -185,8 +187,8 @@ step. With :math:`g` evaluated on that post-hydro mesh, it uses
 
 .. math::
 
-   v^{n+1}=v^n+g\Delta t, \qquad
-   E^{n+1}=E^n+\tfrac12\big[(v^{n+1})^2-(v^n)^2\big].
+   u^{n+1}=u^n+g\Delta t, \qquad
+   E^{n+1}=E^n+\tfrac12\big[(u^{n+1})^2-(u^n)^2\big].
 
 This leaves specific internal energy unchanged to roundoff. It does *not* move
 the mesh or update :math:`W_h`, so it is not well-balanced and does not conserve

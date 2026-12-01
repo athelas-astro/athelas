@@ -153,6 +153,15 @@ KOKKOS_INLINE_FUNCTION auto min_sie(const EOS &eos, const double rho,
       eos);
 }
 
+KOKKOS_INLINE_FUNCTION auto temperature_floor(const EOS &eos) -> double {
+  return std::visit(
+      [](auto &eos) {
+        using ::athelas::eos::temperature_floor;
+        return temperature_floor(eos);
+      },
+      eos);
+}
+
 KOKKOS_INLINE_FUNCTION auto initialize_eos(const ProblemIn *pin) -> EOS {
   EOS eos;
   const auto type = pin->param()->get<std::string>("eos.type");
@@ -163,7 +172,8 @@ KOKKOS_INLINE_FUNCTION auto initialize_eos(const ProblemIn *pin) -> EOS {
     static constexpr double abstol = 1.0e-12;
     static constexpr double reltol = 1.0e-12;
     static constexpr int max_iters = 64;
-    eos = Paczynski(abstol, reltol, max_iters);
+    eos = Paczynski(abstol, reltol, max_iters,
+                    pin->param()->get<double>("eos.temperature_floor"));
   } else if (type == "ideal") {
     eos = IdealGas(pin->param()->get<double>("eos.gamma"));
   } else if (type == "polytropic") {

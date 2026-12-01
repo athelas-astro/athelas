@@ -64,9 +64,6 @@ class SedovBlastWaveTest(AthelasRegressionTest):
     """Test Sedov blast wave: 3rd order in spherical symmetry"""
     self.run_code()
     self.assertTrue(self.compare_gold())
-    if self.upgold:
-      print(f"Gold file {self.goldfile} successfully updated!")
-    self.assertTrue(True)
 
 
 def create_test_suite(executable_path=None):

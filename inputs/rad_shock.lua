@@ -2,16 +2,19 @@ local config = {}
 
 config.problem = {
   name = "rad_shock",
-  x_d = 0.0132,
   cfl = 0.5,
 
+  -- The downstream state (rhoR, T_R, vR) satisfies the radiative jump
+  -- conditions for the upstream state, with E = a T^4 on both sides: the
+  -- shock is at rest at x_d (see test/regression/rad_shock_integrals.py).
   params = {
     vL = 5.19e+07,
-    vR = 1.73e+07,
+    vR = 1.7294118231e+07,
     rhoL = 5.69,
-    rhoR = 17.1,
+    rhoR = 1.7075805545e+01,
     T_L = 2.18e+06,
-    T_R = 7.98e+06,
+    T_R = 7.9735871443e+06,
+    x_d = 0.0132,
   },
 }
 
@@ -20,7 +23,7 @@ config.mesh = {
   nx = 512,
   xl = 0.0,
   xr = 0.01575,
-  grid_type = "uniform",
+  type = "uniform",
 }
 
 config.physics = {
@@ -35,8 +38,7 @@ config.physics = {
 config.time = {
   t_end = 2.0e-10,
   nlim = -1,
-  integrator = "IMEX_PDARS_ESDIRK",
-  -- integrator = "IMEX_SSPRK11",
+  integrator = "IMEX_ARS222",
 }
 
 config.basis = {
@@ -56,42 +58,42 @@ config.bc = {
 
 config.output = {
   ncycle_out = 100,
-  dt_growth_frac = 1.1,
-  dt_init = 1.0e-17,
+  dt_growth_frac = 1.01,
+  dt_init = 1.0e-20,
   history = {
     fn = config.problem.name .. ".hst",
   },
 }
 
-config.fluid = {
-  limiter = {
-    enabled = true,
-    type = "minmod",
-    m_tvb = 0.5,
-    b_tvd = 1.0,
-    tci_opt = true,
-    tci_val = 0.45,
-    characteristic = false,
+config.limiter = {
+  slope = {
+    method = "minmod",
   },
 }
 
 config.radiation = {
+  model = "m1_sipg",
+  sipg = {
+    penalty = 1.0,
+    thick_exponent = 2,
+    flux_limiter = true,
+  },
   discretization = "implicit",
   timestep = {
-    max_fractional_change_e = 0.05,
+    max_fractional_change_e = 0.025,
     max_change_f = 0.1,
   },
   newton = {
-    max_iter = 9,
-    tol = 1.0e-8,
-  },
-  limiter = {
-    type = "minmod",
-    m_tvb = 0.0,
-    b_tvd = 1.0,
-    tci_opt = false,
-    tci_val = 0.1,
-    characteristic = false,
+    report_statistics = false,
+    outer = {
+      max_iter = 16,
+      rtol = 1.0e-8,
+    },
+    inner = {
+      max_iter = 32,
+      rtol = 1.0e-8,
+      step_tol = 1.0e-12,
+    },
   },
 }
 

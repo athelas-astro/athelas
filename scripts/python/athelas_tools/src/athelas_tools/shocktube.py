@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Plot an Athelas Sod shock-tube checkpoint against the exact solution.
+"""Plot an Athelas shock-tube checkpoint against the exact solution.
 
 A small, self-contained example of the ``athelas_tools`` API: load a
 checkpoint, derive primitive variables from the evolved state, and overlay the
 analytic Riemann solution and any tracker positions recorded in the run
-history.
+history. The initial states, the interface position, gamma, and the domain
+come from the parameters stored in the checkpoint, so any deck of the
+``shocktube`` problem works (sod, sod_strong, leblanc, einfeldt123).
 
 Usage::
 
-    python shocktube.py             # plots the "final" checkpoint
-    python shocktube.py 000010         # plots shocktube_0010.ath
+    python shocktube.py                   # plots shocktube_final.ath
+    python shocktube.py 000010            # plots shocktube_000010.ath
+    python shocktube.py run/sod_final.ath # plots that file
     python shocktube.py 000010 -o out.png --no-trackers
 """
 
@@ -24,18 +27,23 @@ import numpy as np
 from exactpack.solvers.riemann.ep_riemann import IGEOS_Solver
 
 try:
-  from .athelas import Athelas
+  from .athelas import Athelas, as_string
 except ImportError:  # allow running this file directly, not just as a module
-  from athelas import Athelas
+  from athelas import Athelas, as_string
 
 plt.style.use(Path(__file__).resolve().parents[3] / "style.mplstyle")
 
-# Sod shock tube initial state, matching inputs/sod.lua.
-# TODO(astrobarker): [sod; python] pull Sod params in from .ath
-GAMMA = 1.4
-SOD_LEFT = {"rho": 1.0, "vel": 0.0, "pre": 1.0}
-SOD_RIGHT = {"rho": 0.125, "vel": 0.0, "pre": 0.1}
-SOD_INTERFACE = 0.5
+# Defaults of the shocktube problem generator (src/pgen/shocktube.cpp), used
+# when a parameter is not in the checkpoint.
+PROBLEM_DEFAULTS = {
+  "rhoL": 1.0,
+  "vL": 0.0,
+  "pL": 1.0,
+  "rhoR": 0.125,
+  "vR": 0.0,
+  "pR": 0.1,
+  "x_d": 0.5,
+}
 
 # One color per primitive variable, shared between the numerical lines and the
 # analytic markers. Keys match the exactpack solution field names.
@@ -46,23 +54,40 @@ COLORS = {
 }
 
 
-def sod_exact(t: float, npoints: int = 32) -> tuple[np.ndarray, dict]:
-  """Return ``(x, solution)`` for the exact Sod Riemann problem at time ``t``."""
+def shocktube_parameters(a: Athelas) -> dict[str, float]:
+  """Initial states, interface, gamma, and domain from the checkpoint."""
+  params = a.params
+  if as_string(params.get("eos.type", "ideal")) != "ideal":
+    raise ValueError("shocktube.py needs an ideal-gas run")
+  values = {
+    name: float(params.get(f"problem.params.{name}", default))
+    for name, default in PROBLEM_DEFAULTS.items()
+  }
+  values["gamma"] = float(params["eos.gamma"])
+  values["xl"] = float(params["mesh.xl"])
+  values["xr"] = float(params["mesh.xr"])
+  return values
+
+
+def shocktube_exact(
+  p: dict[str, float], t: float, npoints: int = 32
+) -> tuple[np.ndarray, dict]:
+  """Return ``(x, solution)`` of the exact Riemann problem at time ``t``."""
   solver = IGEOS_Solver(
-    rl=SOD_LEFT["rho"],
-    ul=SOD_LEFT["vel"],
-    pl=SOD_LEFT["pre"],
-    gl=GAMMA,
-    rr=SOD_RIGHT["rho"],
-    ur=SOD_RIGHT["vel"],
-    pr=SOD_RIGHT["pre"],
-    gr=GAMMA,
-    xmin=0.0,
-    xd0=SOD_INTERFACE,
-    xmax=1.0,
+    rl=p["rhoL"],
+    ul=p["vL"],
+    pl=p["pL"],
+    gl=p["gamma"],
+    rr=p["rhoR"],
+    ur=p["vR"],
+    pr=p["pR"],
+    gr=p["gamma"],
+    xmin=p["xl"],
+    xd0=p["x_d"],
+    xmax=p["xr"],
     t=t,
   )
-  x = np.linspace(0.0, 1.0, npoints)
+  x = np.linspace(p["xl"], p["xr"], npoints)
   return x, solver._run(x, t)
 
 
@@ -73,9 +98,14 @@ def plot_shocktube(
 ) -> Path:
   """Plot shock-tube checkpoint ``chk`` against the exact solution.
 
-  Returns the path of the saved figure.
+  ``chk`` is a checkpoint id of shocktube_<chk>.ath, or the path of an .ath
+  file. Returns the path of the saved figure.
   """
-  a = Athelas(f"shocktube_{chk}.ath")
+  path = Path(chk)
+  if path.suffix != ".ath":
+    path = Path(f"shocktube_{chk}.ath")
+  a = Athelas(path)
+  p = shocktube_parameters(a)
 
   # Derive primitive variables from the evolved cell averages.
   vel = a.get("velocity")
@@ -84,7 +114,7 @@ def plot_shocktube(
   primitives = {
     "density": 1.0 / tau,
     "velocity": vel,
-    "pressure": (GAMMA - 1.0) * sie / tau,
+    "pressure": (p["gamma"] - 1.0) * sie / tau,
   }
 
   fig, ax = plt.subplots(figsize=(3.5, 3.5))
@@ -92,7 +122,7 @@ def plot_shocktube(
 
   # Analytic solution as markers (label only the first so the legend shows a
   # single "Analytic Solution" entry).
-  x, sol = sod_exact(a.time)
+  x, sol = shocktube_exact(p, a.time)
   for i, (name, color) in enumerate(COLORS.items()):
     ax.scatter(
       x,
@@ -114,7 +144,7 @@ def plot_shocktube(
   ax.legend(frameon=False, fontsize=6)
   ax.set(xlabel="x", ylabel="Solution")
 
-  out = Path(output) if output else Path(f"shocktube_{chk}.png")
+  out = Path(output) if output else Path(f"{path.stem}.png")
   fig.savefig(out)
   return out
 
@@ -125,7 +155,8 @@ def main() -> None:
     "chk",
     nargs="?",
     default="final",
-    help="checkpoint id, e.g. '000010' or 'final' (default: final)",
+    help="checkpoint id, e.g. '000010' or 'final', or the path of an .ath "
+    "file (default: final)",
   )
   parser.add_argument("-o", "--output", help="output image path")
   parser.add_argument(

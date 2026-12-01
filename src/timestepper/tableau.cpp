@@ -33,6 +33,7 @@ auto string_to_id(const std::string &method_name) -> MethodID {
       {"imex_ark32_esdirk", MethodID::IMEX_ARK32_ESDIRK},
       {"imex_ssprk33_dirk", MethodID::IMEX_SSPRK33_DIRK},
       {"imex_pdars_esdirk", MethodID::IMEX_PDARS_ESDIRK},
+      {"imex_ars222", MethodID::IMEX_ARS222},
   };
 
   auto it = method_map.find(method_name);
@@ -353,6 +354,14 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
   } // end IMEX_SSPRK22_DIRK
   case MethodID::IMEX_ARK32_ESDIRK: {
     // --- Giraldo et al 2013 ARK32 ESDIRK --- //
+    // Not recommended for the implicit radiation. The implicit first column
+    // is nonzero, so the stiff rate at U^n enters the later stages
+    // explicitly. The explicit part is not stiffly accurate (b != last row),
+    // so U^n is not an implicit stage solution and is not relaxed: the stiff
+    // rate there is O(1 / epsilon). The end-of-step limiters move U^n further.
+    // The supernova fails with it. ARS-type, globally stiffly accurate pairs
+    // (IMEX_ARS222, IMEX_PDARS_ESDIRK) never evaluate the stiff rate at an
+    // unsolved state.
     constexpr static MethodType type = MethodType::IMEX;
     constexpr static int stages = 3;
     constexpr static int explicit_order = 2;
@@ -400,10 +409,13 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
   } // end IMEX_ARK32_ESDIRK
   case MethodID::IMEX_PDARS_ESDIRK: {
     // --- Ran Chu et al 2019 PD-ARS ESDIRK --- //
+    // The implicit part is first order: sum_i b_i c_i = 1, not 1/2. On a
+    // smooth radiation-dominated flow the coupled scheme is then first order
+    // in time (test_rad_smooth_flow). IMEX_ARS222 is second order.
     constexpr static MethodType type = MethodType::IMEX;
     constexpr static int stages = 3;
     constexpr static int explicit_order = 2;
-    constexpr static int implicit_order = 2;
+    constexpr static int implicit_order = 1;
     HostArray2D<double> a_ex("a_ij_ex", stages, stages);
     HostArray1D<double> b_ex("b_i_ex", stages);
     HostArray1D<double> c_ex("c_i_ex", stages);
@@ -443,6 +455,55 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
     return RKIntegrator(method_id, type, explicit_order, implicit_order, stages,
                         explicit_tableau, implicit_tableau);
   } // end IMEX_PDARS_ESDIRK
+  case MethodID::IMEX_ARS222: {
+    // --- Ascher, Ruuth & Spiteri 1997 ARS(2,2,2) --- //
+    // The implicit part is second order, L-stable, and stiffly accurate. Its
+    // first column is zero, so no stage evaluates the stiff operator
+    // explicitly, and every implicit stage damps stiff modes. The explicit
+    // weight delta is negative, so the explicit part is not SSP.
+    constexpr static MethodType type = MethodType::IMEX;
+    constexpr static int stages = 3;
+    constexpr static int explicit_order = 2;
+    constexpr static int implicit_order = 2;
+    constexpr static double gam = 1.0 - (1.0 / std::numbers::sqrt2);
+    constexpr static double delta = 1.0 - (1.0 / (2.0 * gam));
+    HostArray2D<double> a_ex("a_ij_ex", stages, stages);
+    HostArray1D<double> b_ex("b_i_ex", stages);
+    HostArray1D<double> c_ex("c_i_ex", stages);
+
+    a_ex(1, 0) = gam;
+    a_ex(2, 0) = delta;
+    a_ex(2, 1) = 1.0 - delta;
+    b_ex(0) = delta;
+    b_ex(1) = 1.0 - delta;
+    b_ex(2) = 0.0;
+    c_ex(0) = 0.0;
+    c_ex(1) = gam;
+    c_ex(2) = 1.0;
+
+    auto explicit_tableau = RKTableau(TableauType::Explicit, explicit_order,
+                                      stages, a_ex, b_ex, c_ex);
+
+    HostArray2D<double> a_im("a_ij_im", stages, stages);
+    HostArray1D<double> b_im("b_i_im", stages);
+    HostArray1D<double> c_im("c_i_im", stages);
+
+    a_im(1, 1) = gam;
+    a_im(2, 1) = 1.0 - gam;
+    a_im(2, 2) = gam;
+    b_im(0) = 0.0;
+    b_im(1) = 1.0 - gam;
+    b_im(2) = gam;
+    c_im(0) = 0.0;
+    c_im(1) = gam;
+    c_im(2) = 1.0;
+
+    auto implicit_tableau = RKTableau(TableauType::Implicit, implicit_order,
+                                      stages, a_im, b_im, c_im);
+
+    return RKIntegrator(method_id, type, explicit_order, implicit_order, stages,
+                        explicit_tableau, implicit_tableau);
+  } // end IMEX_ARS222
   // TODO(astrobarker) fill out implicit tableaus
   default:
     throw_athelas_error("Unknown tableau!"); // Shouldn't reach

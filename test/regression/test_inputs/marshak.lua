@@ -1,3 +1,4 @@
+-- Su-Olson Marshak wave with explicit M1 transport (test_marshak.py).
 local config = {}
 
 config.problem = {
@@ -14,10 +15,10 @@ config.problem = {
 
 config.mesh = {
   geometry = "planar",
-  nx = 512,
+  nx = 128,
   xl = 0.0,
   xr = 0.003466205,
-  grid_type = "uniform",
+  type = "uniform",
 }
 
 config.physics = {
@@ -30,13 +31,13 @@ config.physics = {
 }
 
 config.time = {
-  t_end = 1.0e-14,
+  t_end = 5.781e-14, -- tau = eps c kappa rho t = 10
   nlim = -1,
   integrator = "IMEX_ARK32_ESDIRK",
 }
 
 config.basis = {
-  nnodes = 3,
+  nnodes = 2,
 }
 
 config.bc = {
@@ -53,32 +54,17 @@ config.bc = {
 
 config.output = {
   ncycle_out = 100,
-  dt_hdf5 = 1.0,
+  dt_hdf5 = config.time.t_end,
 }
 
-config.fluid = {
-  limiter = {
-    enabled = true,
-    type = "minmod",
-    m_tvb = 0.0,
-    b_tvd = 1.0,
-    tci_opt = false,
-    tci_val = 0.1,
-    characteristic = false,
+config.limiter = {
+  slope = {
+    method = "minmod",
   },
 }
 
 config.radiation = {
   discretization = "explicit",
-  limiter = {
-    enabled = true,
-    type = "minmod",
-    m_tvb = 0.0,
-    b_tvd = 1.0,
-    tci_opt = false,
-    tci_val = 0.1,
-    characteristic = false,
-  },
 }
 
 config.eos = {

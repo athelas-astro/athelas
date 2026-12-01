@@ -16,7 +16,7 @@ config.mesh = {
   nx = 2,
   xl = 0.0,
   xr = 1.0,
-  grid_type = "uniform",
+  type = "uniform",
 }
 
 config.physics = {
@@ -32,11 +32,11 @@ config.time = {
   t_end = 1.0e-07,
   nlim = -1,
   -- integrator = "IMEX_SSPRK11",
-  integrator = "IMEX_PDARS_ESDIRK",
+  integrator = "IMEX_ARS222",
 }
 
 config.basis = {
-  nnodes = 2,
+  nnodes = 3,
 }
 
 config.bc = {
@@ -58,11 +58,9 @@ config.output = {
   },
 }
 
-config.fluid = {
-  limiter = {
-    tci_opt = false,
-    tci_val = 0.1,
-    characteristic = false,
+config.limiter = {
+  slope = {
+    method = "minmod",
   },
 }
 
@@ -70,16 +68,22 @@ config.radiation = {
   discretization = "implicit",
   timestep = {
     max_fractional_change_e = 0.01,
-    max_change_f = 0.001,
+    max_change_f = 0.01,
   },
   newton = {
-    max_iter = 12,
-    tol = 1.0e-8,
-  },
-  limiter = {
-    tci_opt = false,
-    tci_val = 0.1,
-    characteristic = false,
+    report_statistics = false,
+    check_jacobian = false,
+    outer = {
+      max_iter = 64,
+      rtol = 1.0e-10,
+    },
+    inner = {
+      max_iter = 16,
+      rtol = 1.0e-10,
+      rtol_max = 1.0e-8,
+      forcing_factor = 0.1,
+      step_tol = 1.0e-12,
+    },
   },
 }
 

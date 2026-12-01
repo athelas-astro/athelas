@@ -60,12 +60,20 @@ class PackageWrapper {
    * Solves:
    * u^i = R^i + dt a_ii S(u^i)
    **/
-  auto update_implicit(const StageData &stage_data, AthelasArray3D<double> dU,
+  auto update_implicit(StageData &stage_data, AthelasArray3D<double> dU,
                        const TimeStepInfo &dt_info) -> UpdateStatus {
     if (package_->has_implicit()) {
       return package_->update_implicit(stage_data, dU, dt_info);
     }
     return UpdateStatus::Success;
+  }
+
+  // G(U^n) for an explicit first stage (a_00 = 0). Optional.
+  void initialize_stage_zero_rhs(StageData &stage_data,
+                                 AthelasArray3D<double> state) {
+    if (package_->is_active()) {
+      package_->initialize_stage_zero_rhs(stage_data, state);
+    }
   }
 
   // apply_delta
@@ -108,6 +116,10 @@ class PackageWrapper {
   [[nodiscard]] auto has_implicit() const noexcept -> bool {
     return package_->has_implicit();
   }
+  // The package's implicit system, or nullptr.
+  [[nodiscard]] auto implicit_system() noexcept -> implicit::ImplicitSystem * {
+    return package_->implicit_system();
+  }
   [[nodiscard]] auto restart_scalars() const -> PackageRestartScalars {
     return package_->restart_scalars();
   }
@@ -120,8 +132,10 @@ class PackageWrapper {
     virtual ~PackageConcept() = default;
     virtual auto update_explicit(const StageData &, const TimeStepInfo &)
         -> UpdateStatus = 0;
-    virtual auto update_implicit(const StageData &, AthelasArray3D<double>,
+    virtual auto update_implicit(StageData &, AthelasArray3D<double>,
                                  const TimeStepInfo &) -> UpdateStatus = 0;
+    virtual void initialize_stage_zero_rhs(StageData &,
+                                           AthelasArray3D<double>) = 0;
     virtual void apply_delta(AthelasArray3D<double>,
                              const TimeStepInfo &) const = 0;
     virtual void zero_delta() const noexcept = 0;
@@ -136,6 +150,8 @@ class PackageWrapper {
     [[nodiscard]] virtual auto is_active() const noexcept -> bool = 0;
     [[nodiscard]] virtual auto has_explicit() const noexcept -> bool = 0;
     [[nodiscard]] virtual auto has_implicit() const noexcept -> bool = 0;
+    [[nodiscard]] virtual auto implicit_system() noexcept
+        -> implicit::ImplicitSystem * = 0;
     [[nodiscard]] virtual auto restart_scalars() const
         -> PackageRestartScalars {
       return {};
@@ -159,12 +175,21 @@ class PackageWrapper {
       return UpdateStatus::Success;
     }
 
-    auto update_implicit(const StageData &stage_data, AthelasArray3D<double> dU,
+    auto update_implicit(StageData &stage_data, AthelasArray3D<double> dU,
                          const TimeStepInfo &dt_info) -> UpdateStatus override {
       if constexpr (has_implicit_update_v<T>) {
         return package_.update_implicit(stage_data, dU, dt_info);
       }
       return UpdateStatus::Success;
+    }
+
+    void initialize_stage_zero_rhs(StageData &stage_data,
+                                   AthelasArray3D<double> state) override {
+      if constexpr (requires(T &package) {
+                      package.initialize_stage_zero_rhs(stage_data, state);
+                    }) {
+        package_.initialize_stage_zero_rhs(stage_data, state);
+      }
     }
 
     void apply_delta(AthelasArray3D<double> lhs,
@@ -195,7 +220,14 @@ class PackageWrapper {
       return has_explicit_update_v<T>;
     }
     [[nodiscard]] auto has_implicit() const noexcept -> bool override {
-      return has_implicit_update_v<T>;
+      return has_implicit_update_v<T> || has_implicit_system_v<T>;
+    }
+    [[nodiscard]] auto implicit_system() noexcept
+        -> implicit::ImplicitSystem * override {
+      if constexpr (has_implicit_system_v<T>) {
+        return &package_;
+      }
+      return nullptr;
     }
     [[nodiscard]] auto restart_scalars() const
         -> PackageRestartScalars override {
@@ -255,7 +287,7 @@ class PackageManager {
     return status;
   }
 
-  auto update_implicit(const StageData &stage_data, AthelasArray3D<double> dU,
+  auto update_implicit(StageData &stage_data, AthelasArray3D<double> dU,
                        const TimeStepInfo &dt_info) -> UpdateStatus {
     auto status = UpdateStatus::Success;
     for (auto *pkg : implicit_packages_) {
@@ -267,6 +299,25 @@ class PackageManager {
       }
     }
     return status;
+  }
+
+  // The implicit systems of the active packages, for the stage solver.
+  [[nodiscard]] auto implicit_systems() const
+      -> std::vector<implicit::ImplicitSystem *> {
+    std::vector<implicit::ImplicitSystem *> systems;
+    for (auto *pkg : implicit_packages_) {
+      if (pkg->is_active() && pkg->implicit_system() != nullptr) {
+        systems.push_back(pkg->implicit_system());
+      }
+    }
+    return systems;
+  }
+
+  void initialize_stage_zero_rhs(StageData &stage_data,
+                                 AthelasArray3D<double> state) {
+    for (auto *pkg : implicit_packages_) {
+      pkg->initialize_stage_zero_rhs(stage_data, state);
+    }
   }
 
   void apply_delta(AthelasArray3D<double> lhs,
@@ -286,6 +337,8 @@ class PackageManager {
     }
   }
 
+  // Smallest package timestep. Each package is evaluated once: a package can
+  // update internal state (for example a change history) in min_timestep.
   [[nodiscard]] auto min_timestep(const StageData &stage_data,
                                   const TimeStepInfo &dt_info) const -> double {
     double min_dt = std::numeric_limits<double>::max();

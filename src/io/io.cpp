@@ -58,29 +58,34 @@ void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
   const bool heating_enabled = p->get<bool>("physics.heating.active");
   const bool engine_enabled = p->get<bool>("physics.engine.enabled");
 
-  // limiter description shared by the fluid and radiation blocks
-  const auto limiter_desc = [&](std::string_view prefix) -> std::string {
-    if (nnodes == 1) {
-      return "n/a (spatial order 1)";
-    }
-    if (!p->get<bool>(std::string(prefix) + ".limiter.enabled")) {
-      return "disabled";
-    }
-    return p->get<std::string>(std::string(prefix) + ".limiter.type");
+  const auto on_off = [](const bool value) -> std::string_view {
+    return value ? "on" : "off";
   };
 
-  std::println("# --- Run parameters ---");
+  std::println("# === Run parameters ===");
   std::println("");
 
   section("General");
   row("problem", p->get<std::string>("problem.name"));
   row("mode", restart ? "restart" : "new run");
-  row("cfl", p->get<double>("problem.cfl"));
   std::println("");
 
   section("Grid");
-  row("geometry", std::format("{} ({})", p->get<std::string>("mesh.geometry"),
-                              p->get<std::string>("mesh.grid_type")));
+  row("geometry", p->get<std::string>("mesh.geometry"));
+  const auto mesh_type = p->get<std::string>("mesh.type");
+  std::string spacing = mesh_type;
+  if (mesh_type == "tanh" && p->contains("mesh.tanh.inner")) {
+    spacing = std::format("tanh (inner {}, outer {})",
+                          p->get<double>("mesh.tanh.inner"),
+                          p->get<double>("mesh.tanh.outer"));
+  }
+  if (p->contains("mesh.variable")) {
+    const auto mesh_variable = p->get<std::string>("mesh.variable");
+    if (mesh_variable != "radius") {
+      spacing += std::format(" in {}", mesh_variable);
+    }
+  }
+  row("spacing", spacing);
   row("cells", mesh.n_elements());
   row("nodes / cell", mesh.n_nodes());
   row("domain",
@@ -90,10 +95,18 @@ void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
   section("Time integration");
   row("integrator", p->get<std::string>("time.integrator_string"));
   row("spatial order", nnodes);
+  row("cfl", p->get<double>("problem.cfl"));
   row("t_end", sci(p->get<double>("time.t_end")));
   const auto nlim = p->get<double>("time.nlim");
   row("cycle limit",
       nlim < 0 ? std::string("none") : std::format("{:.0f}", nlim));
+  if (p->contains("output.dt_fixed")) {
+    row("dt_fixed", sci(p->get<double>("output.dt_fixed")));
+  } else {
+    row("dt_init",
+        std::format("{} (growth {})", sci(p->get<double>("output.dt_init")),
+                    p->get<double>("output.dt_growth_frac")));
+  }
   std::println("");
 
   section("Output");
@@ -111,12 +124,6 @@ void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
     row("history", "disabled");
   }
   row("ncycle_out", p->get<int>("output.ncycle_out"));
-  if (p->contains("output.dt_fixed")) {
-    row("dt_fixed", sci(p->get<double>("output.dt_fixed")));
-  } else {
-    row("dt_init", sci(p->get<double>("output.dt_init")));
-    row("dt_growth", p->get<double>("output.dt_growth_frac"));
-  }
   std::println("");
 
   section("EOS");
@@ -127,20 +134,68 @@ void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
     row("n", p->get<double>("eos.n"));
   } else if (eos_type == "ideal" || eos_type == "marshak") {
     // Only these consume eos.gamma; paczynski ignores it.
-    row("gamma", p->get<double>("eos.gamma"));
+    row("gamma", std::format("{:.6g}", p->get<double>("eos.gamma")));
+  }
+  std::println("");
+
+  section("Limiters");
+  const bool slope_fluid = p->get<bool>("limiter.slope.fluid.enabled");
+  const bool slope_radiation =
+      rad_enabled && p->get<bool>("limiter.slope.radiation.enabled");
+  if (nnodes == 1) {
+    row("slope", "n/a (spatial order 1)");
+  } else if (!slope_fluid && !slope_radiation) {
+    row("slope", "off");
+  } else {
+    const auto method = p->get<std::string>("limiter.slope.method");
+    const std::string_view variables =
+        p->get<bool>("limiter.slope.characteristic") ? "characteristic"
+                                                     : "component";
+    const std::string_view systems =
+        slope_fluid && slope_radiation ? "fluid, radiation"
+                                       : (slope_fluid ? "fluid" : "radiation");
+    row("slope", std::format("{} ({}) on {}", method, variables, systems));
+    if (method == "weno") {
+      row("weno", std::format("gamma {}/{}/{}, exponent {}",
+                              p->get<double>("limiter.slope.weno.gamma_l"),
+                              p->get<double>("limiter.slope.weno.gamma_i"),
+                              p->get<double>("limiter.slope.weno.gamma_r"),
+                              p->get<double>("limiter.slope.weno.exponent")));
+    } else {
+      const auto prefix = std::format("limiter.slope.{}", method);
+      row(method,
+          std::format("b_tvd {}, m_tvb {}", p->get<double>(prefix + ".b_tvd"),
+                      p->get<double>(prefix + ".m_tvb")));
+    }
+    if (p->get<bool>("limiter.slope.troubled_cell.enabled")) {
+      row("troubled cell",
+          std::format("{}, threshold {}",
+                      p->get<std::string>("limiter.slope.troubled_cell.method"),
+                      p->get<double>("limiter.slope.troubled_cell.threshold")));
+    }
+  }
+  if (p->contains("limiter.bound.fluid.enabled")) {
+    std::string bound = std::format(
+        "fluid {}", on_off(p->get<bool>("limiter.bound.fluid.enabled")));
+    if (rad_enabled) {
+      bound +=
+          std::format(", radiation {}",
+                      on_off(p->get<bool>("limiter.bound.radiation.enabled")));
+    }
+    row("bound", bound);
   }
   std::println("");
 
   section("Fluid");
   row("BC (inner)", p->get<std::string>("fluid.bc.i"));
   row("BC (outer)", p->get<std::string>("fluid.bc.o"));
-  row("limiter", limiter_desc("fluid"));
   std::println("");
 
   if (rad_enabled) {
     section("Radiation");
     const auto disc = p->get<std::string>("radiation.discretization");
     row("discretization", disc);
+    row("transport model", p->get<std::string>("radiation.model"));
     row("BC (inner)", p->get<std::string>("radiation.bc.i"));
     row("BC (outer)", p->get<std::string>("radiation.bc.o"));
     const auto opac_type = p->get<std::string>("opacity.type");
@@ -162,19 +217,44 @@ void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
     }
     row("opacity floor", p->get<std::string>("opacity.floors.type"));
     if (disc == "implicit") {
-      row("newton", std::format("tol {} (atol {}, max {} it)",
-                                sci(p->get<double>("radiation.newton.tol")),
-                                sci(p->get<double>("radiation.newton.atol")),
-                                p->get<int>("radiation.newton.max_iter")));
+      row("step control",
+          std::format(
+              "dE/E <= {}, dE_mode <= {}, df <= {}",
+              p->get<double>("radiation.timestep.max_fractional_change_e"),
+              p->get<double>("radiation.timestep.max_fractional_change_e_mode"),
+              p->get<double>("radiation.timestep.max_change_f")));
+      // rtol, the rtol range when rtol_max differs, atol when nonzero.
+      const auto newton = [&](const std::string &level) -> std::string {
+        const auto key = "radiation.newton." + level;
+        const double rtol = p->get<double>(key + ".rtol");
+        std::string text = std::format("rtol {}", sci(rtol));
+        const auto rtol_max_key = key + ".rtol_max";
+        if (p->contains(rtol_max_key)) {
+          const double rtol_max = p->get<double>(rtol_max_key);
+          if (rtol_max != rtol) {
+            text += std::format("..{}", sci(rtol_max));
+          }
+        }
+        const double atol = p->get<double>(key + ".atol");
+        if (atol > 0.0) {
+          text += std::format(", atol {}", sci(atol));
+        }
+        return text +
+               std::format(", max {} iters", p->get<int>(key + ".max_iter"));
+      };
+      row("newton inner", newton("inner"));
+      row("newton outer", newton("outer"));
     }
-    row("limiter", limiter_desc("radiation"));
     std::println("");
   }
 
   if (gravity_enabled) {
     section("Gravity");
-    row("model", p->get<std::string>("gravity.model"));
-    row("g", p->get<double>("gravity.gval"));
+    const auto gravity_model = p->get<std::string>("gravity.model");
+    row("model", gravity_model);
+    if (gravity_model == "constant") {
+      row("g", p->get<double>("gravity.gval"));
+    }
     std::println("");
   }
 
@@ -192,9 +272,10 @@ void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
     section("Composition");
     row("species", p->get<int>("composition.ncomps"));
     if (ionization_enabled) {
-      row("ionization", std::format("{} solver, {} species",
-                                    p->get<std::string>("ionization.solver"),
-                                    p->get<int>("ionization.ncomps")));
+      row("ionization",
+          std::format(
+              "Saha ({} species) + More mean charge",
+              p->get<std::vector<int>>("ionization.saha_charge").size()));
     }
     std::println("");
   }
@@ -204,8 +285,9 @@ void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
     row("energy", sci(p->get<double>("physics.engine.thermal.energy")));
     row("mode", p->get<std::string>("physics.engine.thermal.mode"));
     row("t_end", p->get<double>("physics.engine.thermal.tend"));
-    row("mass range",
-        std::format("[{}, {}]", p->get<int>("physics.engine.thermal.mstart"),
+    row("deposition",
+        std::format("from cell {}, mass width {} Msun",
+                    p->get<int>("physics.engine.thermal.mstart"),
                     p->get<double>("physics.engine.thermal.mend")));
     std::println("");
   }
@@ -213,7 +295,8 @@ void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
   const bool diag_od = p->get<bool>("diagnostics.optical_depth.enabled");
   const bool diag_ph = p->get<bool>("diagnostics.photosphere.enabled");
   const bool diag_sh = p->get<bool>("diagnostics.shock.enabled");
-  if (diag_od || diag_ph || diag_sh) {
+  const bool diag_lum = p->get<bool>("diagnostics.outer_luminosity.enabled");
+  if (diag_od || diag_ph || diag_sh || diag_lum) {
     section("Diagnostics");
     if (diag_od) {
       row("optical depth", "enabled");
@@ -224,7 +307,16 @@ void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
                       p->get<double>("diagnostics.photosphere.tau")));
     }
     if (diag_sh) {
-      row("shock", "enabled");
+      if (p->contains("diagnostics.shock.min_strength")) {
+        row("shock",
+            std::format("min strength {}",
+                        p->get<double>("diagnostics.shock.min_strength")));
+      } else {
+        row("shock", "enabled");
+      }
+    }
+    if (diag_lum) {
+      row("outer luminosity", "enabled");
     }
     std::println("");
   }
@@ -367,10 +459,39 @@ class HDF5Writer {
     const auto policy = policy_string(metadata);
     std::string dataset_path = group_path + "/" + field_name;
 
-    // NOTE: we could support writing all stages.
-    // Not sure why though.
-    auto data = mesh_state(stage).get_field(field_name);
-    write_view(data, dataset_path);
+    // Write the selected stage for staged fields and the shared view for
+    // one-copy fields. Dispatch on the registered rank so restart-support
+    // fields do not have to use the evolved field's rank.
+    const auto stage_data = mesh_state(stage);
+    if (field_name == "interface") {
+      write_view(mesh_state.get_field<AthelasArray3D<double>>(field_name),
+                 dataset_path);
+    } else {
+      switch (metadata.rank) {
+      case 1:
+        write_view(stage_data.get_field<AthelasArray1D<double>>(field_name),
+                   dataset_path);
+        break;
+      case 2:
+        write_view(stage_data.get_field<AthelasArray2D<double>>(field_name),
+                   dataset_path);
+        break;
+      case 3:
+        write_view(stage_data.get_field<AthelasArray3D<double>>(field_name),
+                   dataset_path);
+        break;
+      case 4:
+        if (metadata.policy != DataPolicy::OneCopy) {
+          throw_athelas_error("HDF5: staged rank-4 field is not supported: " +
+                              field_name);
+        }
+        write_view(mesh_state.get_field<AthelasArray4D<double>>(field_name),
+                   dataset_path);
+        break;
+      default:
+        throw_athelas_error("HDF5: unsupported field rank for " + field_name);
+      }
+    }
 
     // Write metadata as attributes
     write_string_attribute(dataset_path, "description", metadata.description);
@@ -402,8 +523,7 @@ class HDF5Writer {
 
     for (const auto &field_name : mesh_state.list_fields()) {
       // skip list
-      if (field_name == "interface" || field_name == "eos_lambda_avg" ||
-          field_name == "dtau_dt") {
+      if (field_name == "dtau_dt") {
         continue;
       }
       write_field(mesh_state, field_name, base_group, stage);
@@ -489,6 +609,7 @@ void write_output(const MeshState &mesh_state, Mesh &mesh,
                       H5::PredType::NATIVE_INT);
   writer.write_scalar("/info/time", info.time, H5::PredType::NATIVE_DOUBLE);
   writer.write_scalar("/info/dt", info.dt, H5::PredType::NATIVE_DOUBLE);
+  writer.write_scalar("/info/dt_cap", info.dt_cap, H5::PredType::NATIVE_DOUBLE);
   writer.write_scalar("/info/last_out_h5", info.last_out_h5,
                       H5::PredType::NATIVE_INT);
   writer.write_scalar("/info/last_out_hist", info.last_out_hist,
@@ -570,14 +691,22 @@ void write_output(const MeshState &mesh_state, Mesh &mesh,
 
   if (mesh_state.enabled("ionization")) {
     auto *const ionization_state = mesh_state(0).ionization_state();
+    auto free_ye = ionization_state->free_ye();
     auto ybar = ionization_state->ybar();
-    auto ionization_fractions = ionization_state->ionization_fractions();
+    auto e_ion_corr = ionization_state->e_ion_corr();
     auto zbars = ionization_state->zbar();
+    auto sigma1 = ionization_state->sigma1();
+    auto sigma2 = ionization_state->sigma2();
+    auto sigma3 = ionization_state->sigma3();
 
     writer.create_group("/ionization");
+    writer.write_view(free_ye, "ionization/free_ye");
     writer.write_view(ybar, "ionization/ybar");
+    writer.write_view(e_ion_corr, "ionization/e_ion_corr");
     writer.write_view(zbars, "ionization/zbar");
-    writer.write_view(ionization_fractions, "ionization/ionization_fractions");
+    writer.write_view(sigma1, "ionization/sigma1");
+    writer.write_view(sigma2, "ionization/sigma2");
+    writer.write_view(sigma3, "ionization/sigma3");
   }
 
   // --- deal with params ---
@@ -639,25 +768,18 @@ void write_output(const MeshState &mesh_state, Mesh &mesh,
   writer.write_string("/metadata/build/optimization", build_info::OPTIMIZATION);
 }
 
-// Generate filename with proper padding
+// The output file name <output_dir>/<basename>_<problem_name>_<tag>.ath, with
+// the basename part left out when it is empty.
 auto generate_filename(const std::string &basename,
                        const std::string &problem_name,
-                       const std::string &output_dir, int i_write,
-                       int max_digits = 4) -> std::string {
+                       const std::string &output_dir, const std::string &tag)
+    -> std::string {
   std::ostringstream oss;
   oss << output_dir << "/";
   if (!basename.empty()) {
     oss << basename << "_";
   }
-  oss << problem_name << "_";
-
-  if (i_write != -1) {
-    oss << std::setfill('0') << std::setw(max_digits) << i_write;
-  } else {
-    oss << "final";
-  }
-
-  oss << ".ath";
+  oss << problem_name << "_" << tag << ".ath";
   return oss.str();
 }
 
@@ -666,25 +788,34 @@ auto generate_filename(const std::string &basename,
  */
 void write_output(const MeshState &mesh_state, Mesh &mesh,
                   const PackageManager *packages,
-                  const PackageManager *split_packages, SlopeLimiter *SL,
-                  ProblemIn *pin, const SimInfo &info, int i_write) {
+                  const PackageManager *split_packages, ProblemIn *pin,
+                  const SimInfo &info, const std::string &tag) {
   Kokkos::Profiling::pushRegion("IO");
   Kokkos::Profiling::pushRegion("HDF5");
   Kokkos::Profiling::pushRegion("Out");
 
-  // Generate filename
-  static constexpr int max_digits = 6;
   const auto &output_dir = pin->param()->get_ref<std::string>("output.dir");
   const auto &basename = pin->param()->get_ref<std::string>("output.basename");
   const auto &problem_name = pin->param()->get_ref<std::string>("problem.name");
-  std::string filename = generate_filename(basename, problem_name, output_dir,
-                                           i_write, max_digits);
+  const std::string filename =
+      generate_filename(basename, problem_name, output_dir, tag);
 
   write_output(mesh_state, mesh, packages, split_packages, pin, filename, info);
 
   Kokkos::Profiling::popRegion();
   Kokkos::Profiling::popRegion();
   Kokkos::Profiling::popRegion();
+}
+
+void write_output(const MeshState &mesh_state, Mesh &mesh,
+                  const PackageManager *packages,
+                  const PackageManager *split_packages, ProblemIn *pin,
+                  const SimInfo &info, const int i_write) {
+  static constexpr int max_digits = 6;
+  std::ostringstream tag;
+  tag << std::setfill('0') << std::setw(max_digits) << i_write;
+  write_output(mesh_state, mesh, packages, split_packages, pin, info,
+               tag.str());
 }
 } // namespace io
 } // namespace athelas

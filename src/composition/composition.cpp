@@ -13,16 +13,8 @@ namespace athelas::atom {
 using basis::NodalBasis;
 
 /**
- * @brief Store the extra "lambda" terms for paczynski eos
- * NOTE:: Lambda contents:
- * 0: N (for ion pressure)
- * 1: ye
- * 2: ybar (mean ionization state)
- * 3: sigma1
- * 4: sigma2
- * 5: sigma3
- * 6: e_ioncorr (ionization corrcetion to internal energy)
- * 7: temperature_guess
+ * @brief Fill the Paczynski EOS lambda from the stored ionization state.
+ * The slots are listed at eos::paczynski_lambda (eos/eos.hpp).
  *
  * TODO(astrobarker): should inputs to this be subviews?
  * Should this exist?
@@ -35,9 +27,9 @@ void paczynski_terms(const StageData &stage_data, const int ix, const int node,
 
   const auto *const comps = stage_data.comps();
   const auto number_density = comps->number_density();
-  const auto ye = comps->ye();
 
   const auto *const ionization_states = stage_data.ionization_state();
+  const auto free_ye = ionization_states->free_ye();
   const auto ybar = ionization_states->ybar();
   const auto e_ion_corr = ionization_states->e_ion_corr();
   const auto sigma1 = ionization_states->sigma1();
@@ -45,7 +37,7 @@ void paczynski_terms(const StageData &stage_data, const int ix, const int node,
   const auto sigma3 = ionization_states->sigma3();
 
   lambda[eos::paczynski_lambda::number_density] = number_density(ix, node);
-  lambda[eos::paczynski_lambda::ye] = ye(ix, node);
+  lambda[eos::paczynski_lambda::free_ye] = free_ye(ix, node);
   lambda[eos::paczynski_lambda::ybar] = ybar(ix, node);
   lambda[eos::paczynski_lambda::sigma1] = sigma1(ix, node);
   lambda[eos::paczynski_lambda::sigma2] = sigma2(ix, node);
@@ -84,32 +76,31 @@ void fill_derived_comps(StageData &stage_data, const Mesh *const mesh) {
   static constexpr int idx_y = 1;
   static constexpr int idx_z = 2;
 
-  static constexpr double inv_m_p = 1.0 / constants::m_p;
   athelas::par_for(
       DEFAULT_LOOP_PATTERN, "Composition :: fill derived", DevExecSpace(), ib.s,
       ib.e, qb.s, qb.e, KOKKOS_LAMBDA(const int i, const int q) {
         double ye_q = 0.0;
         double sum_y = 0.0;
+        double nuclei_per_mass = 0.0;
+        double hydrogen = 0.0;
+        double helium = 0.0;
         for (int e = 0; e < num_species; ++e) {
-          const double Z = species(e);
+          const int Z = species(e);
           const double inv_A = inv_atomic_mass(e);
           const double xk = basis::basis_eval(phi, mass_fractions, i, e, q);
           const double xk_invA = xk * inv_A;
           ye_q += Z * xk_invA;
           sum_y += xk_invA;
+          nuclei_per_mass += element_number_per_mass(xk, inv_A);
           mass_fractions_nodal(i, q, e) = xk;
-
-          if (Z == 1) {
-            bulk(i, q, idx_x) = xk;
-          }
-          if (Z == 2) {
-            bulk(i, q, idx_y) = xk;
-          }
+          accumulate_bulk_hydrogen_helium(Z, xk, hydrogen, helium);
         }
-        number_density(i, q) = sum_y * inv_m_p;
+        number_density(i, q) = nuclei_per_mass;
         ye(i, q) = ye_q;
         abar(i, q) = 1.0 / sum_y;
-        bulk(i, q, idx_z) = 1.0 - (bulk(i, q, idx_x) + bulk(i, q, idx_y));
+        bulk(i, q, idx_x) = hydrogen;
+        bulk(i, q, idx_y) = helium;
+        bulk(i, q, idx_z) = 1.0 - (hydrogen + helium);
       });
 }
 

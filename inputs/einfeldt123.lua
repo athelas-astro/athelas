@@ -18,14 +18,12 @@ config.problem.params = {
 config.basis.nnodes = 3
 config.time.integrator = "EX_SSPRK54"
 
-config.fluid.limiter = {
-  enabled = true,
-  type = "minmod",
-  m_tvb = 5.0,
-  b_tvd = 1.0,
-  tci_opt = true,
-  tci_val = 0.1,
-  characteristic = false,
+config.limiter = {
+  slope = {
+    method = "minmod",
+    troubled_cell = { enabled = true, threshold = 0.1 },
+    minmod = { m_tvb = 5.0 },
+  },
 }
 
 return config

@@ -9,6 +9,8 @@
 
 #pragma once
 
+#include <limits>
+
 #include "geometry/mesh.hpp"
 #include "interface/state.hpp"
 #include "limiters/slope_limiter.hpp"
@@ -70,6 +72,9 @@ struct DataType {
 struct SimInfo {
   double time;
   double dt;
+  // Cap on dt after a rejected step. It relaxes over later steps, so a
+  // restart must keep it to reproduce the run. Infinite when inactive.
+  double dt_cap = std::numeric_limits<double>::infinity();
   int last_cycle;
   int last_out_h5;
   int last_out_hist;
@@ -98,10 +103,17 @@ void write_output(const MeshState &mesh_state, Mesh &mesh,
                   const PackageManager *split_packages, ProblemIn *pin,
                   const std::string &filename, const SimInfo &info);
 
+// Write <dir>/<basename>_<problem>_<tag>.ath, for example tag "final".
 void write_output(const MeshState &mesh_state, Mesh &mesh,
                   const PackageManager *packages,
-                  const PackageManager *split_packages, SlopeLimiter *SL,
-                  ProblemIn *pin, const SimInfo &info, int i_write);
+                  const PackageManager *split_packages, ProblemIn *pin,
+                  const SimInfo &info, const std::string &tag);
+
+// Write the numbered output i_write, zero-padded to six digits.
+void write_output(const MeshState &mesh_state, Mesh &mesh,
+                  const PackageManager *packages,
+                  const PackageManager *split_packages, ProblemIn *pin,
+                  const SimInfo &info, int i_write);
 
 void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
                                  const PackageManager *packages,

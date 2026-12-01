@@ -16,7 +16,7 @@ config.mesh = {
   nx = 256,
   xl = 0.0,
   xr = 1.0,
-  grid_type = "uniform",
+  type = "uniform",
 }
 
 config.physics = {
@@ -54,17 +54,10 @@ config.output = {
   },
 }
 
-config.fluid = {
-  limiter = {
-    enabled = true,
-    type = "minmod",
-    b_tvd = 1.0,
-    m_tvb = 0.0,
-    tci_opt = true,
-    tci_val = 0.25,
-    characteristic = false,
-    gamma_i = 0.9,
-    weno_r = 2.0,
+config.limiter = {
+  slope = {
+    method = "minmod",
+    troubled_cell = { enabled = true, threshold = 0.25 },
   },
 }
 

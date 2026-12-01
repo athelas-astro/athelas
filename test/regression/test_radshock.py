@@ -4,9 +4,10 @@ from regression_test import AthelasRegressionTest
 
 
 class RadShockTest(AthelasRegressionTest):
-  """Test for the radiative shock"""
+  """Radiative shock with the M1-SIPG transport model (see test_radshock_m1.py
+  for the pure M1 model)."""
 
-  def __init__(self, methodName="test_rad_shock", executable_path=None):
+  def __init__(self, methodName="test_radshock", executable_path=None):
     # Get the absolute path to the regression test directory
     regression_dir = os.path.dirname(os.path.abspath(__file__))
 
@@ -59,13 +60,10 @@ class RadShockTest(AthelasRegressionTest):
       compression_factor=2,
     )
 
-  def test_rad_shock(self):
+  def test_radshock(self):
     """Test radiative shock"""
     self.run_code()
     self.assertTrue(self.compare_gold())
-    if self.upgold:
-      print(f"Gold file {self.goldfile} successfully updated!")
-    self.assertTrue(True)
 
 
 def create_test_suite(executable_path=None):

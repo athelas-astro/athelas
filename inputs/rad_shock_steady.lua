@@ -18,7 +18,7 @@ config.mesh = {
   nx = 128,
   xl = -0.03,
   xr = 0.03,
-  grid_type = "uniform",
+  type = "uniform",
 }
 
 config.physics = {
@@ -53,22 +53,14 @@ config.output = {
   },
 }
 
-config.fluid = {
-  limiter = {
-    type = "minmod",
-    tci_opt = false,
-    tci_val = 0.1,
-    characteristic = false,
+config.limiter = {
+  slope = {
+    method = "minmod",
   },
 }
 
 config.radiation = {
   discretization = "explicit",
-  limiter = {
-    tci_opt = false,
-    tci_val = 0.1,
-    characteristic = false,
-  },
 }
 
 config.time = {
@@ -83,10 +75,11 @@ config.eos = {
 }
 
 config.opacity = {
-  type = "powerlaw_rho",
+  type = "powerlaw",
   kP = 422.99,
   kR = 788.03,
-  exp = -1.0,
+  rho_exp = -1.0,
+  t_exp = 0.0,
   floors = {
     type = "constant",
     planck = 0.0,

@@ -9,7 +9,7 @@
 #include "history/history.hpp"
 #include "interface/packages_base.hpp"
 #include "io/io.hpp"
-#include "limiters/slope_limiter_utilities.hpp"
+#include "limiters/limiter_suite.hpp"
 #include "pgen/problem_in.hpp"
 #include "timestepper/operator_split_stepper.hpp"
 #include "timestepper/timestepper.hpp"
@@ -39,10 +39,7 @@ class Driver {
         time_(0.0), dt_(pin_->param()->get<double>("output.dt_init")),
         t_end_(pin->param()->get<double>("time.t_end")), ssprk_(pin.get()),
         mesh_state_(pin.get(), ssprk_.n_stages()),
-        sl_hydro_(initialize_slope_limiter("fluid", &mesh_state_.mesh(),
-                                           pin.get(), {0, 2})),
-        sl_rad_(initialize_slope_limiter("radiation", &mesh_state_.mesh(),
-                                         pin.get(), {3, 4})), // update
+        limiters_(&mesh_state_.mesh(), pin.get()),
         history_(std::make_unique<HistoryOutput>(
             pin->param()->get<std::string>("output.hist_fn"),
             pin->param()->get<std::string>("output.dir"),
@@ -81,6 +78,9 @@ class Driver {
   double dt_;
   double t_end_;
 
+  // Lifetime count of rejected-and-retried steps, reported in the run summary.
+  int n_step_retries_ = 0;
+
   // timesteppers
   TimeStepper ssprk_;
   std::unique_ptr<OperatorSplitStepper> split_stepper_;
@@ -89,9 +89,7 @@ class Driver {
   // core simulation state (owns the mesh)
   MeshState mesh_state_;
 
-  // slope limiters
-  SlopeLimiter sl_hydro_;
-  SlopeLimiter sl_rad_;
+  LimiterSuite limiters_;
 
   // history
   std::unique_ptr<HistoryOutput> history_;

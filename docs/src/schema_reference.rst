@@ -58,6 +58,11 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - —
      - No
      - Prescribed pressure at an outer surface boundary. Defaults to zero.
+   * - ``surface_rarefaction``
+     - bool
+     - ``false``
+     - No
+     - At a surface boundary, move the face at the acoustic rarefaction velocity v + (p - p_surface) / (rho c) instead of the trace velocity. Default: false.
 
 
 ``radiation``
@@ -81,12 +86,56 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - string
      - —
      - No
-     - Outer radiation boundary condition. Options: 'reflecting', 'interior', 'free_streaming', 'periodic'. 'interior' uses the interior-state physical flux, analogous to fluid outflow but not a no-incoming-characteristics condition.
+     - Outer radiation boundary condition. Options: 'reflecting', 'interior', 'free_streaming', 'marshak', 'periodic'. 'interior' uses the interior-state physical flux, analogous to fluid outflow but not a no-incoming-characteristics condition.
    * - ``marshak_incoming_energy_i``
      - number
      - —
      - No
-     - Incoming volumetric radiation energy for an inner Marshak boundary.
+     - Energy density a T^4 of the isotropic bath outside an inner Marshak boundary. The bath sends the incoming partial flux c E / 4 into the domain. The boundary flux sets the incoming M1 characteristic from this condition and keeps the outgoing characteristic of the interior.
+   * - ``marshak_incoming_energy_o``
+     - number
+     - —
+     - No
+     - Energy density a T^4 of the isotropic bath outside an outer Marshak boundary. See marshak_incoming_energy_i.
+
+
+``config.boxcar``
+-----------------
+
+.. list-table::
+   :widths: 10 8 12 20 50
+   :header-rows: 1
+
+   * - Key
+     - Type
+     - Default
+     - Required
+     - Description
+   * - ``delta_m``
+     - double
+     - —
+     - No
+     - Full width of the boxcar window. Must be > 0.
+   * - ``enabled``
+     - bool
+     - ``false``
+     - No
+     - Enable boxcar composition smoothing. Requires physics.composition = true.
+   * - ``method``
+     - string
+     - ``centered``
+     - No
+     - Boxcar algorithm.
+   * - ``passes``
+     - int
+     - ``4``
+     - No
+     - Number of successive boxcar applications. Must be >= 1.
+   * - ``renormalize_totals``
+     - bool
+     - ``false``
+     - No
+     - Rescale each species to restore its pre-smoothing total mass, then renormalize the simplex. Default: false.
 
 
 ``config.composition``
@@ -130,6 +179,25 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - Enable Rosseland optical depth output integrated inward from the outer boundary.
 
 
+``outer_luminosity``
+~~~~~~~~~~~~~~~~~~~~
+
+.. list-table::
+   :widths: 10 8 12 20 50
+   :header-rows: 1
+
+   * - Key
+     - Type
+     - Default
+     - Required
+     - Description
+   * - ``enabled``
+     - bool
+     - ``false``
+     - No
+     - Write the cell-average luminosity of the outermost cell to the history output. Requires physics.radiation = true and mesh.geometry = 'spherical'.
+
+
 ``photosphere``
 ~~~~~~~~~~~~~~~
 
@@ -170,7 +238,12 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - bool
      - ``false``
      - No
-     - Enable shock history tracking using the strongest velocity compression.
+     - Enable shock history tracking: the innermost and the outermost velocity compression at least min_strength.
+   * - ``min_strength``
+     - double
+     - ``0.1``
+     - No
+     - Smallest shock strength the tracker reports: the velocity compression across a face or a cell, in units of the local sound speed. Must be > 0.
 
 
 ``config.engine``
@@ -213,6 +286,16 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - ``false``
      - No
      - Apply engine as operator-split source.
+   * - ``ratio_mass``
+     - double
+     - ``100.0``
+     - No
+     - Factor by which the thermal engine's deposition profile decays across the injection region, so a = ln(ratio_mass) / mend. Must be > 1.
+   * - ``ratio_time``
+     - double
+     - ``100.0``
+     - No
+     - Factor by which the thermal engine's deposition rate decays over the injection window, so c = ln(ratio_time) / tend. Must be > 1.
    * - ``tend``
      - double
      - —
@@ -247,83 +330,16 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - —
      - No
      - Polytropic index n. Required for polytropic EOS.
+   * - ``temperature_floor``
+     - double
+     - ``500.0``
+     - No
+     - Lower end of the Paczynski EOS temperature domain [K]. Must be > 0. Default: 500.
    * - ``type``
      - string
      - —
      - No
      - Equation of state type. Options:. 'ideal', 'paczynski', 'marshak', 'polytropic'.
-
-
-``config.fluid``
-----------------
-
-``limiter``
-~~~~~~~~~~~
-
-.. list-table::
-   :widths: 10 8 12 20 50
-   :header-rows: 1
-
-   * - Key
-     - Type
-     - Default
-     - Required
-     - Description
-   * - ``b_tvd``
-     - double
-     - ``1.0``
-     - No
-     - TVD parameter b. Used with minmod limiter.
-   * - ``characteristic``
-     - bool
-     - ``false``
-     - No
-     - Enable characteristic limiting.
-   * - ``enabled``
-     - bool
-     - ``true``
-     - No
-     - Enable slope limiter for fluid.
-   * - ``gamma_i``
-     - double
-     - —
-     - No
-     - WENO central weight. Required for WENO limiter.
-   * - ``gamma_l``
-     - double
-     - —
-     - No
-     - WENO left weight. Inferred from gamma_i if omitted.
-   * - ``gamma_r``
-     - double
-     - —
-     - No
-     - WENO right weight. Inferred from gamma_i if omitted.
-   * - ``m_tvb``
-     - double
-     - ``0.0``
-     - No
-     - TVB parameter M. Used with minmod limiter.
-   * - ``tci_opt``
-     - bool
-     - ``false``
-     - No
-     - Enable troubled-cell indicator.
-   * - ``tci_val``
-     - double
-     - —
-     - No
-     - Troubled-cell indicator threshold.
-   * - ``type``
-     - string
-     - ``minmod``
-     - No
-     - Limiter type. Options: 'minmod', 'moment', 'weno [experimental]'.
-   * - ``weno_r``
-     - double
-     - ``2.0``
-     - No
-     - WENO smoothness exponent. Must be > 0.
 
 
 ``config.gravity``
@@ -347,7 +363,7 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - bool
      - ``false``
      - No
-     - Experimental. Return to the fluid the gravitational potential energy that the end-of-step limiter moves by relocating interior mesh nodes, as a uniform per-cell specific-energy shift clamped to the EOS internal-energy floor. Cancels the committed-state limiter mesh work exactly, but not the per-stage-limiting or temporal residuals, so some drift remains. Not robust in violent/cold-supersonic regimes; see the gravity docs.
+     - Experimental. Return to the fluid the gravitational potential energy that the end-of-step limiter moves by relocating interior mesh nodes.
    * - ``model``
      - string
      - —
@@ -375,6 +391,11 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - Default
      - Required
      - Description
+   * - ``cfl``
+     - double
+     - ``0.5``
+     - No
+     - Nickel heating CFL coefficient. Limits the heating source to changing the specific internal energy by this fraction per step: dt <= cfl * min(sie / q_heating). Must be > 0.
    * - ``enabled``
      - bool
      - —
@@ -384,7 +405,17 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - string
      - —
      - No
-     - Nickel heating model. Options. 'jeffery' and 'full_trapping'.
+     - Nickel heating model. Options: 'full_trapping' (all decay energy deposited locally) or 'gray_escape' (positrons deposited locally; gamma rays deposited locally with fraction 1 - P_esc from an absorption-only gray opacity).
+   * - ``n_angles``
+     - int
+     - —
+     - No
+     - Number of directions in the gray_escape escape probability: the midpoints of equal bins in theta on [0, pi]. Must be > 0.
+   * - ``n_shells``
+     - int
+     - —
+     - No
+     - Number of radial shells in the gray_escape optical depth. Consecutive elements merge into shells with the volume-weighted kappa_gamma rho. The cost per ray is proportional to n_shells. Default: mesh.nx (one shell per element). Must be in [1, mesh.nx].
    * - ``operator_split``
      - bool
      - ``false``
@@ -414,16 +445,248 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - —
      - No
      - Path to ionization atomic data file.
-   * - ``ncomps``
-     - int
+   * - ``saha_species``
+     - table
      - —
      - No
-     - Number of species for Saha solver.
-   * - ``solver``
-     - string
-     - ``linear``
+     - List of {Z, A} species selectors for the detailed Saha solver. All other atomic species use the More finite-temperature Thomas-Fermi mean-charge model.
+
+
+``config.limiter``
+------------------
+
+``bound``
+~~~~~~~~~
+
+``fluid``
+^^^^^^^^^
+
+.. list-table::
+   :widths: 10 8 12 20 50
+   :header-rows: 1
+
+   * - Key
+     - Type
+     - Default
+     - Required
+     - Description
+   * - ``enabled``
+     - bool
+     - ``true``
      - No
-     - Saha solver mode. Options: 'linear', 'log'.
+     - Enable fluid Zhang-Shu bound enforcement.
+   * - ``specific_internal_energy_margin``
+     - double
+     - ``0.0``
+     - No
+     - Nonnegative margin added to the EOS minimum specific internal energy.
+   * - ``specific_volume_floor``
+     - double
+     - ``1.000000e-30``
+     - No
+     - Minimum specific volume.
+
+
+``radiation``
+^^^^^^^^^^^^^
+
+.. list-table::
+   :widths: 10 8 12 20 50
+   :header-rows: 1
+
+   * - Key
+     - Type
+     - Default
+     - Required
+     - Description
+   * - ``enabled``
+     - bool
+     - ``true``
+     - No
+     - Enable radiation Zhang-Shu bound enforcement when radiation physics is active.
+   * - ``flux_factor_max``
+     - double
+     - ``0.999999``
+     - No
+     - Maximum radiation flux factor. Must be in (0, 1).
+   * - ``specific_energy_floor``
+     - double
+     - ``1.000000e-13``
+     - No
+     - Minimum specific radiation energy.
+
+
+``slope``
+~~~~~~~~~
+
+.. list-table::
+   :widths: 10 8 12 20 50
+   :header-rows: 1
+
+   * - Key
+     - Type
+     - Default
+     - Required
+     - Description
+   * - ``characteristic``
+     - bool
+     - ``false``
+     - No
+     - Limit the active system in characteristic variables.
+   * - ``method``
+     - string
+     - ``minmod``
+     - No
+     - Slope limiter method. Options: 'minmod', 'moment', 'weno' (experimental).
+
+
+``fluid``
+^^^^^^^^^
+
+.. list-table::
+   :widths: 10 8 12 20 50
+   :header-rows: 1
+
+   * - Key
+     - Type
+     - Default
+     - Required
+     - Description
+   * - ``enabled``
+     - bool
+     - ``true``
+     - No
+     - Include the fluid variables in slope limiting.
+
+
+``minmod``
+^^^^^^^^^^
+
+.. list-table::
+   :widths: 10 8 12 20 50
+   :header-rows: 1
+
+   * - Key
+     - Type
+     - Default
+     - Required
+     - Description
+   * - ``b_tvd``
+     - double
+     - ``1.0``
+     - No
+     - Minmod TVD parameter b.
+   * - ``m_tvb``
+     - double
+     - ``0.0``
+     - No
+     - Minmod TVB parameter M.
+
+
+``moment``
+^^^^^^^^^^
+
+.. list-table::
+   :widths: 10 8 12 20 50
+   :header-rows: 1
+
+   * - Key
+     - Type
+     - Default
+     - Required
+     - Description
+   * - ``b_tvd``
+     - double
+     - ``1.0``
+     - No
+     - Moment-limiter TVD parameter b.
+   * - ``m_tvb``
+     - double
+     - ``0.0``
+     - No
+     - Moment-limiter TVB parameter M.
+
+
+``radiation``
+^^^^^^^^^^^^^
+
+.. list-table::
+   :widths: 10 8 12 20 50
+   :header-rows: 1
+
+   * - Key
+     - Type
+     - Default
+     - Required
+     - Description
+   * - ``enabled``
+     - bool
+     - ``true``
+     - No
+     - Include the radiation variables in slope limiting when radiation physics is active.
+
+
+``troubled_cell``
+^^^^^^^^^^^^^^^^^
+
+.. list-table::
+   :widths: 10 8 12 20 50
+   :header-rows: 1
+
+   * - Key
+     - Type
+     - Default
+     - Required
+     - Description
+   * - ``enabled``
+     - bool
+     - ``false``
+     - No
+     - Enable one shared troubled-cell mask for the active slope-limiter system.
+   * - ``method``
+     - string
+     - ``fu_shu``
+     - No
+     - Troubled-cell method. The supported value is 'fu_shu'.
+   * - ``threshold``
+     - double
+     - ``0.05``
+     - No
+     - Fu-Shu troubled-cell threshold.
+
+
+``weno``
+^^^^^^^^
+
+.. list-table::
+   :widths: 10 8 12 20 50
+   :header-rows: 1
+
+   * - Key
+     - Type
+     - Default
+     - Required
+     - Description
+   * - ``exponent``
+     - double
+     - ``2.0``
+     - No
+     - WENO smoothness exponent.
+   * - ``gamma_i``
+     - double
+     - ``0.998``
+     - No
+     - WENO central weight.
+   * - ``gamma_l``
+     - double
+     - ``0.001``
+     - No
+     - WENO left weight.
+   * - ``gamma_r``
+     - double
+     - ``0.001``
+     - No
+     - WENO right weight.
 
 
 ``config.mesh``
@@ -443,16 +706,21 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - —
      - No
      - Domain geometry. Options: 'planar', 'spherical'.
-   * - ``grid_type``
-     - string
-     - —
-     - No
-     - Grid spacing type. Options: 'uniform', 'logarithmic'.
    * - ``nx``
      - double
      - —
      - No
      - Number of grid cells. Must be > 0.
+   * - ``type``
+     - string
+     - —
+     - No
+     - How the domain is subdivided. Options: 'uniform', 'logarithmic', 'tanh'. Orthogonal to variable: any type may be applied to any variable.
+   * - ``variable``
+     - string
+     - ``radius``
+     - No
+     - Which monotone quantity the grid faces are placed in. Options: 'radius', 'mass'. Any value other than 'radius' requires a problem generator that installs a coordinate provider.
    * - ``xl``
      - double
      - —
@@ -463,6 +731,30 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - —
      - No
      - Right boundary of the domain. Must be > xl.
+
+
+``tanh``
+~~~~~~~~
+
+.. list-table::
+   :widths: 10 8 12 20 50
+   :header-rows: 1
+
+   * - Key
+     - Type
+     - Default
+     - Required
+     - Description
+   * - ``inner``
+     - double
+     - ``0.0``
+     - No
+     - Tanh grading strength toward the inner boundary. 0 disables.
+   * - ``outer``
+     - double
+     - ``0.0``
+     - No
+     - Tanh grading strength toward the outer boundary. 0 disables.
 
 
 ``config.opacity``
@@ -477,6 +769,11 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - Default
      - Required
      - Description
+   * - ``base_metallicity``
+     - double
+     - —
+     - No
+     - Tabular opacity only. Largest metallicity of the table lookup -- metals above it are counted as helium.
    * - ``filename``
      - string
      - —
@@ -561,6 +858,11 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - ``0.001``
      - No
      - Rosseland floor value. Used with constant floor model.
+   * - ``smoothing``
+     - double
+     - ``0.01``
+     - No
+     - Width of the smooth blend replacing max(floor, kappa). Set to 0 for the hard max.
    * - ``type``
      - string
      - ``core_envelope``
@@ -582,7 +884,7 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - Description
    * - ``basename``
      - string
-     - ````
+     - ``""``
      - No
      - Optional prefix for HDF5 output filenames; prepended to the problem name.
    * - ``dt_fixed``
@@ -721,85 +1023,21 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - Default
      - Required
      - Description
-   * - ``ap_coefficient``
-     - double
-     - ``0.0``
-     - No
-     - Coefficient C in the AP LLF damping factor 1 / (1 + C tau). C = 0 recovers standard LLF (no damping); C > 0 enables the optical-depth correction. Must be >= 0.
    * - ``discretization``
      - string
      - —
      - No
      - Spatial discretization of the transport term. Options: 'implicit' or 'explicit'.
-
-
-``limiter``
-~~~~~~~~~~~
-
-.. list-table::
-   :widths: 10 8 12 20 50
-   :header-rows: 1
-
-   * - Key
-     - Type
-     - Default
-     - Required
-     - Description
-   * - ``b_tvd``
-     - double
-     - ``1.0``
-     - No
-     - TVD parameter b. Used with minmod limiter.
-   * - ``characteristic``
-     - bool
-     - ``false``
-     - No
-     - Enable characteristic limiting. Currently unsupported for radiation.
-   * - ``enabled``
-     - bool
-     - ``true``
-     - No
-     - Enable slope limiter for radiation.
-   * - ``gamma_i``
-     - double
-     - —
-     - No
-     - WENO central weight. Required for WENO limiter.
-   * - ``gamma_l``
-     - double
-     - —
-     - No
-     - WENO left weight. Inferred from gamma_i if omitted.
-   * - ``gamma_r``
-     - double
-     - —
-     - No
-     - WENO right weight. Inferred from gamma_i if omitted.
-   * - ``m_tvb``
+   * - ``llf_damping_coefficient``
      - double
      - ``0.0``
      - No
-     - TVB parameter M. Used with minmod limiter.
-   * - ``tci_opt``
-     - bool
-     - ``false``
-     - No
-     - Enable troubled-cell indicator.
-   * - ``tci_val``
-     - double
-     - —
-     - No
-     - Troubled-cell indicator threshold.
-   * - ``type``
+     - Coefficient C in the LLF damping factor 1 / (1 + C tau). Implicit transport requires C = 0.
+   * - ``model``
      - string
-     - ``minmod``
+     - ``m1``
      - No
-     - Limiter type. Options: 'minmod', 'moment', 'weno [experimental]'.
-   * - ``weno_r``
-     - double
-     - ``2.0``
-     - No
-     - WENO smoothness exponent. Must be > 0.
+     - Radiation transport model. 'm1' uses the pure M1 operator. 'm1_sipg' (the hybrid M1-SIPG model) requires radiation.discretization = 'implicit'; it fades the M1 nonequilibrium energy flux by the thick weight theta and supplies the diffusion limit with a complete SIPG operator.
 
 
 ``newton``
@@ -814,21 +1052,143 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - Default
      - Required
      - Description
+   * - ``check_jacobian``
+     - bool
+     - ``false``
+     - No
+     - Run and print the finite-difference Jacobian diagnostic. This adds residual evaluations and is not suitable for production runs.
+   * - ``p0_lifetime``
+     - int
+     - ``32``
+     - No
+     - Number of implicit stages that a cell stays P0 after order reduction. A cell flagged again after its flag expires is reduced again.
+   * - ``p0_max_resolves``
+     - int
+     - ``4``
+     - No
+     - Maximum re-solves of one implicit stage with order reduction. 0 disables order reduction.
+   * - ``report_statistics``
+     - bool
+     - ``false``
+     - No
+     - Print inner Newton and outer Picard diagnostics to stderr.
+
+
+``inner``
+^^^^^^^^^
+
+.. list-table::
+   :widths: 10 8 12 20 50
+   :header-rows: 1
+
+   * - Key
+     - Type
+     - Default
+     - Required
+     - Description
+   * - ``armijo``
+     - double
+     - ``1.000000e-04``
+     - No
+     - Armijo sufficient-decrease coefficient for the scaled residual merit. Must be in (0, 0.5).
    * - ``atol``
      - double
      - ``0.0``
      - No
-     - Absolute residual tolerance for the implicit transport Newton iteration. Accepts the solve when the residual norm falls below this value regardless of relative reduction. 0 disables.
+     - Absolute scaled RMS residual tolerance added to inner.rtol.
+   * - ``forcing_factor``
+     - double
+     - ``0.5``
+     - No
+     - Factor that converts the refreshed outer residual into the next inner relative tolerance. The result is limited to [rtol, rtol_max]. Must be in (0, 1).
+   * - ``fraction_to_boundary``
+     - double
+     - ``0.99``
+     - No
+     - Fraction of the distance to a realizability bound (flux factor, energy floor, temperature floor) that one Newton step may cover. Must be in (0, 1).
    * - ``max_iter``
      - int
-     - ``10``
+     - ``16``
      - No
-     - Maximum Newton iterations for implicit transport solve.
-   * - ``tol``
+     - Maximum inner Newton iterations for each outer Picard iteration.
+   * - ``max_line_search``
+     - int
+     - ``18``
+     - No
+     - Maximum Armijo backtracking trials per Newton iteration. Each trial halves the step. Must be in [1, 32].
+   * - ``rtol``
      - double
-     - ``1.000000e-08``
+     - ``1.000000e-06``
      - No
-     - Convergence tolerance for implicit transport Newton iteration.
+     - Minimum relative tolerance for the scaled residual for the inner Newton Raphson.
+   * - ``rtol_max``
+     - double
+     - —
+     - No
+     - Initial and maximum inner relative tolerance. If omitted, it equals rtol and disables adaptive forcing. Must be greater than or equal to rtol and less than 1.
+   * - ``step_tol``
+     - double
+     - ``1.000000e-12``
+     - No
+     - Stagnation limit: the inner solve also stops when the scaled RMS predicted physical correction is below this value. Set it near rounding level.
+
+
+``outer``
+^^^^^^^^^
+
+.. list-table::
+   :widths: 10 8 12 20 50
+   :header-rows: 1
+
+   * - Key
+     - Type
+     - Default
+     - Required
+     - Description
+   * - ``atol``
+     - double
+     - ``0.0``
+     - No
+     - Absolute scaled residual tolerance added to outer.rtol.
+   * - ``max_iter``
+     - int
+     - ``16``
+     - No
+     - Maximum outer Picard iterations.
+   * - ``rtol``
+     - double
+     - ``0.005``
+     - No
+     - Tolerance for the largest scaled full residual.
+
+
+``sipg``
+~~~~~~~~
+
+.. list-table::
+   :widths: 10 8 12 20 50
+   :header-rows: 1
+
+   * - Key
+     - Type
+     - Default
+     - Required
+     - Description
+   * - ``flux_limiter``
+     - bool
+     - —
+     - No
+     - Thick-limit flux limiter: adds the opacity theta \|dE/dr\| / (3 rho E) to kappa_R in the radiation-matter source, so the diffusive flux does not exceed free streaming across an unresolved front. The usual value is true.
+   * - ``penalty``
+     - double
+     - —
+     - No
+     - Penalty constant C_pen in the SIPG interior penalty. Must be > 0. The value 1 gives the exact two-point diffusion stencil at nnodes = 1.
+   * - ``thick_exponent``
+     - int
+     - —
+     - No
+     - Exponent m in the SIPG thick weight theta = tau^m / (1 + tau^m). Must be >= 2. The usual value is 2.
 
 
 ``timestep``
@@ -857,7 +1217,12 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - double
      - —
      - No
-     - Maximum allowed fractional change in radiation energy. Timestep control for implicit transport.
+     - Maximum allowed fractional change in cell-average radiation energy. Timestep control for implicit transport.
+   * - ``max_fractional_change_e_mode``
+     - double
+     - ``0.2``
+     - No
+     - Maximum allowed change in the nonconstant radiation-energy polynomial, normalized by the cell-average energy scale.
 
 
 ``config.time``
@@ -877,11 +1242,31 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - —
      - No
      - Time integration method. E.g. 'IMEX_SSPRK11', 'IMEX_ARK32_ESDIRK'.
+   * - ``max_step_retries``
+     - int
+     - ``6``
+     - No
+     - Maximum number of times a step whose implicit solve fails at any stage is rejected and retried at a smaller dt before the run aborts. 0 disables retries. Must be >= 0.
    * - ``nlim``
      - double
      - ``-1``
      - No
      - Maximum number of cycles. -1 for unlimited.
+   * - ``rejection_cap_factor``
+     - double
+     - ``0.8``
+     - No
+     - After a rejected step at dt_fail, later steps are capped at this fraction of dt_fail. The cap relaxes by rejection_cap_relax per accepted step. Must be in (0, 1]; 1 disables the cap.
+   * - ``rejection_cap_relax``
+     - double
+     - ``1.01``
+     - No
+     - Factor by which the rejection cap on dt grows after each accepted step. Must be >= 1.
+   * - ``step_retry_factor``
+     - double
+     - ``0.5``
+     - No
+     - Factor applied to dt on each step retry. The retry dt is also capped at rejection_cap_factor times the failed dt, so dt shrinks by the smaller of the two factors. Must be in (0, 1).
    * - ``t_end``
      - double
      - —

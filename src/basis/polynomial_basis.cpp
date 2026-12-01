@@ -267,9 +267,9 @@ auto ModalBasis::ortho(const int order, const int ix, const int i_eta,
  **/
 void ModalBasis::initialize_basis(const AthelasArray3D<double> derived,
                                   const Mesh *mesh) {
-  static const int n_eta = nNodes_ + 2;
-  static const int ilo = 1;
-  static const int ihi = mesh->get_ihi();
+  const int n_eta = nNodes_ + 2;
+  const int ilo = 1;
+  const int ihi = mesh->get_ihi();
 
   double eta = 0.5;
   for (int ix = ilo; ix <= ihi; ix++) {
@@ -324,8 +324,8 @@ void ModalBasis::initialize_basis(const AthelasArray3D<double> derived,
 void ModalBasis::check_orthogonality(const AthelasArray3D<double> derived,
                                      const Mesh *mesh) const {
 
-  static const int ilo = 1;
-  static const int ihi = mesh->get_ihi();
+  const int ilo = 1;
+  const int ihi = mesh->get_ihi();
 
   const auto dr = mesh->widths();
   const auto weights = mesh->weights();
@@ -367,8 +367,8 @@ void ModalBasis::check_orthogonality(const AthelasArray3D<double> derived,
  **/
 void ModalBasis::compute_mass_matrix(const AthelasArray3D<double> derived,
                                      const Mesh *mesh) {
-  static const int ilo = 1;
-  static const int ihi = mesh->get_ihi();
+  const int ilo = 1;
+  const int ihi = mesh->get_ihi();
   const int nNodes_ = mesh->n_nodes();
 
   const auto dr = mesh->widths();
@@ -466,7 +466,7 @@ auto ModalBasis::order() const noexcept -> int { return order_; }
 void ModalBasis::project_nodal_to_modal_all_cells(
     AthelasArray3D<double> evolved, AthelasArray3D<double> derived, Mesh *mesh,
     int q, const std::function<double(double, int, int)> &nodal_func) const {
-  static const IndexRange ib(mesh->domain<Domain::Interior>());
+  const IndexRange ib(mesh->domain<Domain::Interior>());
 
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "Basis :: Project modal to nodal (all)",

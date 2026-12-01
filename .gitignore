@@ -65,4 +65,7 @@ matplotlibrc
 *__pycache__
 
 # generated
+src/loop_layout.hpp
+
+# configure-time build info
 generated/

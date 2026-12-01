@@ -1,0 +1,945 @@
+// The implicit radiation operator: the residual, its Jacobian in physical
+// columns, and the frozen SIPG transport coefficients.
+
+#include <cmath>
+
+#include "basic_types.hpp"
+#include "basis/polynomial_basis.hpp"
+#include "bc/boundary_conditions.hpp"
+#include "eos/eos_variant.hpp"
+#include "geometry/mesh.hpp"
+#include "kokkos_abstraction.hpp"
+#include "loop_layout.hpp"
+#include "math/utils.hpp"
+#include "radiation/implicit_moments_package.hpp"
+#include "radiation/implicit_moments_solver.hpp"
+#include "radiation/newton_coordinates.hpp"
+#include "radiation/rad_utilities.hpp"
+#include "radiation/sipg_diffusion.hpp"
+
+namespace athelas::radiation {
+using basis::basis_eval, basis::geometric_weak_eta_derivative;
+
+namespace {
+namespace face_var = detail::face_var;
+namespace newton_var = detail::newton_var;
+namespace state_var = detail::state_var;
+using detail::newton_index;
+
+// The traces on both sides of face i: density, fluid velocity and the
+// volumetric radiation moments.
+struct FaceTraces {
+  double rho_left;
+  double rho_right;
+  double v_left;
+  double v_right;
+  RadState left;
+  RadState right;
+};
+
+KOKKOS_INLINE_FUNCTION
+auto face_traces(const TransportFaceScratch &faces, const int i) -> FaceTraces {
+  const double rho_left = 1.0 / faces.u_f_l(i, face_var::specific_volume);
+  const double rho_right = 1.0 / faces.u_f_r(i, face_var::specific_volume);
+  return {.rho_left = rho_left,
+          .rho_right = rho_right,
+          .v_left = faces.u_f_l(i, face_var::velocity),
+          .v_right = faces.u_f_r(i, face_var::velocity),
+          .left = {.E = faces.u_f_l(i, face_var::rad_energy) * rho_left,
+                   .F = faces.u_f_l(i, face_var::rad_flux) * rho_left},
+          .right = {.E = faces.u_f_r(i, face_var::rad_energy) * rho_right,
+                    .F = faces.u_f_r(i, face_var::rad_flux) * rho_right}};
+}
+
+// Add value to the radiation row (q, var) of a Jacobian block, and to the
+// total row that contains that radiation equation
+KOKKOS_INLINE_FUNCTION
+void add_transport(const AthelasArray3D<double> &matrix, const int blk,
+                   const int q, const int var, const int col,
+                   const double value) {
+  constexpr double inv_c2 = 1.0 / (constants::c_cgs * constants::c_cgs);
+  matrix(blk, newton_index(q, var), col) += value;
+  if (var == newton_var::rad_energy) {
+    matrix(blk, newton_index(q, newton_var::energy), col) += value;
+  } else {
+    matrix(blk, newton_index(q, newton_var::momentum), col) += inv_c2 * value;
+  }
+}
+
+// The data of the radiation-matter sources at the nodes. Copy by value into
+// kernels.
+struct SourceData {
+  AthelasArray3D<double> evolved;
+  int idx_tau = 0;
+  AthelasArray3D<double> eos_lambda;
+  AthelasArray3D<double> bulk; // only with ionization
+  FrozenRadiationPhysics frozen;
+  bool ionization = false;
+  double dt_aii = 0.0;
+
+  // The source inputs at node q of cell i for the given state and
+  // temperature. Fills lambda with the EOS lambda of the node.
+  KOKKOS_INLINE_FUNCTION
+  auto inputs(const int i, const int q, const AthelasArray3D<double> &state,
+              const double temperature, const eos::EOS *eos,
+              const Opacity *opac, double *lambda) const -> RadSourceInputs {
+    double X = 0.0;
+    double Z = 0.0;
+    if (ionization) {
+      X = bulk(i, q + 1, 0);
+      Z = bulk(i, q + 1, 2);
+    }
+
+    for (int k = 0; k < eos::EOS_LAMBDA_SIZE; ++k) {
+      lambda[k] = eos_lambda(i, q + 1, k);
+    }
+
+    return {
+        .rho = 1.0 / evolved(i, q, idx_tau),
+        .e = state(i, q, state_var::total_energy),
+        .v = state(i, q, state_var::velocity),
+        .erad = state(i, q, state_var::rad_energy),
+        .frad = state(i, q, state_var::rad_flux),
+        .etot = 0.0,
+        .m_tot = 0.0,
+        .X = X,
+        .Z = Z,
+        .dt_a_ii = dt_aii,
+        .eos = eos,
+        .opac = opac,
+        .use_temperature_override = true,
+        .temperature_override = temperature,
+        .kappa_planck = frozen.planck(i, q + 1),
+        .kappa_rosseland =
+            frozen.rosseland(i, q + 1) + (frozen.limiter_opacity.extent(0) != 0
+                                              ? frozen.limiter_opacity(i, q + 1)
+                                              : 0.0),
+    };
+  }
+};
+
+auto make_source_data(const StageData &stage, const double dt_aii,
+                      const AthelasArray3D<double> eos_lambda,
+                      const FrozenRadiationPhysics &frozen) -> SourceData {
+  const bool ionization = stage.enabled("ionization");
+  return {.evolved = stage.get_field("evolved"),
+          .idx_tau = stage.var_index("evolved", "specific_volume"),
+          .eos_lambda = eos_lambda,
+          .bulk = ionization ? stage.get_field("bulk_composition")
+                             : AthelasArray3D<double>{},
+          .frozen = frozen,
+          .ionization = ionization,
+          .dt_aii = dt_aii};
+}
+} // namespace
+
+void ImplicitRadiationMomentsPackage::compute_sipg_coefficients(
+    const StageData &stage_data, AthelasArray2D<double> frozen_rosseland) {
+  const auto &mesh = stage_data.mesh();
+  const int nq = mesh.n_nodes();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+
+  const int idx_tau = stage_data.var_index("evolved", "specific_volume");
+  const int idx_rho = stage_data.var_index("derived", "density");
+
+  auto evolved = stage_data.get_field("evolved");
+  auto derived = stage_data.get_field("derived");
+  auto dr = mesh.widths();
+  auto dm_deta = mesh.dm_deta();
+  auto sqrt_gm = mesh.sqrt_gm();
+  auto high_order_nodes = mesh.node_placement_high_order();
+  auto phi = stage_data.basis().phi();
+  auto sipg = sipg_;
+
+  const auto thick_exponent = params_.get<int>("sipg.thick_exponent");
+  const auto penalty = params_.get<double>("sipg.penalty");
+
+  // Per-element weight and per-node conductivity. theta is a single value per
+  // element. It uses the quadrature-weighted harmonic mean of the extinction
+  // over the volume nodes, so one thin node makes the cell thin, as at faces.
+  // D is evaluated per node so the volume term sees the real spatial variation
+  // of the diffusivity. The extinction sigma = kappa_R rho uses the frozen
+  // Rosseland mean (both face traces included), the same one as the sources,
+  // so the coefficients change only with the frozen data.
+  auto quad_weights = mesh.weights();
+  athelas::par_for(
+      DEFAULT_FLAT_LOOP_PATTERN, "ImplicitMoments :: SIPG :: cell coefficients",
+      DevExecSpace(), ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
+        // Store D first; theta is applied once the cell mean is known.
+        // sigma_cell = sum_q w_q / sum_q (w_q / sigma_q).
+        double resistance = 0.0;
+        double total = 0.0;
+        bool transparent = false;
+        for (int q = 0; q < nq; ++q) {
+          const double rho = 1.0 / evolved(i, q, idx_tau);
+          const double sigma = rho * frozen_rosseland(i, q + 1);
+          sipg.k_node(i, q) = diffusion_coefficient(sigma);
+          total += quad_weights(q);
+          if (sigma <= 0.0) {
+            transparent = true;
+          } else {
+            resistance += quad_weights(q) / sigma;
+          }
+        }
+        const double sigma_cell = transparent ? 0.0 : total / resistance;
+        const double tau_cell = resolution_optical_depth(sigma_cell, dr(i), nq);
+        const double theta = thick_weight(tau_cell, thick_exponent);
+        sipg.tau_cell(i) = tau_cell;
+        sipg.theta_cell(i) = theta;
+        for (int q = 0; q < nq; ++q) {
+          sipg.k_node(i, q) *= theta;
+        }
+
+        // Bare diffusivity at the cell's own face traces. theta is applied
+        // later, per face, from the shared theta_f.
+        const double rho_l = derived(i, 0, idx_rho);
+        const double rho_r = derived(i, nq + 1, idx_rho);
+        sipg.d_face(i, 0) =
+            diffusion_coefficient(rho_l * frozen_rosseland(i, 0));
+        sipg.d_face(i, 1) =
+            diffusion_coefficient(rho_r * frozen_rosseland(i, nq + 1));
+
+        // Metric of the cell map (SipgScratch::inv_jacobian). dX/deta is the
+        // interpolant of mu tau. A cell that Mesh::reconstruct_mesh placed by
+        // its fallback (non-monotone high-order placement), or whose face
+        // trace of mu tau is not positive, keeps the affine 1 / dr.
+        Kokkos::Array<double, detail::max_nodes> mu_tau{};
+        double dx_left = 0.0;
+        double dx_right = 0.0;
+        for (int q = 0; q < nq; ++q) {
+          mu_tau[q] = dm_deta(i, q) * evolved(i, q, idx_tau);
+          dx_left += phi(i, 0, q) * mu_tau[q];
+          dx_right += phi(i, nq + 1, q) * mu_tau[q];
+        }
+        const bool mapped =
+            high_order_nodes(i) == 1 && dx_left > 0.0 && dx_right > 0.0;
+        const double affine = 1.0 / dr(i);
+        sipg.inv_jacobian(i, 0) = mapped ? sqrt_gm(i, 0) / dx_left : affine;
+        sipg.inv_jacobian(i, nq + 1) =
+            mapped ? sqrt_gm(i, nq + 1) / dx_right : affine;
+        for (int q = 0; q < nq; ++q) {
+          sipg.inv_jacobian(i, q + 1) =
+              mapped ? sqrt_gm(i, q + 1) / mu_tau[q] : affine;
+        }
+      });
+
+  // Per-face coefficients. The SIPG face branch is switched off at the two
+  // physical boundaries, where the diffusive operator has no second side. The
+  // adjacent cell keeps its SIPG volume term, which is the homogeneous Neumann
+  // closure.
+  //
+  // The hyperbolic blend is handled separately. A physical InteriorFlux face
+  // evaluates the M1 flux from the interior trace alone, so it must fade F_0
+  // by the adjacent cell's own theta_K; otherwise that face transports the
+  // full F_0 while the cell's volume term retains only (1 - theta) of it. At
+  // theta -> 1 the faded boundary flux is G_eq, i.e. zero normal comoving
+  // flux, which is exactly what the retained SIPG volume term already
+  // imposes -- the two branches then agree instead of contradicting.
+  // NB: a thick InteriorFlux face thus insulates diffusion; transmissive TODO.
+  //
+  // Physical incoming-radiation conditions (Marshak, free-streaming) and the
+  // reflecting closure are left alone: fading F_0 there would delete the
+  // physical boundary transport those conditions exist to supply.
+  const auto rad_bcs = bc::radiation_bc_data(bcs_);
+  athelas::par_for(
+      DEFAULT_FLAT_LOOP_PATTERN, "ImplicitMoments :: SIPG :: face coefficients",
+      DevExecSpace(), ib.s, ib.e + 1, KOKKOS_LAMBDA(const int i) {
+        if (i == ib.s || i == ib.e + 1) {
+          const bool inner = (i == ib.s);
+          const auto bc_type = inner ? rad_bcs[0].type : rad_bcs[1].type;
+          const int adjacent = inner ? ib.s : ib.e;
+          const bool interior_flux = bc_type == bc::BcType::InteriorFlux;
+          sipg.theta_blend(i) = interior_flux ? sipg.theta_cell(adjacent) : 0.0;
+          sipg.wk_l(i) = 0.0;
+          sipg.wk_r(i) = 0.0;
+          sipg.eta(i) = 0.0;
+          return;
+        }
+
+        const double h_l = dr(i - 1);
+        const double h_r = dr(i);
+
+        // A single face value used by both sides.
+        // Blend the two optical depths and then evaluate theta once,
+        // rather than combining the two thetas: theta saturates at 1 well
+        // before tau does, so combining the saturated values loses the
+        // information about which side is thinner.
+        // The harmonic mean is at most 2 min(tau_L, tau_R): the thinner side
+        // controls, so one thin neighbor turns on the M1 branch.
+        const double tau_f =
+            math::utils::harmonic_mean(sipg.tau_cell(i - 1), sipg.tau_cell(i));
+        const double theta_f = thick_weight(tau_f, thick_exponent);
+
+        // Interior faces blend with the same shared weight the SIPG face
+        // coefficients use, so the two branches switch over together.
+        sipg.theta_blend(i) = theta_f;
+
+        // Weight the face conductivities by the shared theta_f
+        const double k_l = theta_f * sipg.d_face(i - 1, 1);
+        const double k_r = theta_f * sipg.d_face(i, 0);
+
+        const auto weights = resistance_weights(k_l, h_l, k_r, h_r);
+        sipg.wk_l(i) = weights.left * k_l;
+        sipg.wk_r(i) = weights.right * k_r;
+
+        const double conductance = face_conductance_series(k_l, h_l, k_r, h_r);
+        sipg.eta(i) = penalty_coefficient(conductance, penalty, nq);
+      });
+}
+
+void ImplicitRadiationMomentsPackage::evaluate_residual(
+    AthelasArray2D<double> out, AthelasArray3D<double> state,
+    AthelasArray3D<double> predictor, const StageData &stage_data,
+    const double dt_aii, AthelasArray2D<double> temperature,
+    FrozenRadiationPhysics frozen) {
+  constexpr double c2 = constants::c_cgs * constants::c_cgs;
+  constexpr double inv_c2 = 1.0 / c2;
+  const auto &mesh = stage_data.mesh();
+  const auto &basis = stage_data.basis();
+  const int nq = mesh.n_nodes();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+
+  const int idx_tau = stage_data.var_index("evolved", "specific_volume");
+  const int idx_vstar = stage_data.var_index("interface", "interface_velocity");
+
+  // The predictor is in evolved-field columns.
+  const auto indices = detail::state_indices(stage_data);
+
+  auto evolved = stage_data.get_field("evolved");
+  auto interface = stage_data.get_field<AthelasArray2D<double>>("interface");
+  const auto &eos = stage_data.eos();
+  const auto &opac = stage_data.opac();
+  const bool spherical = spherical_;
+  const bool hybrid = hybrid_;
+
+  const auto sources =
+      make_source_data(stage_data, dt_aii, scratch_.eos_lambda, frozen);
+  auto faces = faces_;
+  auto sipg = sipg_;
+
+  auto phi = basis.phi();
+  auto dphi = basis.dphi();
+  auto mkk = basis.mass_matrix();
+  auto dr = mesh.widths();
+  auto weights = mesh.weights();
+  auto node_velocity = scratch_.node_velocity;
+  auto sqrt_gm = mesh.sqrt_gm();
+  const auto rad_bcs = bc::radiation_bc_data(bcs_);
+
+  // Refresh halo cells so face states have valid stencil data.
+  bc::ghost_fill(state, stage_data, bcs_);
+
+  // Face traces: u_f_l is the state at the right edge of cell i - 1, u_f_r at
+  // the left edge of cell i.
+  athelas::par_for(
+      DEFAULT_FLAT_LOOP_PATTERN, "ImplicitMoments :: residual :: faces",
+      DevExecSpace(), ib.s, ib.e + 1, KOKKOS_LAMBDA(const int i) {
+        constexpr Kokkos::Array<int, face_var::nvars> column = {
+            state_var::specific_volume, state_var::rad_energy,
+            state_var::rad_flux, state_var::velocity};
+        for (int k = 0; k < face_var::nvars; ++k) {
+          faces.u_f_l(i, k) =
+              basis_eval<Interface::Right>(phi, state, i - 1, column[k]);
+          faces.u_f_r(i, k) =
+              basis_eval<Interface::Left>(phi, state, i, column[k]);
+        }
+      });
+
+  // SIPG face traces of the volumetric radiation energy and of its physical
+  // gradient dE/dr.
+  //
+  // Building E node-by-node as U * rho and then interpolating makes the
+  // constant-state null property exact: for uniform volumetric E the trace is
+  // E0 * sum_j phi_j = E0 on both side and the gradient
+  // is E0 * sum_j dphi_j = 0. The interpolated-density form has
+  // neither identity.
+  if (hybrid) {
+    athelas::par_for(
+        DEFAULT_FLAT_LOOP_PATTERN, "ImplicitMoments :: SIPG :: face traces",
+        DevExecSpace(), ib.s, ib.e + 1, KOKKOS_LAMBDA(const int i) {
+          if (i == ib.s || i == ib.e + 1) {
+            sipg.jump(i) = 0.0;
+            sipg.avg(i) = 0.0;
+            return;
+          }
+
+          double e_left = 0.0;
+          double grad_left = 0.0;
+          for (int j = 0; j < nq; ++j) {
+            const double e_vol = state(i - 1, j, state_var::rad_energy) /
+                                 evolved(i - 1, j, idx_tau);
+            e_left += phi(i - 1, nq + 1, j) * e_vol;
+            grad_left += dphi(i - 1, nq + 1, j) * e_vol;
+          }
+          grad_left *= sipg.inv_jacobian(i - 1, nq + 1);
+
+          double e_right = 0.0;
+          double grad_right = 0.0;
+          for (int j = 0; j < nq; ++j) {
+            const double e_vol =
+                state(i, j, state_var::rad_energy) / evolved(i, j, idx_tau);
+            e_right += phi(i, 0, j) * e_vol;
+            grad_right += dphi(i, 0, j) * e_vol;
+          }
+          grad_right *= sipg.inv_jacobian(i, 0);
+
+          sipg.jump(i) = e_left - e_right;
+          sipg.avg(i) = sipg.wk_l(i) * grad_left + sipg.wk_r(i) * grad_right;
+        });
+  }
+
+  // Numerical flux at every face.
+  athelas::par_for(
+      DEFAULT_FLAT_LOOP_PATTERN, "ImplicitMoments :: residual :: flux_num",
+      DevExecSpace(), ib.s, ib.e + 1, KOKKOS_LAMBDA(const int i) {
+        const auto face = face_traces(faces, i);
+        const double vstar = interface(i, idx_vstar);
+
+        const auto flux = numerical_flux_rad_with_boundary(
+            i, ib.s, ib.e + 1, rad_bcs, face.left, face.right, vstar);
+        faces.flux_num(i, 0) = flux.e;
+        faces.flux_num(i, 1) = flux.f;
+
+        // The hybrid operator replaces the energy flux where the face weight
+        // is positive. A physical face uses the one-sided flux of its
+        // interior trace.
+        const double theta = hybrid ? sipg.theta_blend(i) : 0.0;
+        if (!(theta > 0.0)) {
+          return;
+        }
+        if (i == ib.s) {
+          faces.flux_num(i, 0) = hybrid_boundary_energy_flux(
+              face.right, face.v_right, vstar, theta);
+        } else if (i == ib.e + 1) {
+          faces.flux_num(i, 0) =
+              hybrid_boundary_energy_flux(face.left, face.v_left, vstar, theta);
+        } else {
+          faces.flux_num(i, 0) = hybrid_face_energy_flux(
+              face.left, face.right, face.v_left, face.v_right, vstar, theta);
+        }
+      });
+
+  // Assemble the residual, out = -R = -(M (U - U*) - dt_aii (T + S)).
+  athelas::par_for(
+      DEFAULT_LOOP_PATTERN, "ImplicitMoments :: residual :: assemble",
+      DevExecSpace(), ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
+        const int blk = i - ib.s;
+
+        // Physical gradient of the volumetric radiation energy at the volume
+        // nodes, for the SIPG volume term.
+        Kokkos::Array<double, detail::max_nodes> dEdr{};
+        if (hybrid) {
+          for (int p = 0; p < nq; ++p) {
+            double sum = 0.0;
+            for (int j = 0; j < nq; ++j) {
+              sum += dphi(i, p + 1, j) * state(i, j, state_var::rad_energy) /
+                     evolved(i, j, idx_tau);
+            }
+            dEdr[p] = sipg.inv_jacobian(i, p + 1) * sum;
+          }
+        }
+
+        for (int q = 0; q < nq; ++q) {
+          // Surface contribution.
+          double rhs_e = -(faces.flux_num(i + 1, 0) * phi(i, nq + 1, q) *
+                               sqrt_gm(i, nq + 1) -
+                           faces.flux_num(i, 0) * phi(i, 0, q) * sqrt_gm(i, 0));
+          double rhs_f = -(faces.flux_num(i + 1, 1) * phi(i, nq + 1, q) *
+                               sqrt_gm(i, nq + 1) -
+                           faces.flux_num(i, 1) * phi(i, 0, q) * sqrt_gm(i, 0));
+
+          // Volume contribution. The mesh velocity at node p is the node
+          // velocity of the stage (refresh_frame_velocity).
+          for (int p = 0; p < nq; ++p) {
+            const double vstar = node_velocity(i, p);
+            const double rho = 1.0 / evolved(i, p, idx_tau);
+            const double e_rad = state(i, p, state_var::rad_energy) * rho;
+            const double f_rad = state(i, p, state_var::rad_flux) * rho;
+            const double p_rad = compute_closure(e_rad, f_rad);
+            auto [flux_e, flux_f] = flux_rad(e_rad, f_rad, p_rad, vstar);
+            // Fade the nonequilibrium content of the energy flux, keeping the
+            // equilibrium ALE transport G_eq = (v - w) E + P v intact.
+            // Evaluate the blended flux directly to avoid cancellation when
+            // theta rounds to one.
+            if (hybrid) {
+              const double theta_k = sipg.theta_cell(i);
+              if (theta_k > 0.0) {
+                const double v = state(i, p, state_var::velocity);
+                flux_e =
+                    equilibrium_flux_rad(e_rad, p_rad, v, vstar) +
+                    (1.0 - theta_k) * comoving_flux_f0(e_rad, f_rad, p_rad, v);
+              }
+            }
+            const double w_dphi_sqrtgm =
+                weights(p) * dphi(i, p + 1, q) * sqrt_gm(i, p + 1);
+            rhs_e += w_dphi_sqrtgm * flux_e;
+            rhs_f += w_dphi_sqrtgm * flux_f;
+          }
+
+          // Unlike for hydro, the geometric source is included here and not
+          // in a separate package.
+          if (spherical) {
+            const double rho = 1.0 / evolved(i, q, idx_tau);
+            const double e_rad = state(i, q, state_var::rad_energy) * rho;
+            const double f_rad = state(i, q, state_var::rad_flux) * rho;
+            const double geom_source = geometric_weak_eta_derivative(
+                phi, dphi, sqrt_gm, weights, i, q, nq);
+            rhs_f += c2 * p_rad_perp(e_rad, f_rad) * geom_source;
+          }
+
+          // SIPG diffusion, -a_h(E, phi_q). Four terms for p > 0. At
+          // p = 0 the basis is constant, dphi vanishes identically, and only
+          // the penalty survives giving the two-point stencil.
+          //
+          // Face convention: face f separates cell f-1 (L) and cell f (R),
+          // with [[X]] = X^L - X^R. Cell i is the L side of its right face and
+          // the R side of its left face, so the consistency and penalty terms
+          // (which carry [[phi_q]]) flip sign between the two faces while the
+          // symmetry term (which carries [[E]]) does not.
+          if (hybrid) {
+            rhs_e += sipg_residual_volume_term(i, q, nq, weights, sqrt_gm,
+                                               sipg.k_node, dphi, dEdr);
+
+            // Right face: cell i is the L side.
+            rhs_e += sipg_residual_face_term<Interface::Right>(
+                sipg.avg(i + 1), sipg.jump(i + 1), sipg.wk_l(i + 1),
+                sipg.eta(i + 1), phi(i, nq + 1, q), dphi(i, nq + 1, q),
+                sipg.inv_jacobian(i, nq + 1), sqrt_gm(i, nq + 1));
+
+            // Left face: cell i is the R side.
+            rhs_e += sipg_residual_face_term<Interface::Left>(
+                sipg.avg(i), sipg.jump(i), sipg.wk_r(i), sipg.eta(i),
+                phi(i, 0, q), dphi(i, 0, q), sipg.inv_jacobian(i, 0),
+                sqrt_gm(i, 0));
+          }
+
+          eos::EOSLambda lambda;
+          const RadHydroSources src(sources.inputs(i, q, state,
+                                                   temperature(i, q), &eos,
+                                                   &opac, lambda.ptr()),
+                                    lambda.ptr());
+          const int row_er = newton_index(q, newton_var::rad_energy);
+          const int row_fr = newton_index(q, newton_var::rad_flux);
+          const int row_momentum = newton_index(q, newton_var::momentum);
+          const int row_energy = newton_index(q, newton_var::energy);
+
+          // U - U*
+          const auto change = [&](const int var) -> double {
+            return state(i, q, var) - predictor(i, q, indices[var]);
+          };
+
+          const double m = mkk(i, q);
+          out(blk, row_er) = -(m * change(state_var::rad_energy) -
+                               dt_aii * rhs_e - dt_aii * m * src.s_er);
+
+          // The flux moment always evolves under its own unblended M1
+          // equation, with the full central pressure divergence retained. That
+          // is what makes stiff relaxation deliver F -> F_drift - D grad E
+          out(blk, row_fr) = -(m * change(state_var::rad_flux) -
+                               dt_aii * rhs_f - dt_aii * m * src.s_fr);
+
+          // Total-momentum row
+          // Because s_fr = -c^2 s_v, the stiff exchange cancels.
+          out(blk, row_momentum) =
+              -(m * change(state_var::velocity) +
+                (m * inv_c2) * change(state_var::rad_flux) -
+                (dt_aii * inv_c2) * rhs_f);
+
+          // Total-energy row
+          // Because s_er = -s_eg, the stiff exchange cancels.
+          out(blk, row_energy) =
+              -(m * change(state_var::total_energy) +
+                m * change(state_var::rad_energy) - dt_aii * rhs_e);
+        }
+      });
+}
+
+void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
+    const StageData &stage_data, const double dt_aii,
+    FrozenRadiationPhysics frozen) {
+  using math::utils::sgn;
+  using newton_var::rad_energy, newton_var::rad_flux, newton_var::momentum,
+      newton_var::energy;
+
+  constexpr double c = constants::c_cgs;
+  constexpr double c2 = c * c;
+  constexpr double inv_c2 = 1.0 / c2;
+
+  const auto &mesh = stage_data.mesh();
+  const auto &basis = stage_data.basis();
+
+  const int nq = mesh.n_nodes();
+  const int blocks = mesh.n_elements();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+
+  auto evolved = stage_data.get_field("evolved");
+  auto interface = stage_data.get_field<AthelasArray2D<double>>("interface");
+  const int idx_tau = stage_data.var_index("evolved", "specific_volume");
+  const int idx_vstar = stage_data.var_index("interface", "interface_velocity");
+
+  const auto &eos = stage_data.eos();
+  const auto &opac = stage_data.opac();
+
+  auto phi = basis.phi();
+  auto dphi = basis.dphi();
+  auto mkk = basis.mass_matrix();
+  auto dr = mesh.widths();
+  auto weights = mesh.weights();
+  auto node_velocity = scratch_.node_velocity;
+  auto sqrt_gm = mesh.sqrt_gm();
+
+  const auto sources =
+      make_source_data(stage_data, dt_aii, scratch_.eos_lambda, frozen);
+  const bool ionization = sources.ionization;
+
+  const auto work = frozen.state;
+  const auto temperature = frozen.temperature;
+
+  // With ionization the inner residual includes the Saha response, so the
+  // temperature derivative uses the cv of the last Saha solve.
+  auto coupled_cv = scratch_.coupled_cv;
+  auto coupled_cv_temperature = scratch_.coupled_cv_temperature;
+
+  auto faces = faces_;
+  auto sipg = sipg_;
+  const bool spherical = spherical_;
+  const bool hybrid = hybrid_;
+
+  auto diag = views_.diag;
+  auto upper = views_.upper;
+  auto lower = views_.lower;
+
+  const auto rad_bcs = bc::radiation_bc_data(bcs_);
+
+  // --- Face Jacobians ---
+  // TODO(astrobarker): We may want to support other Riemann solvers..
+  athelas::par_for(
+      DEFAULT_FLAT_LOOP_PATTERN, "ImplicitMoments :: Newton :: Face Jacobians",
+      DevExecSpace(), ib.s, ib.e + 1, KOKKOS_LAMBDA(const int i) {
+        const int f = i - ib.s;
+        const auto face = face_traces(faces, i);
+        const double rho_L = face.rho_left;
+        const double rho_R = face.rho_right;
+        const double vstar = interface(i, idx_vstar);
+
+        const auto llf_jacobian =
+            numerical_flux_llf_rad_jacobian(face.left, face.right, vstar);
+
+        for (int v = rad_energy; v <= rad_flux; ++v) {
+          for (int w = rad_energy; w <= rad_flux; ++w) {
+            faces.A_left(f, v, w) = llf_jacobian.left[v][w] * rho_L;
+            faces.A_right(f, v, w) = llf_jacobian.right[v][w] * rho_R;
+          }
+          faces.A_left(f, v, momentum) = 0.0;
+          faces.A_right(f, v, momentum) = 0.0;
+        }
+
+        if (hybrid && i != ib.s && i != ib.e + 1) {
+          const double theta_f = sipg.theta_blend(i);
+          if (theta_f > 0.0) {
+            // Replace the energy row by the hybrid flux derivative.
+            const auto energy = hybrid_face_energy_flux_jacobian(
+                face.left, face.right, face.v_left, face.v_right, vstar,
+                theta_f);
+            faces.A_left(f, rad_energy, rad_energy) = energy.left.d_E * rho_L;
+            faces.A_left(f, rad_energy, rad_flux) = energy.left.d_F * rho_L;
+            faces.A_left(f, rad_energy, momentum) = energy.left.d_v;
+            faces.A_right(f, rad_energy, rad_energy) = energy.right.d_E * rho_R;
+            faces.A_right(f, rad_energy, rad_flux) = energy.right.d_F * rho_R;
+            faces.A_right(f, rad_energy, momentum) = energy.right.d_v;
+          }
+        }
+      });
+
+  // --- Volume, source and face-coupling Jacobian ---
+  athelas::par_for(
+      DEFAULT_LOOP_PATTERN, "ImplicitMoments :: Newton :: Assemble solver_mat",
+      DevExecSpace(), ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
+        const int blk = i - ib.s;
+
+        // Mass matrix and sources.
+        for (int q = 0; q < nq; ++q) {
+          const double m = mkk(i, q);
+          for (int v = 0; v < newton_var::nvars; ++v) {
+            const int row = newton_index(q, v);
+            diag(blk, row, row) += m;
+          }
+
+          // Total-energy and total-momentum rows.
+          diag(blk, newton_index(q, energy), newton_index(q, rad_energy)) += m;
+          diag(blk, newton_index(q, momentum), newton_index(q, rad_flux)) +=
+              m * inv_c2;
+
+          eos::EOSLambda lambda;
+          auto src_in = sources.inputs(i, q, work, temperature(i, q), &eos,
+                                       &opac, lambda.ptr());
+          src_in.cv = ionization && coupled_cv_temperature(i, q + 1) > 0.0
+                          ? coupled_cv(i, q + 1)
+                          : 0.0;
+          const RadHydroSourceDerivatives src_d(src_in, lambda.ptr());
+
+          const int row_er = newton_index(q, rad_energy);
+          const int row_fr = newton_index(q, rad_flux);
+          const int row_v = newton_index(q, momentum);
+          const int col_er = newton_index(q, rad_energy);
+          const int col_fr = newton_index(q, rad_flux);
+          const int col_v = newton_index(q, momentum);
+          const int col_eg = newton_index(q, energy);
+
+          // Physical columns (Er, Fr, v, Eg): the velocity column is at
+          // fixed specific total fluid energy, as the source derivatives are.
+          // The total rows carry no exchange terms.
+          diag(blk, row_er, col_er) += dt_aii * m * src_d.dseder;
+          diag(blk, row_er, col_fr) += dt_aii * m * src_d.dsedfr;
+          diag(blk, row_er, col_v) += dt_aii * m * src_d.dsedv;
+          diag(blk, row_er, col_eg) += dt_aii * m * src_d.dsedeg;
+
+          diag(blk, row_fr, col_er) += dt_aii * m * c2 * src_d.dsvder;
+          diag(blk, row_fr, col_fr) += dt_aii * m * c2 * src_d.dsvdfr;
+          diag(blk, row_fr, col_v) += dt_aii * m * c2 * src_d.dsvdv;
+          diag(blk, row_fr, col_eg) += dt_aii * m * c2 * src_d.dsvdeg;
+
+          if (spherical) {
+            const double rho = 1.0 / evolved(i, q, idx_tau);
+            const double e_rad = work(i, q, state_var::rad_energy) * rho;
+            const double f_rad = work(i, q, state_var::rad_flux) * rho;
+            const auto p_perp = p_rad_perp_with_derivatives(e_rad, f_rad);
+            const double geom_source = geometric_weak_eta_derivative(
+                phi, dphi, sqrt_gm, weights, i, q, nq);
+            diag(blk, row_fr, col_er) -=
+                dt_aii * c2 * geom_source * rho * p_perp.d_pressure_dE;
+            diag(blk, row_fr, col_fr) -=
+                dt_aii * c2 * geom_source * rho * p_perp.d_pressure_dF;
+            diag(blk, row_v, col_er) -=
+                dt_aii * geom_source * rho * p_perp.d_pressure_dE;
+            diag(blk, row_v, col_fr) -=
+                dt_aii * geom_source * rho * p_perp.d_pressure_dF;
+          }
+        }
+
+        // Volume transport. The mesh velocity at node p is the frozen node
+        // velocity, as in the residual.
+        const double theta_k = hybrid ? sipg.theta_cell(i) : 0.0;
+        for (int q = 0; q < nq; ++q) {
+          for (int p = 0; p < nq; ++p) {
+            const double vstar = node_velocity(i, p);
+            const double rhop = 1.0 / evolved(i, p, idx_tau);
+            const double er = work(i, p, state_var::rad_energy);
+            const double fr = work(i, p, state_var::rad_flux);
+            const double f = closure_flux_factor(er, fr);
+            const double chi = eddington_factor(f);
+            const double sp2 = c2 * chi;
+            const double chi_prime = closure_chi_prime(er, fr);
+            const double sgn_f = sgn(fr);
+            const auto energy_flux = hybrid_energy_flux_jacobian(
+                er * rhop, fr * rhop, work(i, p, state_var::velocity), vstar,
+                theta_k);
+
+            // d(flux_e, flux_f) / d(E, F) at node p: the blended energy flux
+            // and the M1 flux of the flux moment.
+            const double jacobian[2][2] = {
+                {energy_flux.d_E, energy_flux.d_F},
+                {sp2 - c2 * f * chi_prime, c * chi_prime * sgn_f - vstar}};
+
+            for (int v = rad_energy; v <= rad_flux; ++v) {
+              for (int w = rad_energy; w <= rad_flux; ++w) {
+                const double volume = dt_aii * dphi(i, p + 1, q) * weights(p) *
+                                      sqrt_gm(i, p + 1) * jacobian[v][w] * rhop;
+                add_transport(diag, blk, q, v, newton_index(p, w), -volume);
+              }
+            }
+
+            if (theta_k > 0.0) {
+              const double velocity_derivative =
+                  dt_aii * dphi(i, p + 1, q) * weights(p) * sqrt_gm(i, p + 1) *
+                  energy_flux.d_v;
+              add_transport(diag, blk, q, rad_energy, newton_index(p, momentum),
+                            -velocity_derivative);
+            }
+          }
+        }
+
+        // Face coupling. The surface term of rhs is
+        //   -(F_hat(i + 1) phi_q(right) g_R - F_hat(i) phi_q(left) g_L),
+        // and R = M (U - U*) - dt a_ii (rhs + S). Thus the right face enters
+        // the Jacobian with +dt a_ii and the left face with -dt a_ii. The face
+        // flux depends on the traces of both cells at that face: the trace of
+        // this cell goes into diag, and the trace of the neighbor goes into
+        // upper (right face) or lower (left face).
+        //
+        // The terms of interior face `face`. node and nbr_node are the trace
+        // nodes (0 or nq + 1) of this cell and of the neighbor nbr at that
+        // face. A_self and A_nbr are the flux derivatives for the side of the
+        // face that this cell and the neighbor occupy. The neighbor terms go
+        // into block nbr_blk of nbr_matrix. sign is +1 for the right face and
+        // -1 for the left face.
+        const auto face_rows =
+            [&](const int face, const int node, const double sign,
+                const AthelasArray3D<double> &A_self,
+                const AthelasArray3D<double> &A_nbr, const int nbr,
+                const int nbr_node, const AthelasArray3D<double> &nbr_matrix,
+                const int nbr_blk) -> void {
+          const int f = face - ib.s;
+          const double g = sqrt_gm(i, node);
+          for (int q = 0; q < nq; ++q) {
+            const double scale = sign * dt_aii * phi(i, node, q) * g;
+            for (int p = 0; p < nq; ++p) {
+              const double ell_p = phi(i, node, p);
+              const double ell_p_nbr = phi(nbr, nbr_node, p);
+              for (int v = rad_energy; v <= rad_flux; ++v) {
+                for (int w = rad_energy; w <= momentum; ++w) {
+                  const int col = newton_index(p, w);
+                  add_transport(diag, blk, q, v, col,
+                                scale * A_self(f, v, w) * ell_p);
+                  add_transport(nbr_matrix, nbr_blk, q, v, col,
+                                scale * A_nbr(f, v, w) * ell_p_nbr);
+                }
+              }
+            }
+          }
+        };
+
+        // The right face: this cell is its left state.
+        if (i < ib.e) {
+          face_rows(i + 1, nq + 1, 1.0, faces.A_left, faces.A_right, i + 1, 0,
+                    upper, blk);
+        }
+
+        // The left face: this cell is its right state.
+        if (i > ib.s) {
+          face_rows(i, 0, -1.0, faces.A_right, faces.A_left, i - 1, nq + 1,
+                    lower, blk - 1);
+        }
+
+        // SIPG diffusion of the radiation energy.
+        if (hybrid) {
+          const double gL = sqrt_gm(i, 0);
+          const double gR = sqrt_gm(i, nq + 1);
+          // 1 / (dr/deta) of this cell at its faces.
+          const double ij_left = sipg.inv_jacobian(i, 0);
+          const double ij_right = sipg.inv_jacobian(i, nq + 1);
+          for (int q = 0; q < nq; ++q) {
+            for (int j = 0; j < nq; ++j) {
+              const int col = newton_index(j, rad_energy);
+              const double rho_j = 1.0 / evolved(i, j, idx_tau);
+              const double volume = sipg_volume_bilinear_entry(
+                  i, q, j, nq, sipg.inv_jacobian, weights, sqrt_gm, sipg.k_node,
+                  dphi);
+              add_transport(diag, blk, q, rad_energy, col,
+                            dt_aii * rho_j * volume);
+              if (i < ib.e) {
+                const int f = i + 1;
+                const double wkl = sipg.wk_l(f);
+                const double wkr = sipg.wk_r(f);
+                const double eta = sipg.eta(f);
+                const double ij_nbr = sipg.inv_jacobian(i + 1, 0);
+                const double rho_j_nbr = 1.0 / evolved(i + 1, j, idx_tau);
+                const double right_self =
+                    sipg_face_bilinear_entry<Interface::Right,
+                                             Interface::Right>(
+                        phi(i, nq + 1, q), dphi(i, nq + 1, q), ij_right, wkl,
+                        phi(i, nq + 1, j), dphi(i, nq + 1, j), ij_right, wkl,
+                        eta, gR);
+                add_transport(diag, blk, q, rad_energy, col,
+                              dt_aii * rho_j * right_self);
+                const double right_neighbor =
+                    sipg_face_bilinear_entry<Interface::Right, Interface::Left>(
+                        phi(i, nq + 1, q), dphi(i, nq + 1, q), ij_right, wkl,
+                        phi(i + 1, 0, j), dphi(i + 1, 0, j), ij_nbr, wkr, eta,
+                        gR);
+                add_transport(upper, blk, q, rad_energy, col,
+                              dt_aii * rho_j_nbr * right_neighbor);
+              }
+              if (i > ib.s) {
+                const int f = i;
+                const double wkl = sipg.wk_l(f);
+                const double wkr = sipg.wk_r(f);
+                const double eta = sipg.eta(f);
+                const double ij_nbr = sipg.inv_jacobian(i - 1, nq + 1);
+                const double rho_j_nbr = 1.0 / evolved(i - 1, j, idx_tau);
+                const double left_self =
+                    sipg_face_bilinear_entry<Interface::Left, Interface::Left>(
+                        phi(i, 0, q), dphi(i, 0, q), ij_left, wkr, phi(i, 0, j),
+                        dphi(i, 0, j), ij_left, wkr, eta, gL);
+                add_transport(diag, blk, q, rad_energy, col,
+                              dt_aii * rho_j * left_self);
+                const double left_neighbor =
+                    sipg_face_bilinear_entry<Interface::Left, Interface::Right>(
+                        phi(i, 0, q), dphi(i, 0, q), ij_left, wkr,
+                        phi(i - 1, nq + 1, j), dphi(i - 1, nq + 1, j), ij_nbr,
+                        wkl, eta, gL);
+                add_transport(lower, blk - 1, q, rad_energy, col,
+                              dt_aii * rho_j_nbr * left_neighbor);
+              }
+            }
+          }
+        }
+      });
+
+  // --- Physical boundary rows ---
+  // One thread: the two boundary cells add their one-sided face terms.
+  athelas::par_for(
+      DEFAULT_LOOP_PATTERN,
+      "ImplicitMoments :: Newton :: Assemble solver_mat :: boundaries",
+      DevExecSpace(), 0, 0, KOKKOS_LAMBDA(const int) {
+        // Energy-row derivative of the faded one-sided boundary flux,
+        // G_eq + (1 - theta) F_0, in the specific variables.
+        const auto blended_energy_row =
+            [](const RadState &s, const double vel, const double v_mesh,
+               const double rho, const double theta, const int w) -> double {
+          const auto d =
+              hybrid_energy_flux_jacobian(s.E, s.F, vel, v_mesh, theta);
+          if (w == rad_energy) {
+            return rho * d.d_E;
+          }
+          if (w == rad_flux) {
+            return rho * d.d_F;
+          }
+          return d.d_v;
+        };
+
+        // The rows of block blk from the physical face `face` of cell `cell`.
+        // node is the face trace of the cell at that face (0 or nq + 1), and
+        // sign is the outward orientation of the face (-1 inner, +1 outer).
+        const auto boundary_rows = [&](const int blk, const int cell,
+                                       const int face, const int node,
+                                       const double sign, const Boundary side,
+                                       const auto &bc) -> void {
+          const auto &trace =
+              side == Boundary::Interior ? faces.u_f_r : faces.u_f_l;
+          const double vstar = interface(face, idx_vstar);
+          const double rho = 1.0 / trace(face, face_var::specific_volume);
+          const double g = sqrt_gm(cell, node);
+          const double theta = hybrid ? sipg.theta_blend(face) : 0.0;
+          const double vel = trace(face, face_var::velocity);
+          const RadState state{.E = trace(face, face_var::rad_energy) * rho,
+                               .F = trace(face, face_var::rad_flux) * rho};
+          for (int q = 0; q < nq; ++q) {
+            const double ell_q = phi(cell, node, q);
+            for (int p = 0; p < nq; ++p) {
+              const double ell_p = phi(cell, node, p);
+              for (int v = rad_energy; v <= rad_flux; ++v) {
+                for (int w = rad_energy; w <= momentum; ++w) {
+                  double A_vw = 0.0;
+                  if (v == rad_energy && theta > 0.0) {
+                    A_vw = blended_energy_row(state, vel, vstar, rho, theta, w);
+                  } else if (w < momentum) {
+                    A_vw = boundary_flux_jacobian(side, bc.type, state, vstar,
+                                                  rho, v, w,
+                                                  bc.marshak_incoming_energy);
+                  }
+                  const double bnd = dt_aii * ell_q * g * A_vw * ell_p;
+                  add_transport(diag, blk, q, v, newton_index(p, w),
+                                sign * bnd);
+                }
+              }
+            }
+          }
+        };
+
+        boundary_rows(0, ib.s, ib.s, 0, -1.0, Boundary::Interior, rad_bcs[0]);
+        boundary_rows(blocks - 1, ib.e, ib.e + 1, nq + 1, 1.0,
+                      Boundary::Exterior, rad_bcs[1]);
+      });
+}
+} // namespace athelas::radiation

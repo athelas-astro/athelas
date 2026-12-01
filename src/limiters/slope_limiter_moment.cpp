@@ -6,6 +6,7 @@
 #include "limiters/slope_limiter.hpp"
 #include "limiters/slope_limiter_utilities.hpp"
 #include "loop_layout.hpp"
+#include "utils/error.hpp"
 
 namespace athelas {
 
@@ -17,7 +18,7 @@ using namespace vars::modes;
  * Hierarchical moment limiter. See Krivodonova (2007), JCP 226.
  *
  * For each cell we limit the modal coefficients from the highest mode down to
- * the slope, comparing mode j against the (scaled) differences of mode (j-1)
+ * the slope, comparing mode j against the differences of mode (j-1)
  * in the neighboring cells:
  *
  *   u~(i,j) = minmod( u(i,j),
@@ -29,7 +30,8 @@ using namespace vars::modes;
 void MomentLimiter::apply_slope_limiter(AthelasArray3D<double> U,
                                         const Mesh &mesh,
                                         const NodalBasis &basis, const EOS &eos,
-                                        AthelasArray2D<double> lambda_cell) {
+                                        AthelasArray2D<double> lambda_cell,
+                                        AthelasArray1D<double> troubled_cells) {
 
   // Do not apply for first order method or if we don't want to.
   if (order_ == 1 || !enabled_) {
@@ -50,17 +52,17 @@ void MomentLimiter::apply_slope_limiter(AthelasArray3D<double> U,
       KOKKOS_CLASS_LAMBDA(const int i) { limited_cell_(i) = 0; });
 
   // --- Apply troubled cell indicator ---
+  // LimiterSuite computes one troubled-cell mask for the active system.
   if (tci_opt_) {
-    detect_troubled_cells(U, D_, mesh, basis, vb_);
+    athelas_requires(troubled_cells.extent(0) > 0,
+                     "Slope limiter: troubled-cell limiting requires the "
+                     "LimiterSuite troubled-cell mask.");
+    Kokkos::deep_copy(D_, troubled_cells);
   }
 
   // --- Map to modal basis ---
   basis.nodal_to_modal(u_k_, U, vb_);
 
-  // The moment stencil reads neighboring lower-order modes. Freeze the modal
-  // state (in conserved variables) before limiting so a cell never reads a
-  // neighbor that has already been partially limited by the same parallel
-  // kernel.
   Kokkos::deep_copy(u_k_unlimited_, u_k_);
 
   const bool characteristic =
@@ -78,10 +80,11 @@ void MomentLimiter::apply_slope_limiter(AthelasArray3D<double> U,
 
         // Element-width factors. Neighbor differences are formed as physical
         // slopes (divide by inter-centroid distance) and scaled by the half
-        // width, which keeps the limiter correct on the moving Lagrangian mesh.
+        // width, which keeps the limiter correct on the Lagrangian mesh.
         const double scale = 0.5 * dr(i);
-        const double dist_p = 0.5 * (dr(i) + dr(i + 1));
-        const double dist_m = 0.5 * (dr(i) + dr(i - 1));
+        // An edge element has no neighbor element on its boundary side.
+        const bool no_minus = i == ilo;
+        const bool no_plus = i == ihi;
 
         // --- Component-wise cascade (no characteristic transform) --- //
         if (!characteristic) {
@@ -92,12 +95,15 @@ void MomentLimiter::apply_slope_limiter(AthelasArray3D<double> U,
               const double am1_i = u_k_unlimited_(i, k - 1, v);
               const double am1_p = u_k_unlimited_(i + 1, k - 1, v);
               const double am1_m = u_k_unlimited_(i - 1, k - 1, v);
-              const double d_p = (am1_p - am1_i) / dist_p;
-              const double d_m = (am1_i - am1_m) / dist_m;
+
+              const auto d =
+                  neighbor_slopes(am1_m, am1_i, am1_p, dr(i - 1), dr(i),
+                                  dr(i + 1), no_minus, no_plus);
+
               const double inv = 1.0 / ((2.0 * k) - 1.0);
               const double new_mode =
-                  MINMOD_B(a_k, b_tvd_ * inv * scale * d_p,
-                           b_tvd_ * inv * scale * d_m, dr(i), m_tvb_);
+                  MINMOD_B(a_k, b_tvd_ * inv * scale * d.plus,
+                           b_tvd_ * inv * scale * d.minus, dr(i), m_tvb_);
               if (std::abs(new_mode - a_k) > sl_threshold_ * std::abs(a_k)) {
                 u_k_(i, k, v) = new_mode;
                 limited_cell_(i) = 1;
@@ -110,7 +116,7 @@ void MomentLimiter::apply_slope_limiter(AthelasArray3D<double> U,
         }
 
         // --- Characteristic cascade in cell i's eigenbasis --- //
-        // Project the frozen stencil (i-1, i, i+1) into cell i's basis so the
+        // Project the stencil (i-1, i, i+1) into cell i's basis so the
         // hierarchical mode differences are formed in one consistent set of
         // characteristic fields (projecting each cell with its own basis would
         // over-limit smooth flow via a spurious ~d(R)/dx term).
@@ -120,8 +126,7 @@ void MomentLimiter::apply_slope_limiter(AthelasArray3D<double> U,
         for (int v = 0; v < nvars; ++v) {
           avg_i(v) = u_k_unlimited_(i, CellAverage, v);
         }
-        // Per-cell EOS lambda (slot 7 = temperature; ionizing EOS also reads
-        // the cell-average ionization slots).
+
         compute_characteristic_decomposition(avg_i, R_i, R_inv_i, eos,
                                              &lambda_cell(i, 0));
 
@@ -148,12 +153,16 @@ void MomentLimiter::apply_slope_limiter(AthelasArray3D<double> U,
           // Hierarchical moment cascade in characteristic field m.
           for (int k = order_ - 1; k >= 1; --k) {
             const double a_k = w_i(k, m);
-            const double d_p = (w_p(k - 1, m) - w_i(k - 1, m)) / dist_p;
-            const double d_m = (w_i(k - 1, m) - w_m(k - 1, m)) / dist_m;
+
+            const auto d =
+                neighbor_slopes(w_m(k - 1, m), w_i(k - 1, m), w_p(k - 1, m),
+                                dr(i - 1), dr(i), dr(i + 1), no_minus, no_plus);
+
             const double inv = 1.0 / ((2.0 * k) - 1.0);
             const double new_mode =
-                MINMOD_B(a_k, b_tvd_ * inv * scale * d_p,
-                         b_tvd_ * inv * scale * d_m, dr(i), m_tvb_);
+                MINMOD_B(a_k, b_tvd_ * inv * scale * d.plus,
+                         b_tvd_ * inv * scale * d.minus, dr(i), m_tvb_);
+
             if (std::abs(new_mode - a_k) > sl_threshold_ * std::abs(a_k)) {
               w_i(k, m) = new_mode;
               any_limited = true;
@@ -173,18 +182,17 @@ void MomentLimiter::apply_slope_limiter(AthelasArray3D<double> U,
         for (int v = 0; v < nvars; ++v) {
           u_k_(i, CellAverage, v) = avg_i(v);
         }
+
         limited_cell_(i) = 1;
       }); // par_for i
+
+  conservative_correction(u_k_, U, mesh, vb_);
 
   // --- Project back onto nodal basis ---
   basis.modal_to_nodal(U, u_k_, vb_);
 } // end apply slope limiter
 
 // limited_cell_ accessor
-auto MomentLimiter::get_limited(const int i) const -> int {
-  return (!enabled_) ? 0 : limited_cell_(i);
-}
-
 auto MomentLimiter::limited() const -> AthelasArray1D<int> {
   return limited_cell_;
 }

@@ -86,7 +86,7 @@ auto parse_input_options(std::span<char *> args)
     std::println("  ./athelas -i ../inputs/sod.lua");
     std::println("  ./athelas -i ../inputs/supernova.lua -o run/output");
     std::println("  ./athelas -i ../inputs/marshak.lua --mesh.nx=256 "
-                 "--radiation.newton.tol=1e-12");
+                 "--radiation.newton.inner.rtol=1e-12");
     std::println("  ./athelas -i ../inputs/sedov.lua "
                  "--output.history.fn='\"sedov.hst\"'");
     std::println("  ./athelas -i ../inputs/marshak.lua "
@@ -235,7 +235,7 @@ auto main(int argc, char **argv) -> int {
     // --- Finalize timer ---
     double const time = timer_total.seconds();
     if (status == AthelasExitCodes::SUCCESS) {
-      std::println("# Athelas run complete! Elapsed time: {} seconds.", time);
+      std::println("# Run complete. Elapsed time: {} seconds.", time);
     }
   }
   Kokkos::finalize();

@@ -18,50 +18,32 @@
 
 namespace athelas::math::linalg {
 
-auto newton_norm_l2(AthelasArray2D<double> du, AthelasArray2D<double> sqrt_gm,
-                    AthelasArray1D<double> dr, AthelasArray1D<double> wgts)
-    -> double {
-  auto idx = [&](const int q, const int v) { return 4 * q + v; };
+void newton_block_tridiag_matvec(const int N, const int m, BlockStore lower,
+                                 BlockStore diagonal, BlockStore upper,
+                                 VecStore x, VecStore y) {
+  assert(N > 0);
+  assert(m > 0);
+  assert(static_cast<int>(diagonal.extent(0)) == N);
+  assert(static_cast<int>(x.extent(0)) == N &&
+         static_cast<int>(x.extent(1)) == m);
+  assert(static_cast<int>(y.extent(0)) == N &&
+         static_cast<int>(y.extent(1)) == m);
 
-  static const int nq = static_cast<int>(wgts.size());
-  static const int nx = static_cast<int>(du.extent(0));
-  static const IndexRange ib(nx);
-  static const IndexRange qb(nq);
-
-  // Scale before squaring. Radiation residuals can be large enough that
-  // r*r overflows even though the weighted L2 norm is representable.
-  double max_abs = 0.0;
-  athelas::par_reduce(
-      DEFAULT_LOOP_PATTERN, "norm_l2_max", DevExecSpace(), ib.s, ib.e, qb.s,
-      qb.e,
-      KOKKOS_LAMBDA(const int i, const int q, double &lmax) {
-        for (int v = 0; v < 4; ++v) {
-          const double r = du(i, idx(q, v));
-          lmax = std::max(lmax, std::isfinite(r)
-                                    ? std::abs(r)
-                                    : std::numeric_limits<double>::infinity());
+  athelas::par_for(
+      DEFAULT_LOOP_PATTERN, "newton_block_tridiag_matvec", DevExecSpace(), 0,
+      N - 1, 0, m - 1, KOKKOS_LAMBDA(const int i, const int row) {
+        double sum = 0.0;
+        for (int col = 0; col < m; ++col) {
+          sum += diagonal(i, row, col) * x(i, col);
+          if (i > 0) {
+            sum += lower(i - 1, row, col) * x(i - 1, col);
+          }
+          if (i < N - 1) {
+            sum += upper(i, row, col) * x(i + 1, col);
+          }
         }
-      },
-      Kokkos::Max<double>(max_abs));
-
-  if (max_abs == 0.0 || !std::isfinite(max_abs)) {
-    return max_abs;
-  }
-
-  double norm_sq_scaled = 0.0;
-  athelas::par_reduce(
-      DEFAULT_LOOP_PATTERN, "norm_l2", DevExecSpace(), ib.s, ib.e, qb.s, qb.e,
-      KOKKOS_LAMBDA(const int i, const int q, double &lnorm_sq_scaled) {
-        const double w = wgts(q);
-        const double gm = sqrt_gm(i, q + 1);
-        for (int v = 0; v < 4; ++v) {
-          const double r_scaled = du(i, idx(q, v)) / max_abs;
-          lnorm_sq_scaled += w * r_scaled * r_scaled * gm * dr(i);
-        }
-      },
-      Kokkos::Sum<double>(norm_sq_scaled));
-
-  return max_abs * Kokkos::sqrt(norm_sq_scaled);
+        y(i, row) = sum;
+      });
 }
 
 void block_thomas_solve(const int N, const int m, BlockStore A, BlockStore B,
@@ -79,9 +61,10 @@ void block_thomas_solve(const int N, const int m, BlockStore A, BlockStore B,
   auto col_scale = scratch.col_scale;
   const bool collect_diagnostics =
       factor_info.extent(0) == 1 && min_relative_pivot.extent(0) == 1;
-  const bool equilibrate =
-      row_scale.extent_int(0) == N && row_scale.extent_int(1) == m &&
-      col_scale.extent_int(0) == N && col_scale.extent_int(1) == m;
+  const bool equilibrate = static_cast<int>(row_scale.extent(0)) == N &&
+                           static_cast<int>(row_scale.extent(1)) == m &&
+                           static_cast<int>(col_scale.extent(0)) == N &&
+                           static_cast<int>(col_scale.extent(1)) == m;
 
   if (collect_diagnostics) {
     Kokkos::deep_copy(factor_info, 0);
@@ -271,19 +254,21 @@ void block_thomas_solve(const int N, const int m, BlockStore A, BlockStore B,
           gemv_sub(Wi, xi1, xi);
         }
 
+        // The solve uses one serial sweep over the block rows. Restore the
+        // variable scaling in the same kernel.
+        if (equilibrate) {
+          for (int i = 0; i < N; ++i) {
+            for (int c = 0; c < m; ++c) {
+              d(i, c) *= col_scale(i, c);
+            }
+          }
+        }
+
         if (collect_diagnostics) {
           factor_info(0) = first_factor_info;
           min_relative_pivot(0) = min_pivot_ratio;
         }
       });
-
-  if (equilibrate) {
-    athelas::par_for(
-        DEFAULT_LOOP_PATTERN, "block_thomas_restore_col_scale", DevExecSpace(),
-        0, N - 1, 0, m - 1, KOKKOS_LAMBDA(const int i, const int c) {
-          d(i, c) *= col_scale(i, c);
-        });
-  }
 
   Kokkos::Profiling::popRegion();
 }

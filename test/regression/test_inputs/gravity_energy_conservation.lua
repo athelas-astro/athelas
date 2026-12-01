@@ -2,9 +2,7 @@
 -- conservation regression test. The velocity perturbation v = A r / R excites a
 -- radial breathing mode that keeps the slope limiter active, so the limiter
 -- relocates interior nodes and moves the discrete gravitational potential
--- energy W_h. With gravity.limiter_energy_correction enabled, that energy is
--- returned to the fluid and total energy is conserved. Kept small (nx = 64,
--- short t_end) so the test runs in a few seconds.
+-- energy W_h.
 local config = {}
 
 config.problem = {
@@ -23,7 +21,7 @@ config.mesh = {
   nx = 128,
   xl = 0.0,
   xr = 7.000000e+08,
-  grid_type = "uniform",
+  type = "uniform",
 }
 
 config.physics = {
@@ -54,14 +52,9 @@ config.output = {
   },
 }
 
-config.fluid = {
-  limiter = {
-    enabled = true,
-    type = "minmod",
-    b_tvd = 1.0,
-    m_tvb = 0.0,
-    tci_opt = false,
-    tci_val = 0.25,
+config.limiter = {
+  slope = {
+    method = "minmod",
   },
 }
 

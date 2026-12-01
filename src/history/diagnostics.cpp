@@ -4,7 +4,6 @@
 #include <limits>
 #include <vector>
 
-#include "basis/polynomial_basis.hpp"
 #include "eos/eos.hpp"
 #include "kokkos_abstraction.hpp"
 #include "kokkos_types.hpp"
@@ -63,6 +62,52 @@ auto find_photosphere_bracket(const MeshState &mesh_state, const Mesh &mesh,
   }
   return bracket;
 }
+
+/**
+ * @brief Luminosity from the cell-average radiation flux.
+ */
+class CellLuminosity {
+ public:
+  CellLuminosity(const MeshState &mesh_state, const Mesh &mesh)
+      : nnodes_(mesh.n_nodes()), geometry_(mesh.do_geometry()),
+        evolved_(Kokkos::create_mirror_view_and_copy(
+            HostMemSpace(), mesh_state(0).get_field("evolved"))),
+        grid_(Kokkos::create_mirror_view_and_copy(HostMemSpace(),
+                                                  mesh.nodal_grid())),
+        weights_(Kokkos::create_mirror_view_and_copy(HostMemSpace(),
+                                                     mesh.weights())),
+        dm_deta_(Kokkos::create_mirror_view_and_copy(HostMemSpace(),
+                                                     mesh.dm_deta())),
+        idx_tau_(mesh_state.var_index("evolved", "specific_volume")),
+        idx_flux_(mesh_state.var_index("evolved", "specific_radiation_flux")) {}
+
+  [[nodiscard]] auto center(const int i) const -> double {
+    return 0.5 * (grid_(i, 0) + grid_(i, nnodes_ + 1));
+  }
+
+  auto operator()(const int i) const -> double {
+    double flux_integral = 0.0;
+    double volume = 0.0;
+    for (int q = 0; q < nnodes_; ++q) {
+      const double dm = weights_(q) * dm_deta_(i, q);
+      flux_integral += dm * evolved_(i, q, idx_flux_);
+      volume += dm * evolved_(i, q, idx_tau_);
+    }
+    const double r = center(i);
+    const double area = geometry_ ? constants::FOURPI * r * r : 1.0;
+    return area * flux_integral / volume;
+  }
+
+ private:
+  int nnodes_;
+  bool geometry_;
+  AthelasArray3D<double>::HostMirror evolved_;
+  AthelasArray2D<double>::HostMirror grid_;
+  AthelasArray1D<double>::HostMirror weights_;
+  AthelasArray2D<double>::HostMirror dm_deta_;
+  int idx_tau_;
+  int idx_flux_;
+};
 
 } // namespace
 
@@ -162,36 +207,24 @@ auto photosphere_diagnostics(const MeshState &mesh_state, const Mesh &mesh,
     return result;
   }
 
-  const int idx_tau = mesh_state.var_index("evolved", "specific_volume");
-  const int idx_rad_flux =
-      mesh_state.var_index("evolved", "specific_radiation_flux");
-  const auto evolved = mesh_state(0).get_field("evolved");
-  const auto h_evolved =
-      Kokkos::create_mirror_view_and_copy(HostMemSpace(), evolved);
-  const auto h_phi = Kokkos::create_mirror_view_and_copy(
-      HostMemSpace(), mesh_state.basis().phi());
-
-  const int nnodes = mesh.n_nodes();
-  const int cell = bracket.cell;
-  auto evolved_at = [&](const int q_diag, const int var) -> double {
-    return basis::basis_eval(h_phi, h_evolved, cell, var, q_diag);
-  };
-
-  const double specific_volume_outer = evolved_at(bracket.q_outer, idx_tau);
-  const double specific_volume_inner = evolved_at(bracket.q_inner, idx_tau);
-  const double specific_flux_outer = evolved_at(bracket.q_outer, idx_rad_flux);
-  const double specific_flux_inner = evolved_at(bracket.q_inner, idx_rad_flux);
-  const double theta = bracket.theta;
-  const double specific_volume =
-      specific_volume_outer +
-      theta * (specific_volume_inner - specific_volume_outer);
-  const double specific_flux =
-      specific_flux_outer + theta * (specific_flux_inner - specific_flux_outer);
-  const double rho = 1.0 / specific_volume;
+  // Use cell averages
+  const auto lum = CellLuminosity(mesh_state, mesh);
+  const int ilo = Mesh::get_ilo();
+  const int ihi = mesh.get_ihi();
   const double radius = bracket.radius;
-  const double area =
-      mesh.do_geometry() ? constants::FOURPI * radius * radius : 1.0;
-  result.photospheric_luminosity = area * rho * specific_flux;
+  const int cell = bracket.cell;
+  int i_in = radius >= lum.center(cell) ? cell : cell - 1;
+  i_in = std::clamp(i_in, ilo, std::max(ilo, ihi - 1));
+
+  const int i_out = std::min(i_in + 1, ihi);
+  const double r_in = lum.center(i_in);
+  const double r_out = lum.center(i_out);
+  const double weight =
+      r_out > r_in ? std::clamp((radius - r_in) / (r_out - r_in), 0.0, 1.0)
+                   : 0.0;
+  result.photospheric_luminosity =
+      lum(i_in) + (weight * (lum(i_out) - lum(i_in)));
+  const int nnodes = mesh.n_nodes();
 
   result.exterior_radioactive_luminosity = 0.0;
   if (mesh_state.has_variable("diagnostics", "specific_nickel_heating_rate")) {
@@ -208,7 +241,6 @@ auto photosphere_diagnostics(const MeshState &mesh_state, const Mesh &mesh,
     const auto grid_h =
         Kokkos::create_mirror_view_and_copy(HostMemSpace(), mesh.nodal_grid());
 
-    const int ihi = mesh.get_ihi();
     double exterior_power = 0.0;
     for (int i = cell + 1; i <= ihi; ++i) {
       for (int q = 0; q < nnodes; ++q) {
@@ -235,69 +267,126 @@ auto photosphere_diagnostics(const MeshState &mesh_state, const Mesh &mesh,
   return result;
 }
 
-auto detect_shock(const MeshState &mesh_state, const Mesh &mesh)
-    -> ShockResult {
-  ShockResult result{.radius = std::numeric_limits<double>::quiet_NaN(),
-                     .cell = -1.0,
-                     .compression = 0.0};
+auto boundary_radii(const Mesh &mesh) -> BoundaryRadii {
+  const auto grid =
+      Kokkos::create_mirror_view_and_copy(HostMemSpace(), mesh.nodal_grid());
+  return {.inner = grid(Mesh::get_ilo(), 0),
+          .outer = grid(mesh.get_ihi(), mesh.n_nodes() + 1)};
+}
 
-  const auto evolved = mesh_state(0).get_field("evolved");
-  const auto dr = mesh.widths();
-  const auto grid = mesh.nodal_grid();
-  const auto diff = mesh_state.basis().differentiation_matrix();
-  const auto phi = mesh_state.basis().phi();
+auto outer_luminosity(const MeshState &mesh_state, const Mesh &mesh) -> double {
+  return CellLuminosity(mesh_state, mesh)(mesh.get_ihi());
+}
+
+auto total_radioactive_heating(const MeshState &mesh_state, const Mesh &mesh)
+    -> double {
+  if (!mesh_state.has_variable("diagnostics", "specific_nickel_heating_rate")) {
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+
+  const int idx_heating =
+      mesh_state.var_index("diagnostics", "specific_nickel_heating_rate");
+  const auto diag_h = Kokkos::create_mirror_view_and_copy(
+      HostMemSpace(),
+      mesh_state.get_field<AthelasArray3D<double>>("diagnostics"));
+  const auto weights_h =
+      Kokkos::create_mirror_view_and_copy(HostMemSpace(), mesh.weights());
+  const auto dm_deta_h =
+      Kokkos::create_mirror_view_and_copy(HostMemSpace(), mesh.dm_deta());
+
+  const int nnodes = mesh.n_nodes();
+  double power = 0.0;
+  for (int i = Mesh::get_ilo(); i <= mesh.get_ihi(); ++i) {
+    for (int q = 0; q < nnodes; ++q) {
+      power += weights_h(q) * dm_deta_h(i, q) * diag_h(i, q + 1, idx_heating);
+    }
+  }
+  return (mesh.do_geometry() ? constants::FOURPI : 1.0) * power;
+}
+
+auto detect_shocks(const MeshState &mesh_state, const Mesh &mesh,
+                   const double min_strength) -> ShockResult {
+  constexpr double NaN = std::numeric_limits<double>::quiet_NaN();
+  const ShockLocation none{.radius = NaN, .cell = -1.0, .strength = NaN};
+  ShockResult result{.inner = none, .outer = none};
+
+  const auto evolved = Kokkos::create_mirror_view_and_copy(
+      HostMemSpace(), mesh_state(0).get_field("evolved"));
+  const auto derived = Kokkos::create_mirror_view_and_copy(
+      HostMemSpace(), mesh_state.get_field<AthelasArray3D<double>>("derived"));
+  const auto grid =
+      Kokkos::create_mirror_view_and_copy(HostMemSpace(), mesh.nodal_grid());
+  const auto diff = Kokkos::create_mirror_view_and_copy(
+      HostMemSpace(), mesh_state.basis().differentiation_matrix());
+  const auto phi = Kokkos::create_mirror_view_and_copy(
+      HostMemSpace(), mesh_state.basis().phi());
 
   const int idx_vel = mesh_state.var_index("evolved", "velocity");
+  const int idx_cs = mesh_state.var_index("derived", "sound_speed");
   const int nnodes = mesh.n_nodes();
   const int ilo = Mesh::get_ilo();
   const int ihi = mesh.get_ihi();
 
-  using custom_reductions::MaxValLoc;
+  // Candidates in order of increasing radius: the inner face of each cell
+  // (from the velocity jump across it), then the cell's nodes (from the
+  // polynomial derivative). The strength is the compression across the
+  // candidate in units of the sound speed: -(v_R - v_L) / c_s at a face,
+  // -(dv / deta) / c_s at a node, with eta the reference coordinate of the
+  // cell. It does not depend on the cell width.
+  //
+  // A shock is a run of consecutive candidates with strength >= min_strength;
+  // it is reported at its strongest candidate. The first run is the inner
+  // shock and the last run is the outer shock.
+  bool in_run = false;
+  bool found = false;
+  ShockLocation run_peak = none;
+  const auto close_run = [&]() {
+    if (!in_run) {
+      return;
+    }
+    if (!found) {
+      result.inner = run_peak;
+      found = true;
+    }
+    result.outer = run_peak;
+    in_run = false;
+  };
+  const auto consider = [&](const double strength, const double radius,
+                            const int cell) {
+    if (!(strength >= min_strength)) {
+      close_run();
+      return;
+    }
+    if (!in_run || strength > run_peak.strength) {
+      run_peak = {.radius = radius,
+                  .cell = static_cast<double>(cell),
+                  .strength = strength};
+    }
+    in_run = true;
+  };
 
-  // Strongest compression at an interior nodal point, -dv/dr = -(dv/deta)/dr.
-  MaxValLoc node_best;
-  athelas::par_reduce(
-      DEFAULT_FLAT_LOOP_PATTERN, "Diagnostics :: Shock nodes", DevExecSpace(),
-      ilo, ihi, 0, nnodes - 1,
-      KOKKOS_LAMBDA(const int i, const int q, MaxValLoc &lmax) {
-        double dv_deta = 0.0;
-        for (int p = 0; p < nnodes; ++p) {
-          dv_deta += diff(q, p) * evolved(i, p, idx_vel);
-        }
-        const MaxValLoc cand(-dv_deta / dr(i), grid(i, q + 1), i);
-        if (cand > lmax) {
-          lmax = cand;
-        }
-      },
-      Kokkos::Max<MaxValLoc>(node_best));
-
-  // Strongest compression across an interior face, from the velocity jump.
-  MaxValLoc face_best;
-  athelas::par_reduce(
-      DEFAULT_FLAT_LOOP_PATTERN, "Diagnostics :: Shock faces", DevExecSpace(),
-      ilo + 1, ihi,
-      KOKKOS_LAMBDA(const int face, MaxValLoc &lmax) {
-        double v_left = 0.0;
-        double v_right = 0.0;
-        for (int p = 0; p < nnodes; ++p) {
-          v_left +=
-              phi(face - 1, nnodes + 1, p) * evolved(face - 1, p, idx_vel);
-          v_right += phi(face, 0, p) * evolved(face, p, idx_vel);
-        }
-        const double dx = 0.5 * (dr(face - 1) + dr(face));
-        const MaxValLoc cand(-(v_right - v_left) / dx, grid(face, 0), face);
-        if (cand > lmax) {
-          lmax = cand;
-        }
-      },
-      Kokkos::Max<MaxValLoc>(face_best));
-
-  const MaxValLoc best = face_best > node_best ? face_best : node_best;
-  if (best.value > 0.0) {
-    result.radius = best.position;
-    result.cell = static_cast<double>(best.index);
-    result.compression = best.value;
+  for (int i = ilo; i <= ihi; ++i) {
+    if (i > ilo) {
+      double v_left = 0.0;
+      double v_right = 0.0;
+      for (int p = 0; p < nnodes; ++p) {
+        v_left += phi(i - 1, nnodes + 1, p) * evolved(i - 1, p, idx_vel);
+        v_right += phi(i, 0, p) * evolved(i, p, idx_vel);
+      }
+      const double cs =
+          std::max(derived(i - 1, nnodes + 1, idx_cs), derived(i, 0, idx_cs));
+      consider(cs > 0.0 ? -(v_right - v_left) / cs : 0.0, grid(i, 0), i);
+    }
+    for (int q = 0; q < nnodes; ++q) {
+      double dv_deta = 0.0;
+      for (int p = 0; p < nnodes; ++p) {
+        dv_deta += diff(q, p) * evolved(i, p, idx_vel);
+      }
+      const double cs = derived(i, q + 1, idx_cs);
+      consider(cs > 0.0 ? -dv_deta / cs : 0.0, grid(i, q + 1), i);
+    }
   }
+  close_run();
   return result;
 }
 

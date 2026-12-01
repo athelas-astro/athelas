@@ -17,7 +17,7 @@ config.mesh = {
   nx = 1024,
   xl = 0.0,
   xr = 6.5e+08,
-  grid_type = "logarithmic",
+  type = "logarithmic",
 }
 
 config.physics = {
@@ -55,14 +55,9 @@ config.output = {
   },
 }
 
-config.fluid = {
-  limiter = {
-    enabled = true,
-    type = "minmod",
-    b_tvd = 1.0,
-    m_tvb = 0.0,
-    tci_opt = false,
-    tci_val = 0.25,
+config.limiter = {
+  slope = {
+    method = "minmod",
   },
 }
 

@@ -240,6 +240,16 @@ class MeshState {
     return std::get<T>(it->second);
   }
 
+  // Call f with the stored array of a field.
+  template <typename F>
+  decltype(auto) visit_field(const std::string &name, F &&f) const {
+    auto it = arrays_.find(name);
+    if (it == arrays_.end()) {
+      throw_athelas_error("Field does not exist: " + name);
+    }
+    return std::visit(std::forward<F>(f), it->second);
+  }
+
   // Get staged field at specific stage (subview)
   template <typename T = AthelasArray3D<double>>
   [[nodiscard]] auto get_field(const std::string &name, int stage) const -> T {

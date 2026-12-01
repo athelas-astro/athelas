@@ -23,7 +23,7 @@ or as
 Prerequisites
 -------------
 
-To build ``athelas``, you need to create a build directly, as in-source builds are not supported.
+To build ``athelas``, you need to create a build directory, as in-source builds are not supported.
 After cloning the repository,
 
 .. code:: bash
@@ -441,7 +441,7 @@ using ``--<dotted.key>=<lua_expr>``:
 
 .. code:: bash
 
-   ./athelas -i ../inputs/marshak.lua --mesh.nx=16 --radiation.newton.tol=1e-12
+   ./athelas -i ../inputs/marshak.lua --mesh.nx=16 --radiation.newton.inner.rtol=1e-12
 
 See :ref:`cli-overrides` for the full syntax.
 
@@ -474,7 +474,7 @@ A few currently-unsupported configurations to be aware of:
   with an error.
 * CLI ``--<key>=<value>`` overrides on restart only accept scalar values
   (``bool``, ``int``, ``double``, ``string``); table-valued params
-  (e.g. ``bc.fluid.dirichlet_values_i``) cannot currently be overridden
+  (e.g. ``ionization.saha_species``) cannot currently be overridden
   from the CLI on restart.
 
 Dependencies
@@ -483,7 +483,7 @@ Dependencies
 Submodules
 ~~~~~~~~~~
 
--  `Sol`_ is a C++ convenient C++ Lua binding.
+-  `Sol`_ is a convenient C++ Lua binding.
 
 - `eigen`_ is a C++ linear algebra library.
 
@@ -491,7 +491,7 @@ Submodules
    It allows our loops to be CUDA, OpenMP, or something else. 
 
 .. _Sol: https://sol2.readthedocs.io/en/latest/index.html
-.. _eigen: https://github.com/PX4/eigen
+.. _eigen: https://gitlab.com/libeigen/eigen
 
 External (Required)
 ~~~~~~~~~~~~~~~~~~~

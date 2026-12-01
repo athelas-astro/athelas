@@ -1,9 +1,13 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <utility>
 
 #include "Kokkos_Macros.hpp"
+#include "basic_types.hpp"
+#include "geometry/coordinate_provider.hpp"
+#include "geometry/grid_spacing.hpp"
 #include "kokkos_types.hpp"
 #include "pgen/problem_in.hpp"
 
@@ -13,13 +17,16 @@ enum class Geometry { Planar, Spherical };
 
 enum class Domain { Interior, Entire };
 
-enum class Interface { Left, Right };
-
-enum class Boundary { Interior, Exterior };
-
 class Mesh {
  public:
-  explicit Mesh(const ProblemIn *pin);
+  // `provider` supplies the monotone map v(r) when mesh.variable is not
+  // "radius". It must be installed at construction because the constructor
+  // builds the grid. A problem generator that can supply one rebuilds the mesh.
+  // `variable` replaces mesh.variable: a problem generator that defines its
+  // own grid passes grid::MeshVariable::Problem.
+  explicit Mesh(const ProblemIn *pin,
+                const grid::CoordinateProvider &provider = {},
+                std::optional<grid::MeshVariable> variable = std::nullopt);
   Mesh() = default;
 
   [[nodiscard]] auto centers(int iC) const -> double;
@@ -35,14 +42,31 @@ class Mesh {
 
   [[nodiscard]] auto do_geometry() const noexcept -> bool;
 
+  // True when mesh.variable asked for something other than radius but no
+  // problem generator supplied the map, so the faces are still in radius.
+  [[nodiscard]] auto grid_is_provisional() const noexcept -> bool {
+    return provisional_;
+  }
+  void mark_grid_restored() noexcept { provisional_ = false; }
+
   [[nodiscard]] static auto get_ilo() noexcept -> int;
   [[nodiscard]] auto get_ihi() const noexcept -> int;
   [[nodiscard]] auto n_nodes() const noexcept -> int;
   [[nodiscard]] auto n_elements() const noexcept -> int;
 
-  void create_grid(const ProblemIn *pin);
+  void create_grid(const ProblemIn *pin,
+                   const grid::CoordinateProvider &provider);
   void create_uniform_grid();
   void create_log_grid();
+  // General path: faces placed by `spacing_type_` in `grid_variable_`, then
+  // mapped back to radius through `provider`.
+  void create_graded_grid(const grid::CoordinateProvider &provider);
+
+  // Shared by every mesh generator
+  void finalize_from_edges(HostArray1D<double> x_l_h,
+                           HostArray1D<double> widths_h,
+                           HostArray1D<double> centers_h,
+                           const std::string &what);
 
   void copy_from(const Mesh &other);
   void reconstruct_mesh(AthelasArray3D<double> evolved, double x_inner);
@@ -66,8 +90,7 @@ class Mesh {
   [[nodiscard]] auto sqrt_gm() const -> AthelasArray2D<double>;
   // Per-cell flag recorded by reconstruct_mesh: 1 if the interior nodes were
   // placed by the high-order (monotone) cumulative-volume integral, 0 if the
-  // fixed clamped mass-fraction fallback was used. The gravity energy source
-  // must differentiate the same placement, so it reads this flag.
+  // fixed clamped mass-fraction fallback was used.
   [[nodiscard]] auto node_placement_high_order() const -> AthelasArray1D<int>;
   [[nodiscard]] KOKKOS_INLINE_FUNCTION auto integration_matrix(int i,
                                                                int q) const
@@ -132,7 +155,13 @@ class Mesh {
   double xR_;
 
   std::string geometry_;
-  std::string grid_type_; // uniform or logarithmic
+
+  grid::SpacingType spacing_type_ = grid::SpacingType::Uniform;
+  grid::MeshVariable grid_variable_ = grid::MeshVariable::Radius;
+  grid::TanhParams tanh_params_{};
+  // Set when a non-radius variable was requested but no coordinate
+  // provider was available, so the grid was built in radius instead.
+  bool provisional_ = false;
 
   AthelasArray1D<double> nodes_;
   AthelasArray1D<double> weights_;

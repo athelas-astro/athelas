@@ -1,14 +1,23 @@
+from __future__ import annotations
+
 import argparse
 import re
 from pathlib import Path
 from typing import Any
 
-import mesa_reader as mr
 import numpy as np
-from astropy import constants as consts
 
-# globals
-Rsun = consts.R_sun.cgs.value
+# mesa_reader is needed only to read a profile. The unit tests import
+# cell_to_face without it.
+try:
+  import mesa_reader as mr
+except ImportError:  # pragma: no cover
+  mr = None
+
+# CGS. M_sun and L_sun match src/utils/constants.hpp; R_sun is IAU nominal.
+Rsun = 6.957e10
+Msun = 1.98840987e33
+Lsun = 3.828e33
 
 # Dictionary of element symbols to atomic numbers
 # fmt: off
@@ -57,6 +66,50 @@ def parse_mesa_species(species_str):
   return Z, N
 
 
+def cell_to_face(cell_values, mass_face):
+  """
+  De-stagger a MESA cell-centered quantity onto the cell's outer face.
+
+  MESA stores mass, radius, velocity and luminosity at cell faces, and
+  density, pressure, temperature and mass fractions as cell averages. Without
+  this shift, the cell values sit half a zone inside their radius, and the
+  integrated stellar mass is too large (1.85% on a 12 Msun progenitor).
+
+  Interpolation is linear in mass. The innermost cell has its inner face at
+  m = 0. The outermost face keeps the outermost cell value.
+
+  Args:
+      cell_values: cell-averaged quantity, ordered centre -> surface
+      mass_face:   enclosed mass at each cell's outer face, same ordering
+
+  Returns:
+      The quantity evaluated at each cell's outer face.
+  """
+  cell_values = np.asarray(cell_values, dtype=float)
+  mass_face = np.asarray(mass_face, dtype=float)
+  if cell_values.shape != mass_face.shape:
+    raise ValueError("cell_to_face: value and mass arrays must match in shape")
+  if cell_values.size < 2:
+    return cell_values.copy()
+
+  mass_inner = np.concatenate(([0.0], mass_face[:-1]))
+  mass_centre = 0.5 * (mass_inner + mass_face)
+
+  face_values = np.empty_like(cell_values)
+  span = mass_centre[1:] - mass_centre[:-1]
+  # Coincident centres would divide by zero; fall back to the inner cell.
+  weight = np.where(
+    span > 0.0,
+    (mass_face[:-1] - mass_centre[:-1]) / np.where(span > 0.0, span, 1.0),
+    0.0,
+  )
+  face_values[:-1] = cell_values[:-1] + weight * (
+    cell_values[1:] - cell_values[:-1]
+  )
+  face_values[-1] = cell_values[-1]
+  return face_values
+
+
 class MESAProfile:
   """
   Wrapper around mesa_reader to simplify MESA profile reading and Athelas
@@ -81,6 +134,8 @@ class MESAProfile:
         profile_number: Specific profile number to load.
             If None, loads the final profile.
     """
+    if mr is None:
+      raise ImportError("mesa_reader is required to read MESA profiles")
     self.logs_dir: Path = Path(logs_dir) if logs_dir else Path(".")
 
     if profile_number is not None:
@@ -192,18 +247,22 @@ class MESAProfile:
     # Get hydrodynamic quantities and flip them (MESA goes surface->center)
     # Here we access data using the __getitem__ accessors.
     # We can equivalently do density = self.get("density")
+    # Face-centered in MESA.
     radius = self["radius"][::-1] * Rsun
-    density = self["rho"][::-1]
+    mass = self["mass"][::-1] * Msun
     velocity = self["velocity"][::-1]
-    pressure = np.power(10.0, self["logPgas"][::-1])
-    temperature = np.power(10.0, self["logT"][::-1])
-    luminosity = self["luminosity"][::-1]
+    luminosity = self["luminosity"][::-1] * Lsun
+
+    # Cell-centered in MESA: move to the faces.
+    density = cell_to_face(self["rho"][::-1], mass)
+    pressure = cell_to_face(np.power(10.0, self["logPgas"][::-1]), mass)
+    temperature = cell_to_face(np.power(10.0, self["logT"][::-1]), mass)
 
     # Write hydrodynamic file with units in CGS
     hydro_data = np.column_stack(
-      [radius, density, velocity, pressure, temperature, luminosity]
+      [mass, radius, density, velocity, pressure, temperature, luminosity]
     )
-    hydro_header = "# radius [cm] density [g/cm^3] velocity [cm/s] pressure [erg/cm^3] temperature [K] luminosity [erg/cm^3/s]"
+    hydro_header = "# mass [g] radius [cm] density [g/cm^3] velocity [cm/s] pressure [erg/cm^3] temperature [K] luminosity [erg/s]"
     np.savetxt(hydro_file, hydro_data, header=hydro_header, comments="")
     print(f"Wrote hydrodynamic data to {hydro_file}")
 
@@ -230,9 +289,18 @@ class MESAProfile:
 
     Z_line = " ".join(Z_values)
     N_line = " ".join(N_values)
+    # Rows must match the hydro file, so move the mass fractions to the faces.
+    mass_face = self["mass"][::-1] * Msun
     mass_frac_data = np.column_stack(
-      [self[col][::-1] for col in mass_frac_cols]
+      [cell_to_face(self[col][::-1], mass_face) for col in mass_frac_cols]
     )
+
+    # Interpolation does not keep the sum at one exactly. Clip and renormalize.
+    mass_frac_data = np.clip(mass_frac_data, 0.0, None)
+    row_sums = mass_frac_data.sum(axis=1, keepdims=True)
+    if not np.all(row_sums > 0.0):
+      raise ValueError("De-staggered composition has a nonpositive row sum")
+    mass_frac_data /= row_sums
 
     # We replace 0.0 mass fractions with a small, effectively zero value.
     # There are some places in the code (Saha ionization) where these values

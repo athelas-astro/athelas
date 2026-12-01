@@ -152,3 +152,33 @@ TEST_CASE("Parser parses valid text file correctly", "[parser]") {
     }
   }
 }
+
+TEST_CASE("Parser column conversion is strict", "[parser]") {
+  const auto result =
+      Parser::parse_string("1 2.5 26\n3 4.0e1 x\n5 6abc 2.6e1", ' ');
+  REQUIRE(result);
+  REQUIRE(result->rows.size() == 3);
+
+  // A complete integer column converts.
+  const auto first = get_column_by_index<int>(*result, 0);
+  REQUIRE(first == std::vector<int>{1, 3, 5});
+
+  // Text after a number is an error, not a truncated value.
+  REQUIRE_THROWS_AS(get_column_by_index<double>(*result, 1),
+                    athelas::AthelasError);
+  // A non-numeric field is an error, not zero.
+  REQUIRE_THROWS_AS(get_column_by_index<int>(*result, 2),
+                    athelas::AthelasError);
+
+  // A float in an integer column is an error, not a truncated integer.
+  const auto floats = Parser::parse_string("26.0\n2.6e1", ' ');
+  REQUIRE(floats);
+  REQUIRE_THROWS_AS(get_column_by_index<int>(*floats, 0),
+                    athelas::AthelasError);
+  REQUIRE(get_column_by_index<double>(*floats, 0) ==
+          std::vector<double>{26.0, 26.0});
+
+  // A missing column is an error, not zero.
+  REQUIRE_THROWS_AS(get_column_by_index<double>(*result, 3),
+                    athelas::AthelasError);
+}

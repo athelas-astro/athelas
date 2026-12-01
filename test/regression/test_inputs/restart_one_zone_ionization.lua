@@ -1,7 +1,3 @@
--- One-zone ionization configuration for the restart regression test.
--- Uses output.dt_fixed so dump cadence is deterministic w.r.t. cycle count,
--- and nlim governs the runtime so the test is fast and predictable.
-
 local config = {}
 
 config.problem = {
@@ -18,7 +14,7 @@ config.mesh = {
   nx = 1,
   xl = 0.0,
   xr = 1.0,
-  grid_type = "uniform",
+  type = "uniform",
 }
 
 config.physics = {
@@ -37,8 +33,7 @@ config.basis = {
 config.ionization = {
   fn_ionization = "../../../data/atomic_data_ionization.dat",
   fn_degeneracy = "../../../data/atomic_data_degeneracy_factors.dat",
-  ncomps = 3,
-  solver = "linear",
+  saha_species = { { 1, 1 }, { 2, 4 }, { 6, 12 } },
 }
 
 config.composition = {
@@ -54,17 +49,13 @@ config.bc = {
 
 config.output = {
   ncycle_out = 1,
-  -- Fixed dt removes CFL surprises; midpoint dump lands at cycle 10.
   dt_fixed = 1.0e-4,
   dt_hdf5 = 1.0e-3,
 }
 
-config.fluid = {
-  limiter = {
-    enabled = false,
-    tci_opt = false,
-    tci_val = 0.1,
-    characteristic = false,
+config.limiter = {
+  slope = {
+    fluid = { enabled = false },
   },
 }
 

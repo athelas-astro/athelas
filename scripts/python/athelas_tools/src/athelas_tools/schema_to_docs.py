@@ -51,6 +51,8 @@ def format_default(d) -> str:
     return f"``{d}``"
   if isinstance(d, int):
     return f"``{d}``"
+  if isinstance(d, str) and not d:
+    return '``""``'
   return f"``{d}``"
 
 
@@ -91,7 +93,9 @@ def rst_list_table(rows: list[tuple], section_path: str) -> str:
     lines.append(f"     - {format_type(typ)}")
     lines.append(f"     - {format_default(default)}")
     lines.append(f"     - {format_mandatory(mandatory)}")
-    lines.append(f"     - {doc if doc else '—'}")
+    # A bare "|" starts an RST substitution reference, as in "|F|".
+    text = doc.replace("|", "\\|") if doc else "—"
+    lines.append(f"     - {text}")
   lines.append("")
   return "\n".join(lines) + "\n"
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <type_traits>
+#include <utility>
 #include <variant>
 
 #include "Kokkos_Macros.hpp"
@@ -75,6 +77,8 @@ class CoreEnvelopeFloor : public OpacityFloorModel<CoreEnvelopeFloor> {
   double env_rosseland_;
   double env_planck_;
 
+  // Linear in Z: f_env at Z = Z_sun and f_core at Z = 1. Below Z_sun it
+  // extrapolates and is negative if f_core > f_env / Z_sun.
   KOKKOS_INLINE_FUNCTION static auto compute_floor(double f_core, double f_env,
                                                    double z) -> double {
     constexpr double Z_sun = 0.02;
@@ -91,33 +95,11 @@ class CoreEnvelopeFloor : public OpacityFloorModel<CoreEnvelopeFloor> {
  */
 class OpacityFloor {
  public:
-  // Default constructor
   OpacityFloor() = default;
-
-  // Constructors from concrete floor types
-  explicit OpacityFloor(const ConstantFloor &floor) : variant_(floor) {}
-  explicit OpacityFloor(ConstantFloor &&floor) : variant_(std::move(floor)) {}
-  explicit OpacityFloor(const CoreEnvelopeFloor &floor) : variant_(floor) {}
-  explicit OpacityFloor(CoreEnvelopeFloor &&floor)
-      : variant_(std::move(floor)) {}
-
-  // Assignment operators
-  auto operator=(const ConstantFloor &floor) -> OpacityFloor & {
-    variant_ = floor;
-    return *this;
-  }
-  auto operator=(ConstantFloor &&floor) -> OpacityFloor & {
-    variant_ = std::move(floor);
-    return *this;
-  }
-  auto operator=(const CoreEnvelopeFloor &floor) -> OpacityFloor & {
-    variant_ = floor;
-    return *this;
-  }
-  auto operator=(CoreEnvelopeFloor &&floor) -> OpacityFloor & {
-    variant_ = std::move(floor);
-    return *this;
-  }
+  template <class Floor>
+    requires std::is_constructible_v<
+        std::variant<ConstantFloor, CoreEnvelopeFloor>, Floor &&>
+  explicit OpacityFloor(Floor &&floor) : variant_(std::forward<Floor>(floor)) {}
 
   // Member methods that dispatch via std::visit
   [[nodiscard]] KOKKOS_INLINE_FUNCTION auto rosseland(double z) const

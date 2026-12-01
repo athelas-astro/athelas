@@ -2,7 +2,7 @@ local config = {}
 
 config.problem = {
   name = "noh",
-  cfl = 0.1,
+  cfl = 0.6,
 
   params = {
     v0 = -1.0,
@@ -13,10 +13,11 @@ config.problem = {
 
 config.mesh = {
   geometry = "planar",
-  nx = 128,
+  nx = 256,
   xl = 0.0,
   xr = 1.0,
-  grid_type = "uniform",
+  type = "tanh", -- uniform | logarithmic | tanh
+  tanh = { inner = 3.0, outer = 0.0 },
 }
 
 config.physics = {
@@ -29,7 +30,7 @@ config.physics = {
 }
 
 config.basis = {
-  nnodes = 1,
+  nnodes = 2,
 }
 
 config.bc = {
@@ -41,22 +42,17 @@ config.bc = {
 
 config.output = {
   ncycle_out = 100,
-  dt_hdf5 = 0.1,
+  dt_hdf5 = 0.05,
   dt_growth_frac = 1.01,
   history = {
     fn = "noh.hst",
   },
 }
 
-config.fluid = {
-  limiter = {
-    enabled = true,
-    type = "moment",
-    b_tvd = 1.0,
-    m_tvb = 0.0,
-    tci_opt = true,
-    tci_val = 0.1,
-    characteristic = false,
+config.limiter = {
+  slope = {
+    method = "minmod",
+    troubled_cell = { enabled = false, threshold = 0.1 },
   },
 }
 

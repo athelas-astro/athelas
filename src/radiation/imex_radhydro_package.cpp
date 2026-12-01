@@ -11,6 +11,7 @@
 #include "eos/eos.hpp"
 #include "eos/eos_variant.hpp"
 #include "fluid/fluid_utilities.hpp"
+#include "fluid/thermodynamic_reconstruction.hpp"
 #include "geometry/mesh.hpp"
 #include "kokkos_abstraction.hpp"
 #include "loop_layout.hpp"
@@ -22,18 +23,79 @@ using basis::NodalBasis, basis::basis_eval;
 using eos::EOS;
 using fluid::numerical_flux_fluid_with_boundary;
 
-void radiation_source_implicit(const StageData &stage_data,
-                               AthelasArray3D<double> R,
-                               AthelasArray4D<double> delta, const Mesh &mesh,
-                               const TimeStepInfo &dt_info) {
-  static const IndexRange ib(mesh.domain<Domain::Interior>());
-  static const IndexRange qb(mesh.n_nodes());
+namespace {
 
-  static const bool ionization_enabled = stage_data.enabled("ionization");
+// Ionization data of the local source. Empty when ionization is off.
+struct SourceIonization {
+  AthelasArray2D<double> number_density, free_ye, ybar, sigma1, sigma2, sigma3,
+      e_ion_corr;
+  AthelasArray3D<double> bulk;
 
-  auto evolved = stage_data.get_field("evolved");
+  static auto from(const StageData &stage_data) -> SourceIonization {
+    if (!stage_data.enabled("ionization")) {
+      return {};
+    }
+    const auto *const ionization_state = stage_data.ionization_state();
+    return {.number_density = stage_data.comps()->number_density(),
+            .free_ye = ionization_state->free_ye(),
+            .ybar = ionization_state->ybar(),
+            .sigma1 = ionization_state->sigma1(),
+            .sigma2 = ionization_state->sigma2(),
+            .sigma3 = ionization_state->sigma3(),
+            .e_ion_corr = ionization_state->e_ion_corr(),
+            .bulk = stage_data.get_field("bulk_composition")};
+  }
+
+  // The arrays include the two face points: node q is at q + 1.
+  template <IonizationPhysics Ionization>
+  [[nodiscard]]
+  KOKKOS_INLINE_FUNCTION auto content(const int i, const int q) const
+      -> RadHydroSolverIonizationContent {
+    if constexpr (Ionization == IonizationPhysics::Active) {
+      return {.number_density = number_density(i, q + 1),
+              .free_ye = free_ye(i, q + 1),
+              .ybar = ybar(i, q + 1),
+              .sigma1 = sigma1(i, q + 1),
+              .sigma2 = sigma2(i, q + 1),
+              .sigma3 = sigma3(i, q + 1),
+              .e_ion_corr = e_ion_corr(i, q + 1),
+              .X = bulk(i, q + 1, 0),
+              .Z = bulk(i, q + 1, 2)};
+    } else {
+      return {};
+    }
+  }
+};
+
+template <IonizationPhysics Ionization>
+KOKKOS_INLINE_FUNCTION auto
+source_lambda(const RadHydroSolverIonizationContent &content,
+              const double temperature) -> eos::EOSLambda {
+  eos::EOSLambda lambda;
+  if constexpr (Ionization == IonizationPhysics::Active) {
+    lambda.data[0] = content.number_density;
+    lambda.data[1] = content.free_ye;
+    lambda.data[2] = content.ybar;
+    lambda.data[3] = content.sigma1;
+    lambda.data[4] = content.sigma2;
+    lambda.data[5] = content.sigma3;
+    lambda.data[6] = content.e_ion_corr;
+    lambda.data[7] = temperature;
+  }
+  return lambda;
+}
+
+template <IonizationPhysics Ionization>
+auto solve_local_sources(const StageData &stage_data,
+                         AthelasArray3D<double> ustar,
+                         AthelasArray3D<double> stage_value,
+                         AthelasArray4D<double> delta, const Mesh &mesh,
+                         const TimeStepInfo &dt_info) -> int {
+  constexpr int NUM_VARS = 5;
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+  const IndexRange qb(mesh.n_nodes());
+
   auto derived = stage_data.get_field("derived");
-
   const int idx_tau = stage_data.var_index("evolved", "specific_volume");
   const int idx_vel = stage_data.var_index("evolved", "velocity");
   const int idx_ener =
@@ -46,106 +108,121 @@ void radiation_source_implicit(const StageData &stage_data,
 
   const auto &eos = stage_data.eos();
   const auto &opac = stage_data.opac();
+  const auto ionization = SourceIonization::from(stage_data);
+  const int stage = dt_info.stage;
+  const double dt_a_ii = dt_info.dt_coef;
 
-  constexpr int NUM_VARS = 5;
-  if (ionization_enabled) {
-    const auto *const ionization_state = stage_data.ionization_state();
-    const auto *const comps = stage_data.comps();
-    auto number_density = comps->number_density();
-    auto ye = comps->ye();
-    auto ybar = ionization_state->ybar();
-    auto sigma1 = ionization_state->sigma1();
-    auto sigma2 = ionization_state->sigma2();
-    auto sigma3 = ionization_state->sigma3();
-    auto e_ion_corr = ionization_state->e_ion_corr();
-    auto bulk = stage_data.get_field("bulk_composition");
-    athelas::par_for(
-        DEFAULT_LOOP_PATTERN, "Radiation :: Implicit sources", DevExecSpace(),
-        ib.s, ib.e, qb.s, qb.e, KOKKOS_LAMBDA(const int i, const int q) {
-          const auto evolved_i = Kokkos::subview(evolved, i, q, Kokkos::ALL);
-          const auto uaf_i = Kokkos::subview(derived, i, q, Kokkos::ALL);
-          const auto Ustar_i = Kokkos::subview(R, i, q, Kokkos::ALL);
-          const RadHydroSolverIonizationContent content{
-              .number_density = number_density(i, q + 1),
-              .ye = ye(i, q + 1),
-              .ybar = ybar(i, q + 1),
-              .sigma1 = sigma1(i, q + 1),
-              .sigma2 = sigma2(i, q + 1),
-              .sigma3 = sigma3(i, q + 1),
-              .e_ion_corr = e_ion_corr(i, q + 1),
-              .X = bulk(i, q + 1, 0),
-              .Z = bulk(i, q + 1, 2)};
+  int failures = 0;
+  athelas::par_reduce(
+      DEFAULT_LOOP_PATTERN, "Radiation :: Implicit sources", DevExecSpace(),
+      ib.s, ib.e, qb.s, qb.e,
+      KOKKOS_LAMBDA(const int i, const int q, int &failed) {
+        const auto ustar_i = Kokkos::subview(ustar, i, q, Kokkos::ALL);
+        const auto content = ionization.template content<Ionization>(i, q);
+        // The derived arrays include the two face points: node q is at q + 1.
+        auto lambda =
+            source_lambda<Ionization>(content, derived(i, q + 1, idx_tgas));
 
-          Kokkos::Array<double, NUM_VARS> scratch_sol;
+        Kokkos::Array<double, NUM_VARS> solution;
+        for (int v = 0; v < NUM_VARS; ++v) {
+          solution[v] = ustar_i(v);
+        }
 
-          // set radhydro vars
-          // scratch_sol[0] = Ustar_i(0);
-          for (int v = 0; v < NUM_VARS; ++v) {
-            // Ustar_i(v) += delta(dt_info.stage, i, q, v - 1) *
-            // dt_info.dt_coef;
-            scratch_sol[v] = Ustar_i(v);
-          }
+        const double emin = min_sie(eos, 1.0 / ustar_i(idx_tau), lambda.ptr());
 
-          const double rho = 1.0 / evolved_i(idx_tau);
-          eos::EOSLambda lambda;
-          lambda.data[0] = content.number_density;
-          lambda.data[1] = content.ye;
-          lambda.data[2] = content.ybar;
-          lambda.data[3] = content.sigma1;
-          lambda.data[4] = content.sigma2;
-          lambda.data[5] = content.sigma3;
-          lambda.data[6] = content.e_ion_corr;
-          lambda.data[7] = uaf_i(idx_tgas);
-          const double emin = min_sie(eos, rho, lambda.ptr());
+        if (!newton_radhydro_fd(dt_a_ii, emin, ustar_i, content, solution, eos,
+                                opac, lambda, idx_tau, idx_vel, idx_ener,
+                                idx_rad_energy, idx_rad_flux)) {
+          ++failed;
+        }
 
-          newton_radhydro<IonizationPhysics::Active>(
-              dt_info.dt_coef, emin, Ustar_i, uaf_i, content, scratch_sol, eos,
-              opac, lambda, idx_tau, idx_vel, idx_ener, idx_rad_energy,
-              idx_rad_flux, idx_tgas);
+        for (int v = 1; v < NUM_VARS; ++v) {
+          delta(stage, i, q, v - 1) = (solution[v] - ustar_i(v)) / dt_a_ii;
+          stage_value(i, q, v) = solution[v];
+        }
+      },
+      Kokkos::Sum<int>(failures));
 
-          for (int v = 1; v < NUM_VARS; ++v) {
-            // Ustar_i(v) -= delta(dt_info.stage, i, q, v - 1) *
-            // dt_info.dt_coef;
-            delta(dt_info.stage, i, q, v - 1) =
-                (scratch_sol[v] - Ustar_i(v)) / dt_info.dt_coef;
-          }
-        });
+  return failures;
+}
+
+template <IonizationPhysics Ionization>
+void evaluate_local_sources(const StageData &stage_data,
+                            AthelasArray3D<double> state,
+                            AthelasArray4D<double> delta, const int stage,
+                            const Mesh &mesh) {
+  constexpr double c2 = constants::c_cgs * constants::c_cgs;
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+  const IndexRange qb(mesh.n_nodes());
+
+  auto derived = stage_data.get_field("derived");
+  const int idx_tau = stage_data.var_index("evolved", "specific_volume");
+  const int idx_vel = stage_data.var_index("evolved", "velocity");
+  const int idx_ener =
+      stage_data.var_index("evolved", "specific_total_fluid_energy");
+  const int idx_rad_energy =
+      stage_data.var_index("evolved", "specific_radiation_energy");
+  const int idx_rad_flux =
+      stage_data.var_index("evolved", "specific_radiation_flux");
+  const int idx_tgas = stage_data.var_index("derived", "gas_temperature");
+
+  const auto &eos = stage_data.eos();
+  const auto &opac = stage_data.opac();
+  const auto ionization = SourceIonization::from(stage_data);
+
+  athelas::par_for(
+      DEFAULT_LOOP_PATTERN, "Radiation :: Source rates", DevExecSpace(), ib.s,
+      ib.e, qb.s, qb.e, KOKKOS_LAMBDA(const int i, const int q) {
+        const auto content = ionization.template content<Ionization>(i, q);
+        auto lambda =
+            source_lambda<Ionization>(content, derived(i, q + 1, idx_tgas));
+
+        RadSourceInputs src_in;
+        src_in.rho = 1.0 / state(i, q, idx_tau);
+        src_in.e = state(i, q, idx_ener);
+        src_in.v = state(i, q, idx_vel);
+        src_in.erad = state(i, q, idx_rad_energy);
+        src_in.frad = state(i, q, idx_rad_flux);
+        src_in.etot = src_in.e + src_in.erad;
+        src_in.m_tot = src_in.v + src_in.frad / c2;
+        src_in.X = content.X;
+        src_in.Z = content.Z;
+        src_in.eos = &eos;
+        src_in.opac = &opac;
+        const auto [se, sv] = compute_rad_sources(src_in, lambda.ptr());
+
+        delta(stage, i, q, 0) = sv;
+        delta(stage, i, q, 1) = se;
+        delta(stage, i, q, 2) = -se;
+        delta(stage, i, q, 3) = -c2 * sv;
+      });
+}
+
+} // namespace
+
+auto radiation_source_implicit(const StageData &stage_data,
+                               AthelasArray3D<double> ustar,
+                               AthelasArray3D<double> stage_value,
+                               AthelasArray4D<double> delta, const Mesh &mesh,
+                               const TimeStepInfo &dt_info) -> int {
+  if (stage_data.enabled("ionization")) {
+    return solve_local_sources<IonizationPhysics::Active>(
+        stage_data, ustar, stage_value, delta, mesh, dt_info);
+  }
+  return solve_local_sources<IonizationPhysics::Inactive>(
+      stage_data, ustar, stage_value, delta, mesh, dt_info);
+}
+
+void radiation_source_rate(const StageData &stage_data,
+                           AthelasArray3D<double> state,
+                           AthelasArray4D<double> delta, const int stage,
+                           const Mesh &mesh) {
+  if (stage_data.enabled("ionization")) {
+    evaluate_local_sources<IonizationPhysics::Active>(stage_data, state, delta,
+                                                      stage, mesh);
   } else {
-    const RadHydroSolverIonizationContent content;
-    athelas::par_for(
-        DEFAULT_FLAT_LOOP_PATTERN, "Radiation :: Implicit sources",
-        DevExecSpace(), ib.s, ib.e, qb.s, qb.e,
-        KOKKOS_LAMBDA(const int i, const int q) {
-          const auto evolved_i = Kokkos::subview(evolved, i, q, Kokkos::ALL);
-          const auto uaf_i = Kokkos::subview(derived, i, q, Kokkos::ALL);
-          const auto Ustar_i = Kokkos::subview(R, i, q, Kokkos::ALL);
-
-          Kokkos::Array<double, NUM_VARS> scratch_sol;
-
-          // set radhydro vars
-          // scratch_sol[0] = Ustar_i(0);
-          for (int v = 0; v < NUM_VARS; ++v) {
-            // Ustar_i(v) += delta(dt_info.stage, i, q, v - 1) *
-            // dt_info.dt_coef;
-            scratch_sol[v] = Ustar_i(v);
-          }
-
-          const double rho = 1.0 / evolved_i(idx_tau);
-          eos::EOSLambda lambda;
-          const double emin = min_sie(eos, rho, lambda.ptr());
-
-          newton_radhydro<IonizationPhysics::Inactive>(
-              dt_info.dt_coef, emin, Ustar_i, uaf_i, content, scratch_sol, eos,
-              opac, lambda, idx_tau, idx_vel, idx_ener, idx_rad_energy,
-              idx_rad_flux, idx_tgas);
-
-          for (int v = 1; v < NUM_VARS; ++v) {
-            // Ustar_i(v) -= delta(dt_info.stage, i, q, v - 1) *
-            // dt_info.dt_coef;
-            delta(dt_info.stage, i, q, v - 1) =
-                (scratch_sol[v] - Ustar_i(v)) / dt_info.dt_coef;
-          }
-        });
+    evaluate_local_sources<IonizationPhysics::Inactive>(stage_data, state,
+                                                        delta, stage, mesh);
   }
 }
 
@@ -159,21 +236,26 @@ void radiation_source_implicit(const StageData &stage_data,
 RadHydroPackage::RadHydroPackage(const ProblemIn *pin, int n_stages, int nq,
                                  BoundaryConditions *bcs, double cfl, int nx,
                                  bool active)
-    : active_(active), cfl_(cfl), ap_coefficient_(pin->param()->get<double>(
-                                      "radiation.ap_coefficient", 1.0)),
+    : active_(active), cfl_(cfl),
+      llf_damping_coefficient_(
+          pin->param()->get<double>("radiation.llf_damping_coefficient")),
       bcs_(bcs), dFlux_num_("hydro::dFlux_num_", nx + 2 + 1, 5),
       u_f_l_("hydro::u_f_l_", nx + 2, 5), u_f_r_("hydro::u_f_r_", nx + 2, 5),
       delta_("radhydro delta", n_stages, nx + 2, nq, 5),
-      delta_im_("radhydro delta implicit", n_stages, nx + 2, nq, 4) {}
+      delta_im_("radhydro delta implicit", n_stages, nx + 2, nq, 4),
+      bel_config_(bel::BoundLimiterConfig::from(pin)),
+      fluid_bel_enabled_(
+          pin->param()->get<bool>("limiter.bound.fluid.enabled")),
+      radiation_bel_enabled_(
+          pin->param()->get<bool>("limiter.bound.radiation.enabled")) {}
 
 auto RadHydroPackage::update_explicit(const StageData &stage_data,
                                       const TimeStepInfo &dt_info) const
     -> UpdateStatus {
   const auto &mesh = stage_data.mesh();
   const auto &basis = stage_data.basis();
-  static const IndexRange ib(mesh.domain<Domain::Interior>());
-  static const IndexRange qb(mesh.n_nodes());
-  static const IndexRange vb(NUM_VARS_);
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+  const IndexRange qb(mesh.n_nodes());
 
   const auto stage = dt_info.stage;
 
@@ -199,15 +281,39 @@ auto RadHydroPackage::update_explicit(const StageData &stage_data,
   return UpdateStatus::Success;
 } // update_explicit
 
-auto RadHydroPackage::update_implicit(const StageData &stage_data,
-                                      AthelasArray3D<double> R,
+auto RadHydroPackage::update_implicit(StageData &stage_data,
+                                      AthelasArray3D<double> ustar,
                                       const TimeStepInfo &dt_info)
     -> UpdateStatus {
-  const auto &mesh = stage_data.mesh();
-  // compute radiation-matter coupling sources implicitly with Newton-Raphson.
-  radiation_source_implicit(stage_data, R, delta_im_, mesh, dt_info);
+  if (ustar_bounded_.extent(0) != ustar.extent(0) ||
+      ustar_bounded_.extent(1) != ustar.extent(1) ||
+      ustar_bounded_.extent(2) != ustar.extent(2)) {
+    ustar_bounded_ =
+        AthelasArray3D<double>("radhydro bounded predictor", ustar.extent(0),
+                               ustar.extent(1), ustar.extent(2));
+  }
 
-  return UpdateStatus::Success;
+  Kokkos::deep_copy(ustar_bounded_, ustar);
+
+  if (radiation_bel_enabled_) {
+    bel::apply_bound_enforcing_limiter_rad(
+        ustar_bounded_, bel::LimiterContext::from(stage_data, bel_config_));
+  }
+
+  if (fluid_bel_enabled_) {
+    bel::apply_bound_enforcing_limiter(ustar_bounded_, stage_data, bel_config_);
+  }
+
+  const auto &mesh = stage_data.mesh();
+  const int failures = radiation_source_implicit(
+      stage_data, ustar_bounded_, ustar, delta_im_, mesh, dt_info);
+
+  return failures == 0 ? UpdateStatus::Success : UpdateStatus::Failure;
+}
+
+void RadHydroPackage::initialize_stage_zero_rhs(StageData &stage_data,
+                                                AthelasArray3D<double> state) {
+  radiation_source_rate(stage_data, state, delta_im_, 0, stage_data.mesh());
 }
 
 /**
@@ -215,11 +321,11 @@ auto RadHydroPackage::update_implicit(const StageData &stage_data,
  */
 void RadHydroPackage::apply_delta(AthelasArray3D<double> lhs,
                                   const TimeStepInfo &dt_info) const {
-  static const int nx = static_cast<int>(lhs.extent(0));
-  static const int nq = static_cast<int>(lhs.extent(1));
-  static const IndexRange ib(std::make_pair(1, nx - 2));
-  static const IndexRange qb(nq);
-  static const IndexRange vb(NUM_VARS_);
+  const int nx = static_cast<int>(lhs.extent(0));
+  const int nq = static_cast<int>(lhs.extent(1));
+  const IndexRange ib(std::make_pair(1, nx - 2));
+  const IndexRange qb(nq);
+  const IndexRange vb(NUM_VARS_);
 
   const int stage = dt_info.stage;
 
@@ -240,33 +346,8 @@ void RadHydroPackage::apply_delta(AthelasArray3D<double> lhs,
  * @brief zero delta field
  */
 void RadHydroPackage::zero_delta() const noexcept {
-  static const IndexRange sb(static_cast<int>(delta_.extent(0)));
-  static const IndexRange ib(static_cast<int>(delta_.extent(1)));
-  static const IndexRange qb(static_cast<int>(delta_.extent(2)));
-  static const IndexRange vb(static_cast<int>(delta_.extent(3)));
-
-  // We store the last stage source in the state = 0 slot.
-  // That is, G(U^0) <- G(U^n).
-  // In an ESDIRK tableau we reuse this for the first stage.
-  const int ns = sb.e;
-  athelas::par_for(
-      DEFAULT_LOOP_PATTERN, "RadHydro :: Zero delta", DevExecSpace(), ib.s,
-      ib.e, qb.s, qb.e, KOKKOS_CLASS_LAMBDA(const int i, const int q) {
-        for (int v = vb.s; v <= vb.e - 1; ++v) {
-          delta_im_(0, i, q, v) = delta_im_(ns, i, q, v);
-        }
-      });
-
-  athelas::par_for(
-      DEFAULT_LOOP_PATTERN, "RadHydro :: Zero delta_im", DevExecSpace(),
-      sb.s + 1, sb.e, ib.s, ib.e, qb.s, qb.e,
-      KOKKOS_CLASS_LAMBDA(const int s, const int i, const int q) {
-        for (int v = vb.s; v <= vb.e - 1; ++v) {
-          delta_im_(s, i, q, v) = 0.0;
-        }
-      });
-
   Kokkos::deep_copy(delta_, 0.0);
+  Kokkos::deep_copy(delta_im_, 0.0);
 }
 
 // Compute the divergence of the flux term for the update
@@ -283,40 +364,41 @@ void RadHydroPackage::radhydro_divergence(const StageData &stage_data,
 
   const auto &nNodes = mesh.n_nodes();
   static constexpr int ilo = 1;
-  static const auto &ihi = mesh.get_ihi();
-  static const IndexRange ib(mesh.domain<Domain::Interior>());
-  static const IndexRange qb(mesh.n_nodes());
-  static const IndexRange vb(NUM_VARS_);
+  const auto &ihi = mesh.get_ihi();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+  const IndexRange qb(mesh.n_nodes());
+  const IndexRange vb(NUM_VARS_);
 
-  static const int idx_tau = stage_data.var_index("evolved", "specific_volume");
-  static const int idx_vel = stage_data.var_index("evolved", "velocity");
-  static const int idx_ener =
+  const int idx_tau = stage_data.var_index("evolved", "specific_volume");
+  const int idx_vel = stage_data.var_index("evolved", "velocity");
+  const int idx_ener =
       stage_data.var_index("evolved", "specific_total_fluid_energy");
-  static const int idx_pre = stage_data.var_index("derived", "pressure");
-  static const int idx_cs = stage_data.var_index("derived", "sound_speed");
-  static const int idx_density = stage_data.var_index("derived", "density");
-  static const int idx_radener =
+  const int idx_pre = stage_data.var_index("derived", "pressure");
+  const int idx_cs = stage_data.var_index("derived", "sound_speed");
+  const int idx_density = stage_data.var_index("derived", "density");
+  const int idx_radener =
       stage_data.var_index("evolved", "specific_radiation_energy");
-  static const int idx_radflux =
+  const int idx_radflux =
       stage_data.var_index("evolved", "specific_radiation_flux");
-  static const int idx_vstar =
-      stage_data.var_index("interface", "interface_velocity");
-  static const int idx_tgas =
-      stage_data.var_index("derived", "gas_temperature");
+  const int idx_vstar = stage_data.var_index("interface", "interface_velocity");
+  const int idx_tgas = stage_data.var_index("derived", "gas_temperature");
 
   auto sqrt_gm = mesh.sqrt_gm();
   auto weights = mesh.weights();
   auto dr = mesh.widths();
+  auto centers = mesh.centers();
 
   auto phi = basis.phi();
   auto dphi = basis.dphi();
   const auto fluid_bcs = bc::fluid_bc_data(bcs_);
   const auto rad_bcs = bc::radiation_bc_data(bcs_);
   const auto &opac = stage_data.opac();
-  const double ap_coefficient = ap_coefficient_;
+  const double llf_damping_coefficient = llf_damping_coefficient_;
+
   // C = 0 recovers standard LLF; skip the per-face opacity work entirely.
-  const bool ap_correction = ap_coefficient > 0.0;
+  const bool llf_damping = llf_damping_coefficient > 0.0;
   const bool composition_enabled = stage_data.enabled("composition");
+
   AthelasArray3D<double> bulk;
   if (composition_enabled) {
     bulk = stage_data.get_field("bulk_composition");
@@ -356,9 +438,6 @@ void RadHydroPackage::radhydro_divergence(const StageData &stage_data,
         // --- Numerical Fluxes ---
 
         // Riemann Problem
-        // auto [flux_u, flux_p] = numerical_flux_gudonov( u_f_l_(i,  1 ),
-        // u_f_r_(i,  1
-        // ), P_L, P_R, lam_L, lam_R);
         const FluidRiemannState left{.tau = u_f_l_(i, idx_tau),
                                      .v = u_f_l_(i, idx_vel),
                                      .p = Pgas_L,
@@ -382,11 +461,11 @@ void RadHydroPackage::radhydro_divergence(const StageData &stage_data,
         const double vstar = flux_u;
 
         // Asymptotic preserving flux correction
-        // Compute beta = 1 / (1 + ap_coefficient * tau) where
+        // Compute beta = 1 / (1 + llf_damping_coefficient * tau) where
         // tau is face averaged rho kappa dr (except on physical boundaries).
         double beta = 1.0;
-        if (ap_correction) {
-          double tau_face = 0.0;
+        double tau_face = 0.0;
+        if (llf_damping) {
           if (i == ib.s) {
             tau_face =
                 cell_optical_depth(opac, derived, bulk, composition_enabled,
@@ -404,11 +483,12 @@ void RadHydroPackage::radhydro_divergence(const StageData &stage_data,
                                    idx_tgas, i, 0, rhoR, dr(i));
             tau_face = face_optical_depth(tau_L, tau_R);
           }
-          beta = ap_dissipation_factor(tau_face, ap_coefficient);
+          beta = ap_dissipation_factor(tau_face, llf_damping_coefficient);
         }
+
         const auto rad_flux = numerical_flux_rad_with_boundary(
-            i, ib.s, ib.e + 1, rad_bcs, RadBoundaryState{.E = E_L, .F = F_L},
-            RadBoundaryState{.E = E_R, .F = F_R}, vstar, beta);
+            i, ib.s, ib.e + 1, rad_bcs, RadState{.E = E_L, .F = F_L},
+            RadState{.E = E_R, .F = F_R}, vstar, beta);
 
         dFlux_num_(i, idx_tau) = -flux_u;
         dFlux_num_(i, idx_vel) = flux_p;
@@ -424,18 +504,23 @@ void RadHydroPackage::radhydro_divergence(const StageData &stage_data,
 
   if (nNodes > 1) [[likely]] {
     // --- Volume Term ---
-    auto derived = stage_data.get_field("derived");
     basis::volume_term<NUM_VARS_>(
         delta_, dphi, weights, sqrt_gm, stage, nNodes, ib, qb,
         KOKKOS_LAMBDA(const int i, const int q)
             ->Kokkos::Array<double, NUM_VARS_> {
               const double pressure = derived(i, q + 1, idx_pre);
-              const double rho = derived(i, q, idx_density);
+              const double rho = derived(i, q + 1, idx_density);
               const double vel = evolved(i, q, idx_vel);
               const double e_rad = evolved(i, q, idx_radener) * rho;
               const double f_rad = evolved(i, q, idx_radflux) * rho;
               const double p_rad = compute_closure(e_rad, f_rad);
-              const double vstar = interface(i, idx_vstar);
+              // Mesh velocity at this volume node. The nodes sit at fixed
+              // mass, so they move with the fluid: the frame velocity is the
+              // nodal fluid velocity, as in the implicit package. A linear
+              // interpolation of the face velocities is not the node
+              // velocity (the cell map is not affine in eta) and limits P2
+              // to second order.
+              const double vstar = vel;
               const auto [flux1, flux2, flux3] =
                   athelas::fluid::flux_fluid(vel, pressure);
               const auto [flux_e, flux_f] =
@@ -456,19 +541,25 @@ auto RadHydroPackage::min_timestep(const StageData &stage_data,
   static constexpr double MAX_DT = std::numeric_limits<double>::max();
   static constexpr double MIN_DT = 100.0 * std::numeric_limits<double>::min();
 
-  static const IndexRange ib(mesh.domain<Domain::Interior>());
+  const IndexRange ib(mesh.domain<Domain::Interior>());
 
   const auto dr = mesh.widths();
+  auto interface = stage_data.get_field<AthelasArray2D<double>>("interface");
+  const int idx_vstar = stage_data.var_index("interface", "interface_velocity");
 
+  // The M1 wave speeds are at most c in the lab frame. Relative to a face
+  // that moves at vstar they are at most c + |vstar|.
   double dt_out = 0.0;
   athelas::par_reduce(
       DEFAULT_FLAT_LOOP_PATTERN, "RadHydro :: timestep restriction",
       DevExecSpace(), ib.s, ib.e,
-      KOKKOS_CLASS_LAMBDA(const int i, double &lmin) {
-        static constexpr double eigval = constants::c_cgs;
-        const double dt_old = dr(i) / eigval;
+      KOKKOS_LAMBDA(const int i, double &lmin) {
+        const double face_speed =
+            std::max(std::abs(interface(i, idx_vstar)),
+                     std::abs(interface(i + 1, idx_vstar)));
+        const double dt_cell = dr(i) / (constants::c_cgs + face_speed);
 
-        lmin = std::min(dt_old, lmin);
+        lmin = std::min(dt_cell, lmin);
       },
       Kokkos::Min<double>(dt_out));
 
@@ -509,8 +600,8 @@ void RadHydroPackage::fill_derived(StageData &stage_data,
   const auto &eos = stage_data.eos();
 
   const int nNodes = mesh.n_nodes();
-  static const IndexRange ib(mesh.domain<Domain::Interior>());
-  static const bool ionization_enabled = stage_data.enabled("ionization");
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+  const bool ionization_enabled = stage_data.enabled("ionization");
 
   auto phi = basis.phi();
 
@@ -526,17 +617,8 @@ void RadHydroPackage::fill_derived(StageData &stage_data,
   // separately. In that case the temperature solve is coupled to a Saha
   // solve.
   if (ionization_enabled) {
-    auto *const ionization_state = stage_data.ionization_state();
-    if (ionization_state->solver() == atom::SahaSolver::Linear) {
-      atom::compute_temperature_with_saha<eos::EOSInversion::Sie,
-                                          atom::SahaSolver::Linear>(stage_data,
-                                                                    mesh);
-    }
-    if (ionization_state->solver() == atom::SahaSolver::Log) {
-      atom::compute_temperature_with_saha<eos::EOSInversion::Sie,
-                                          atom::SahaSolver::Log>(stage_data,
-                                                                 mesh);
-    }
+    atom::compute_temperature_with_saha<eos::EOSInversion::Sie>(
+        stage_data, mesh, {.fill_thermodynamics = true});
   } else {
     athelas::par_for(
         DEFAULT_FLAT_LOOP_PATTERN, "RadHydro :: Fill derived :: temperature",
@@ -544,86 +626,25 @@ void RadHydroPackage::fill_derived(StageData &stage_data,
           double lambda[eos::EOS_LAMBDA_SIZE] = {};
           for (int q = 0; q < nNodes + 2; ++q) {
             const double rho = 1.0 / basis_eval(phi, evolved, i, idx_tau, q);
-            const double vel = basis_eval(phi, evolved, i, idx_vel, q);
-            const double emt = basis_eval(phi, evolved, i, idx_ener, q);
-            const double sie = emt - 0.5 * vel * vel;
+            const double sie = fluid::specific_internal_energy_at_point(
+                phi, evolved, i, q, nNodes, idx_vel, idx_ener);
             derived(i, q, idx_tgas) =
                 temperature_from_density_sie(eos, rho, sie, lambda);
           }
         });
   }
 
-  if (ionization_enabled) {
-    const auto *const comps = stage_data.comps();
-    const auto number_density = comps->number_density();
-    auto ye = comps->ye();
-
-    const auto *const ionization_state = stage_data.ionization_state();
-    auto ybar = ionization_state->ybar();
-    auto e_ion_corr = ionization_state->e_ion_corr();
-    auto sigma1 = ionization_state->sigma1();
-    auto sigma2 = ionization_state->sigma2();
-    auto sigma3 = ionization_state->sigma3();
+  if (!ionization_enabled) {
     athelas::par_for(
         DEFAULT_FLAT_LOOP_PATTERN, "RadHydro :: fill derived", DevExecSpace(),
         ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
           for (int q = 0; q < nNodes + 2; ++q) {
             const double tau = basis_eval(phi, evolved, i, idx_tau, q);
             const double vel = basis_eval(phi, evolved, i, idx_vel, q);
-            const double emt = basis_eval(phi, evolved, i, idx_ener, q);
-
-            // const double e_rad = basis_->basis_eval(evolved, i, 3, q +
-            // 1); const double f_rad = basis_->basis_eval(evolved, i, 4, q
-            // + 1);
-
-            // const double flux_fact = flux_factor(e_rad, f_rad);
-
             const double rho = 1.0 / tau;
             const double momentum = rho * vel;
-            const double sie = (emt - 0.5 * vel * vel);
-
-            eos::EOSLambda lambda;
-            lambda.data[0] = number_density(i, q);
-            lambda.data[1] = ye(i, q);
-            lambda.data[2] = ybar(i, q);
-            lambda.data[3] = sigma1(i, q);
-            lambda.data[4] = sigma2(i, q);
-            lambda.data[5] = sigma3(i, q);
-            lambda.data[6] = e_ion_corr(i, q);
-            lambda.data[7] = derived(i, q, idx_tgas);
-
-            const double t_gas = derived(i, q, idx_tgas);
-            const double pressure = pressure_from_density_temperature(
-                eos, rho, t_gas, lambda.ptr());
-            const double cs = sound_speed_from_density_temperature_pressure(
-                eos, rho, t_gas, pressure, lambda.ptr());
-
-            derived(i, q, idx_density) = rho;
-            derived(i, q, idx_momentum) = momentum;
-            derived(i, q, idx_sie) = sie;
-
-            derived(i, q, idx_pressure) = pressure;
-            derived(i, q, idx_cs) = cs;
-          }
-        });
-  } else {
-    athelas::par_for(
-        DEFAULT_FLAT_LOOP_PATTERN, "RadHydro :: fill derived", DevExecSpace(),
-        ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
-          for (int q = 0; q < nNodes + 2; ++q) {
-            const double tau = basis_eval(phi, evolved, i, idx_tau, q);
-            const double vel = basis_eval(phi, evolved, i, idx_vel, q);
-            const double emt = basis_eval(phi, evolved, i, idx_ener, q);
-
-            // const double e_rad = basis_->basis_eval(evolved, i, 3, q +
-            // 1); const double f_rad = basis_->basis_eval(evolved, i, 4, q
-            // + 1);
-
-            // const double flux_fact = flux_factor(e_rad, f_rad);
-
-            const double rho = 1.0 / tau;
-            const double momentum = rho * vel;
-            const double sie = (emt - 0.5 * vel * vel);
+            const double sie = fluid::specific_internal_energy_at_point(
+                phi, evolved, i, q, nNodes, idx_vel, idx_ener);
 
             eos::EOSLambda lambda;
 

@@ -4,7 +4,7 @@ local config = dofile("../inputs/sod.lua")
 -- Override key pieces
 config.mesh.xr = 5.0
 config.mesh.nx = 256
-config.problem.cfl = 0.8
+config.problem.cfl = 0.5
 config.problem.params = {
   vL = 0.0,
   vR = 0.0,

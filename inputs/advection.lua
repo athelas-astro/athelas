@@ -16,7 +16,7 @@ config.mesh = {
   nx = 2048,
   xl = 0.0,
   xr = 1.0,
-  grid_type = "uniform",
+  type = "uniform",
 }
 
 config.physics = {

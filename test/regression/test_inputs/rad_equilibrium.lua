@@ -17,7 +17,7 @@ config.mesh = {
   nx = 1,
   xl = 0.0,
   xr = 1.0,
-  grid_type = "uniform",
+  type = "uniform",
 }
 
 config.physics = {
@@ -32,7 +32,7 @@ config.physics = {
 config.time = {
   t_end = 1.0e-07,
   nlim = -1,
-  integrator = "IMEX_ARK32_ESDIRK",
+  integrator = "IMEX_ARS222",
 }
 
 config.basis = {
@@ -54,27 +54,14 @@ config.output = {
   ncycle_out = 100,
 }
 
-config.fluid = {
-  limiter = {
-    enabled = true,
-    type = "minmod",
-    tci_opt = false,
-    tci_val = 0.1,
-    characteristic = false,
+config.limiter = {
+  slope = {
+    method = "minmod",
   },
 }
 
 config.radiation = {
   discretization = "explicit",
-  limiter = {
-    enabled = true,
-    type = "minmod",
-    m_tvb = 0.0,
-    b_tvd = 1.0,
-    tci_opt = false,
-    tci_val = 0.1,
-    characteristic = false,
-  },
 }
 
 config.eos = {

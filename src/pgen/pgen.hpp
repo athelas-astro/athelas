@@ -16,6 +16,7 @@
 #include "geometry/mesh.hpp"
 #include "interface/state.hpp"
 #include "pgen/advection.hpp"
+#include "pgen/barenblatt.hpp"
 #include "pgen/ejecta_csm.hpp"
 #include "pgen/gas_collapse.hpp"
 #include "pgen/hydrostatic_balance.hpp"
@@ -27,9 +28,12 @@
 #include "pgen/problem_in.hpp"
 #include "pgen/progenitor.hpp"
 #include "pgen/rad_advection.hpp"
+#include "pgen/rad_diffusion.hpp"
 #include "pgen/rad_equilibrium.hpp"
+#include "pgen/rad_linear_wave.hpp"
 #include "pgen/rad_shock.hpp"
 #include "pgen/rad_shock_steady.hpp"
+#include "pgen/rad_smooth_flow.hpp"
 #include "pgen/sedov.hpp"
 #include "pgen/shockless_noh.hpp"
 #include "pgen/shocktube.hpp"
@@ -43,10 +47,11 @@ namespace athelas {
  * Initialize the mesh_state for various problems.
  **/
 void initialize_fields(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
-  std::print("# Running problem generator... ");
+  std::println("# Running problem generator ...");
 
   using init_fn = void (*)(MeshState &, Mesh *, ProblemIn *);
   static const std::unordered_map<std::string_view, init_fn> pgen_registry = {
+      {"barenblatt", &pgen::barenblatt::init},
       {"supernova", &pgen::progenitor::init},
       {"shocktube", &pgen::shocktube::init},
       {"shu_osher", &pgen::shu_osher::init},
@@ -61,7 +66,9 @@ void initialize_fields(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
       {"ejecta_csm", &pgen::ejecta_csm::init},
       {"rad_equilibrium", &pgen::rad_equilibrium::init},
       {"rad_advection", &pgen::rad_advection::init},
-      {"rad_diffusion_wave", &pgen::rad_advection::init},
+      {"rad_diffusion", &pgen::rad_diffusion::init},
+      {"rad_linear_wave", &pgen::rad_linear_wave::init},
+      {"rad_smooth_flow", &pgen::rad_smooth_flow::init},
       {"rad_shock_steady", &pgen::rad_shock_steady::init},
       {"rad_shock", &pgen::rad_shock::init},
       {"marshak", &pgen::marshak::init},
@@ -76,7 +83,7 @@ void initialize_fields(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   }
   it->second(mesh_state, mesh, pin);
 
-  std::println(" .. complete!\n");
+  std::println("# Problem generator complete.\n");
 }
 
 } // namespace athelas

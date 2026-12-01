@@ -1,7 +1,10 @@
 #pragma once
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
+#include <limits>
+#include <numbers>
 #include <tuple>
 
 #include "Kokkos_Macros.hpp"
@@ -10,38 +13,19 @@
 #include "eos/eos_variant.hpp"
 #include "geometry/mesh.hpp"
 #include "math/difference.hpp"
+#include "math/utils.hpp"
 #include "opacity/opac_variant.hpp"
-#include "solvers/root_finders.hpp"
-#include "utils.hpp"
 #include "utils/error.hpp"
-#include "utils/riemann.hpp"
+
+// Notation. E and F are the volumetric radiation energy density and flux, and
+// P = chi(f) E is the M1 radiation pressure. v is the fluid velocity. vstar is
+// the face (mesh) velocity; formulas write it as w.
 
 namespace athelas::radiation {
 
-struct RadHydroSolverIonizationContent {
-  double number_density{};
-  double ye{};
-  double ybar{};
-  double sigma1{};
-  double sigma2{};
-  double sigma3{};
-  double e_ion_corr{};
-  double X{};
-  double Z{};
-};
-
-/**
- * @struct LLFRiemannState
- * @brief Holds the state for a Rusanov LLF Riemann solver.
- * @note Contains U, F, alpha.
- */
-struct LLFRiemannState {
-  double u;
-  double f;
-  double alpha;
-};
-
-struct RadBoundaryState {
+// Volumetric radiation moments (E, F) at one point, for example one side of a
+// face.
+struct RadState {
   double E;
   double F;
 };
@@ -51,6 +35,81 @@ struct RadNumericalFlux {
   double f;
 };
 
+struct EquilibriumWavespeed {
+  double speed;
+  double d_speed_dalpha;
+  double d_speed_dv_left;
+  double d_speed_dv_right;
+};
+
+struct RadiationWavespeed {
+  double speed;
+  double d_speed_dE_left;
+  double d_speed_dF_left;
+  double d_speed_dE_right;
+  double d_speed_dF_right;
+};
+
+struct RadNumericalFluxJacobian {
+  // First index: flux component (E, F). Second index: state component (E, F).
+  double left[2][2];
+  double right[2][2];
+  RadiationWavespeed wavespeed;
+};
+
+/**
+ * @brief Boundary state of the characteristic Marshak flux.
+ *
+ * The boundary is an isotropic bath of energy density E_inc. The boundary
+ * state U_b = (E_b, F_b) is found from the characteristics of the isotropic
+ * state (chi = 1/3, wave speeds +/- a with a = c / sqrt(3), eigenvectors
+ * r = (1, +/- a)):
+ *   - The wave that leaves the domain keeps its amplitude in the interior
+ *     trace U = (E, F): w_out = (a E + n F) / (2 a).
+ *   - The amplitude w_in of the wave that enters is set by the Marshak
+ *     condition on U_b. The incoming partial flux equals that of the bath:
+ *       c E_b / 4 - n F_b / 2 = c E_inc / 4.
+ * n is the outward normal.
+ * In the diffusion limit the interior trace then satisfies the
+ * Marshak condition F = -n (c / 2)(E_inc - E). The trace is then the boundary
+ * state, and the discrete solution has no boundary layer.
+ *
+ * @note The split uses the bath characteristics, not those of the trace. The
+ *       M1 eigenvectors of the trace become parallel as |f| -> 1, which is the
+ *       state of the beam that enters a cold medium. A split about the trace
+ *       then has an unbounded condition number.
+ * @note The condition uses the P1 partial flux. Into a cold medium the net
+ *       inflow is a c E_inc / (c + 2 a) ~= 0.268 c E_inc, not the exact
+ *       c E_inc / 4 of transport.
+ */
+struct MarshakBoundaryState {
+  RadState state;
+  double dE_dE;
+  double dE_dF;
+  double dF_dE;
+  double dF_dF;
+};
+
+/**
+ * @brief AP damping factor beta = 1 / (1 + C tau) for the LLF jump term.
+ *
+ * The jump term beta * alpha * (E_L - E_R) / 2 is a Laplacian with numerical
+ * diffusivity D_num = beta alpha h / 2. In the thick limit the M1 wavespeed is
+ * alpha -> c / sqrt(3) and tau = sigma_tr h, so with D = c / (3 sigma_tr),
+ *
+ *   D_num / D = sqrt(3) beta tau / 2,   and for beta -> 1 / (C tau),
+ *   D_num / D = sqrt(3) / (2 C).
+ *
+ * One coefficient therefore sets two things at once, and they trade off:
+ *   - accuracy: the thick-limit diffusivity is (1 + sqrt(3) / (2 C)) D, so a
+ *     large C is wanted. C = 3 gives 29% excess diffusion.
+ *   - odd-even damping: the LLF term *is* a diffusion operator, so it damps
+ *     any mode, the grid-scale mode included, at exactly D_num / D times the
+ *     rate a consistent discretization of D would give. C = 3 therefore damps
+ *     the checkerboard at 29% of the consistent rate, and C = sqrt(3) / 2 at
+ *     100% of it but with twice the physical diffusivity.
+ * No value of C makes both small.
+ */
 KOKKOS_FORCEINLINE_FUNCTION
 auto ap_dissipation_factor(const double tau, const double coefficient = 1.0)
     -> double {
@@ -61,21 +120,16 @@ auto ap_dissipation_factor(const double tau, const double coefficient = 1.0)
 }
 
 /**
- * @brief Optical depth kappa_R * rho * dr contributed by one cell side of a
- *        face, used to build the AP LLF dissipation factor.
- * @note `node` selects the cell-local node adjacent to the face (0 = left
- *       face, nNodes + 1 = right face). X/Z are read from the bulk composition
- *       when enabled, otherwise treated as zero. The opacity temperature is the
- *       (frozen) stage gas temperature from the derived field.
- * TODO(astrobarker): [optical depth] Is there a more "DG" way to do this?
+ * @brief The extinction coefficient sigma = kappa_R rho (1 / cm) at a point,
+ *        evaluated live from the opacity.
  */
 template <typename Opacity>
 KOKKOS_FORCEINLINE_FUNCTION auto
-cell_optical_depth(const Opacity &opac, const AthelasArray3D<double> derived,
-                   const AthelasArray3D<double> bulk,
-                   const bool composition_enabled, const int idx_tgas,
-                   const int cell, const int node, const double rho,
-                   const double dr) -> double {
+transport_extinction(const Opacity &opac, const AthelasArray3D<double> derived,
+                     const AthelasArray3D<double> bulk,
+                     const bool composition_enabled, const int idx_tgas,
+                     const int cell, const int node, const double rho)
+    -> double {
   const double T = derived(cell, node, idx_tgas);
   double X = 0.0;
   double Z = 0.0;
@@ -86,7 +140,24 @@ cell_optical_depth(const Opacity &opac, const AthelasArray3D<double> derived,
   eos::EOSLambda lambda;
   lambda.data[eos::EOS_LAMBDA_TEMPERATURE] = T;
   const double kappa_R = opac.rosseland_mean(rho, T, X, Z, lambda.ptr());
-  return kappa_R * rho * dr;
+  return kappa_R * rho;
+}
+
+/**
+ * @brief The optical depth sigma dr that one cell side of a face contributes
+ *        to the AP LLF dissipation factor.
+ * @note See transport_extinction for `node`.
+ */
+template <typename Opacity>
+KOKKOS_FORCEINLINE_FUNCTION auto
+cell_optical_depth(const Opacity &opac, const AthelasArray3D<double> derived,
+                   const AthelasArray3D<double> bulk,
+                   const bool composition_enabled, const int idx_tgas,
+                   const int cell, const int node, const double rho,
+                   const double dr) -> double {
+  return transport_extinction(opac, derived, bulk, composition_enabled,
+                              idx_tgas, cell, node, rho) *
+         dr;
 }
 
 /**
@@ -102,13 +173,13 @@ auto face_optical_depth(const double tau_left, const double tau_right)
   return 0.5 * (tau_left + tau_right);
 }
 
-using root_finders::PhysicalScales, root_finders::RadHydroConvergence;
-
 /**
  * @brief Radiation energy density from temperature
  */
 KOKKOS_FORCEINLINE_FUNCTION
-auto rad_energy(const double T) { return constants::a * T * T * T * T; }
+auto rad_energy(const double T) -> double {
+  return constants::a * T * T * T * T;
+}
 
 /**
  * @brief radiation flux factor
@@ -121,78 +192,99 @@ auto flux_factor(const double E, const double F) -> double {
 }
 
 /**
- * @brief return std::tuple containing advective radiation flux
+ * @brief Norm reduced flux |F| / (c E), not clamped.
  */
-KOKKOS_INLINE_FUNCTION
-auto flux_rad(const double E, const double F, const double P, const double V)
-    -> std::tuple<double, double> {
-  return {F - E * V, constants::c_cgs * constants::c_cgs * P - F * V};
+KOKKOS_FORCEINLINE_FUNCTION
+auto closure_flux_factor(const double E, const double F) -> double {
+  assert(E > 0.0 &&
+         "Radiation :: closure_flux_factor :: non positive definite energy "
+         "density.");
+  return std::abs(F) / (constants::c_cgs * E);
 }
 
+/**
+ * @brief Physical M1 flux through a face that moves at vstar,
+ *        (F - w E, c^2 P - w F).
+ */
+KOKKOS_INLINE_FUNCTION
+auto flux_rad(const double E, const double F, const double P,
+              const double vstar) -> RadNumericalFlux {
+  return {.e = F - E * vstar,
+          .f = constants::c_cgs * constants::c_cgs * P - F * vstar};
+}
+
+/**
+ * @brief Comoving-frame (nonequilibrium) radiation energy flux to O(v/c),
+ *        F_0 = F - E v - P v.
+ * @note This is the piece the hybrid operator fades out in thick regions; in
+ *       the diffusion limit F_0 -> -D grad E, which the SIPG operator supplies
+ *       instead. `v` is the *fluid* velocity, not the mesh velocity.
+ */
+KOKKOS_FORCEINLINE_FUNCTION
+auto comoving_flux_f0(const double E, const double F, const double P,
+                      const double v) -> double {
+  return F - (E + P) * v;
+}
+
+/**
+ * @brief Equilibrium (trapped-radiation) ALE energy flux,
+ *        G_eq = (v - w) E + P v.
+ * @note Never blended away: it carries the
+ *       O(v/c) advection and work of radiation trapped in the moving fluid.
+ *       For an exactly Lagrangian mesh w = v and this reduces to P v.
+ */
+KOKKOS_FORCEINLINE_FUNCTION
+auto equilibrium_flux_rad(const double E, const double P, const double v,
+                          const double vstar) -> double {
+  return (v - vstar) * E + P * v;
+}
+
+/**
+ * @brief Eddington factor of the Levermore (1984) M1 closure,
+ *        chi(f) = (3 + 4 f^2) / (5 + 2 sqrt(4 - 3 f^2)) for f <= 1.
+ *
+ * For f > 1 the closure continues on its tangent at
+ * f = 1, chi(f) = 2 f - 1 (chi(1) = 1, chi'(1) = 2). Then
+ * P = chi E = 2 |F| / c - E, the tangent plane of P at the cone, and P, dP/dE
+ * and dP/dF are continuous across the cone. This form keeps it smooth across
+ * the cone for, e.g., a Newton iteration.
+ * @param f Flux factor |F| / (c E) (closure_flux_factor).
+ */
 KOKKOS_INLINE_FUNCTION
 auto eddington_factor(const double f) -> double {
+  if (f > 1.0) {
+    return 2.0 * f - 1.0;
+  }
   const double f2 = f * f;
   return (3.0 + 4.0 * f2) / (5.0 + 2.0 * std::sqrt(4.0 - 3.0 * f2));
 }
 
+/**
+ * @brief d(chi)/df of the closure: 2 f / sqrt(4 - 3 f^2) for f <= 1, and 2
+ *        on the tangent continuation for f > 1 (see eddington_factor).
+ */
 KOKKOS_INLINE_FUNCTION
 auto eddington_factor_prime(const double f) -> double {
-  return 2.0 * f / (std::sqrt(4.0 - 3 * f * f));
+  if (f > 1.0) {
+    return 2.0;
+  }
+  return 2.0 * f / std::sqrt(4.0 - 3.0 * f * f);
 }
 
 /**
- * @brief Radiation 4 force for rad-matter interactions
- * Assumes kappa_e ~ kappa_p, kappa_F ~ kappa_r
- * D : Density
- * V : Velocity
- * T : Temperature
- * kappa_r : rosseland kappa
- * kappa_p : planck kappa
- * E : radiation energy density
- * F : radiation momentum density
- * Pr : radiation momentum closure
- **/
-[[nodiscard]] KOKKOS_INLINE_FUNCTION auto
-radiation_four_force(const double D, const double V, const double T,
-                     const double kappa_r, const double kappa_p, const double E,
-                     const double F, const double Pr)
-    -> std::tuple<double, double> {
-  assert(D >= 0.0 &&
-         "Radiation :: RadiationFourFource :: Non positive definite density.");
-  assert(T > 0.0 &&
-         "Radiation :: RadiationFourFource :: Non positive temperature.");
-  assert(E > 0.0 && "Radiation :: RadiationFourFource :: Non positive "
-                    "definite radiation energy density.");
-
-  constexpr static double a = constants::a;
-  constexpr static double c = constants::c_cgs;
-
-  const double b = V / c;
-  const double at4 = a * T * T * T * T;
-  const double term1 = E - at4;
-  const double Fc = F / c;
-
-  // Krumholz et al. 2007 O(b^2)
-  /*
-  const double G0 =
-      D * (kappa_p * term1 + (kappa_r - 2.0 * kappa_p) * b * Fc +
-           0.5 * (2.0 * (kappa_p - kappa_r) * E + kappa_p * term1) * b * b +
-           (kappa_p - kappa_r) * b * b * Pr);
-
-  const double G =
-      D * (kappa_r * Fc + kappa_p * term1 * b - kappa_r * b * (E + Pr) +
-           0.5 * kappa_r * Fc * b * b + 2.0 * (kappa_r - kappa_p) * b * b * Fc);
-  */
-
-  // ala Skinner & Ostriker, simpler.
-  const double cG0 = D * (c * kappa_p * term1 - kappa_r * b * F);
-  const double G = D * (kappa_r * Fc - kappa_p * at4 * b - kappa_r * Pr * b);
-  return {cG0, G};
+ * @brief d(chi)/df of the closure at the state (E, F), for Jacobians.
+ * With f = closure_flux_factor(E, F): dP/dE = chi - f chi' and
+ * dP/dF = chi' sgn(F) / c. Outside the cone these are -1 and 2 sgn(F) / c,
+ * the values at the cone.
+ */
+KOKKOS_INLINE_FUNCTION
+auto closure_chi_prime(const double E, const double F) -> double {
+  return eddington_factor_prime(closure_flux_factor(E, F));
 }
 
 /**
- * @brief M1 closure of Levermore 1984
- * @note These should be volumetric.
+ * @brief M1 radiation pressure P = chi(f) E (see eddington_factor).
+ * @note E and F are volumetric.
  * TODO(astrobarker): It would be nice to make this easier to modify
  * Perhaps CRTP model
  */
@@ -202,15 +294,146 @@ radiation_four_force(const double D, const double V, const double T,
   assert(E > 0.0 &&
          "Radiation :: compute_closure(radial) :: Non positive definite "
          "radiation energy density.");
-  const double f = flux_factor(E, F);
+  const double f = closure_flux_factor(E, F);
   const double chi = eddington_factor(f);
   return chi * E;
 }
 
 /**
+ * @brief Dissipation speed a_eq of the asymptotic advective energy branch,
+ *        and its derivatives.
+ *
+ * The hybrid energy flux blends two consistent ALE fluxes, and each needs its
+ * own numerical dissipation. The M1 branch uses alpha ~ c. The asymptotic
+ * branch transports G_eq = (v - w) E + P v. Once F_0 is faded out, this row
+ * has no c-speed wave, so the branch is upwinded at the characteristic speed
+ * of G_eq:
+ *
+ *   dG_eq/dE = (v - w) + v (chi - f chi').
+ *
+ * This is the Lax-Friedrichs speed of the scalar law for E with the fluid
+ * velocity held fixed. It is not a physical signal speed: trapped radiation
+ * moves at v, and the extra v chi comes from the P v (enthalpy) part of the
+ * lab-frame flux.
+ *
+ * The function is only used where theta_f > 0, where the radiation is close
+ * to isotropic. Thus the closure is set to its thick-limit value chi = 1/3,
+ * chi' = 0. Taking the general form of chi makes this depend on E and F
+ * and adds nonlinearity into the Newton Raphson.
+ * The velocity is the mean of the fluid-velocity traces v_L and v_R
+ * on the two sides of the face (not the mesh velocity w):
+ *
+ *   a_eq = |(v_f - w) + v_f / 3|,   v_f = (v_L + v_R) / 2.
+ *
+ * TODO(astrobarker): Remove assumption of isotropy?
+ *
+ * The usual LLF speed is max(|4 v_L / 3 - w|, |4 v_R / 3 - w|). The mean is
+ * smaller at a velocity jump, and it is zero for v_L = -v_R at w = 0. The mean
+ * is used because it is smooth and symmetric in v_L and v_R: its only kink is
+ * at a_eq = 0. Where theta_f > 0 the SIPG penalty also damps [[E]], so the
+ * stability of this regime does not depend on a_eq alone.
+ * TODO(astrobarker): Explore effects of v_f choice (vstar vs max vs avg).
+ *
+ * On a Lagrangian mesh w ~ v_f, so a_eq -> |v_f| / 3 and it goes to zero at a
+ * velocity stagnation point. That is the correct characteristic speed there.
+ * The SIPG penalty, which is active wherever theta_f > 0, must then supply the
+ * dissipation.
+ *
+ * The v_f / 3 part depends on the frame: under a uniform boost a P0 cell gets
+ * the extra diffusivity a_eq h / 2 (see the warning below and
+ * test_rad_dynamic_diffusion_hybrid). The relative speed |v_f - w| alone
+ * removes that, but it was tested and rejected: P1 then converges at first
+ * order on the radiation smooth-flow test (test_rad_smooth_flow), with errors
+ * 3 to 11 times larger.
+ *
+ * The term acts on the jump [[E]], which is O(h^{p+1}) for a
+ * smooth solution, so at p >= 1 its cost is far below the physical diffusion.
+ *
+ * @warning At p = 0 the jump is O(h). The branch then adds the first-order
+ *          diffusivity a_eq h / 2, and D_num / D = (v / c) (tau_K / 2), which
+ *          grows with element optical depth.
+ *
+ * The derivatives are with respect to alpha and to each velocity trace.
+ * sgn(0) = 0 gives the zero subgradient of |x| at a stagnation point.
+ * At the min() tie, the two gradients are averaged. The average is a Clarke
+ * generalized derivative.
+ *
+ * @param alpha M1 wavespeed of the face.
+ * @param v_left, v_right Fluid-velocity traces on the two sides of the face.
+ * @param vstar Face (mesh) velocity w.
+ */
+KOKKOS_INLINE_FUNCTION
+auto equilibrium_wavespeed_with_derivatives(const double alpha,
+                                            const double v_left,
+                                            const double v_right,
+                                            const double vstar)
+    -> EquilibriumWavespeed {
+  constexpr double CHI_THICK = 1.0 / 3.0;
+  const double v_f = 0.5 * (v_left + v_right);
+  const double characteristic = (v_f - vstar) + (v_f * CHI_THICK);
+  const double raw_speed = std::abs(characteristic);
+  const double speed = std::fmin(alpha, raw_speed);
+
+  // Gradients (d/dv, d/dalpha). v_f is the mean of the two traces, so d/dv is
+  // the derivative with respect to either trace.
+  const double d_raw_dv =
+      0.5 * (1.0 + CHI_THICK) * math::utils::sgn(characteristic);
+  double d_speed_dv = d_raw_dv;
+  double d_speed_dalpha = 0.0;
+  if (alpha < raw_speed) {
+    d_speed_dv = 0.0;
+    d_speed_dalpha = 1.0;
+  } else if (alpha == raw_speed) {
+    d_speed_dv = 0.5 * d_raw_dv;
+    d_speed_dalpha = 0.5;
+  }
+
+  return {.speed = speed,
+          .d_speed_dalpha = d_speed_dalpha,
+          .d_speed_dv_left = d_speed_dv,
+          .d_speed_dv_right = d_speed_dv};
+}
+
+KOKKOS_FORCEINLINE_FUNCTION
+auto equilibrium_wavespeed(const double alpha, const double v_left,
+                           const double v_right, const double vstar) -> double {
+  return equilibrium_wavespeed_with_derivatives(alpha, v_left, v_right, vstar)
+      .speed;
+}
+
+struct HybridEnergyFluxJacobian {
+  double d_E;
+  double d_F;
+  double d_v;
+};
+
+/**
+ * @brief Derivatives of the hybrid ALE energy flux
+ *        G = G_eq + (1 - theta) F_0 = -w E + (1 - theta) F + theta (E + P) v
+ *        with respect to the volumetric E and F and the fluid velocity v.
+ * @note theta = 0 gives the M1 energy flux F - w E. The jump (dissipation)
+ *       term of a numerical flux is not included.
+ */
+KOKKOS_INLINE_FUNCTION
+auto hybrid_energy_flux_jacobian(const double E, const double F, const double v,
+                                 const double vstar, const double theta)
+    -> HybridEnergyFluxJacobian {
+  constexpr double inv_c = 1.0 / constants::c_cgs;
+  const double f = closure_flux_factor(E, F);
+  const double chi = eddington_factor(f);
+  const double chi_prime = closure_chi_prime(E, F);
+  const double dP_dE = chi - f * chi_prime;
+  const double dP_dF = chi_prime * math::utils::sgn(F) * inv_c;
+  return {.d_E = -vstar + theta * v * (1.0 + dP_dE),
+          .d_F = (1.0 - theta) + theta * v * dP_dF,
+          .d_v = theta * (E + chi * E)};
+}
+
+/**
  * @struct RadPerpendicularPressure
- * @brief Holds the radiation perpendicular pressure and its derivatives.
- * Used in the geometric source.
+ * @brief Radiation pressure perpendicular to the radial direction,
+ *        P_perp = (E - P) / 2, and its derivatives with respect to the
+ *        volumetric E and F. Used in the geometric source.
  */
 struct RadPerpendicularPressure {
   double pressure;
@@ -224,9 +447,9 @@ p_rad_perp_with_derivatives(const double E, const double F)
   assert(E > 0.0 &&
          "Radiation :: p_rad_perp_with_derivatives :: Non positive definite "
          "radiation energy density.");
-  const double f = flux_factor(E, F);
+  const double f = closure_flux_factor(E, F);
   const double chi = eddington_factor(f);
-  const double chi_prime = eddington_factor_prime(f);
+  const double chi_prime = closure_chi_prime(E, F);
   return {
       .pressure = 0.5 * E * (1.0 - chi),
       .d_pressure_dE = 0.5 * (1.0 - chi + f * chi_prime),
@@ -235,59 +458,156 @@ p_rad_perp_with_derivatives(const double E, const double F)
   };
 }
 
+/**
+ * @brief P_perp = (E - P) / 2.
+ */
 [[nodiscard]] KOKKOS_INLINE_FUNCTION auto p_rad_perp(const double E,
                                                      const double F) -> double {
-  const double f = flux_factor(E, F);
-  const double chi = eddington_factor(f);
+  const double chi = eddington_factor(closure_flux_factor(E, F));
   return 0.5 * E * (1.0 - chi);
 }
 
 /**
- * @brief LLF numerical flux
+ * @brief LLF (Rusanov) flux of one conserved component,
+ *        (f_L + f_R) / 2 + beta alpha (u_L - u_R) / 2.
+ * @param alpha Shared wavespeed of the face.
+ * @param beta AP damping factor of the jump term, in [0, 1].
  */
-auto KOKKOS_FORCEINLINE_FUNCTION llf_flux(const LLFRiemannState &left,
-                                          const LLFRiemannState &right,
-                                          const double beta = 1.0) -> double {
-  // Weird check here, but to keep Riemann solvers APIs consistent we need
-  // the shared wavespeed alpha in the struct.
-  assert(left.alpha == right.alpha &&
-         "llf_flux: left and right alphas must be identical!");
+KOKKOS_FORCEINLINE_FUNCTION
+auto llf_flux(const double u_left, const double f_left, const double u_right,
+              const double f_right, const double alpha, const double beta = 1.0)
+    -> double {
   assert(beta >= 0.0 && beta <= 1.0 &&
          "llf_flux: AP dissipation factor must be in [0, 1]!");
-  return 0.5 *
-         std::fma(beta * left.alpha, (left.u - right.u), (right.f + left.f));
+  return 0.5 * std::fma(beta * alpha, (u_left - u_right), (f_right + f_left));
 }
 
-/**
- * @brief eigenvalues of Jacobian for radiation solve
- * see 2013ApJS..206...21S (Skinner & Ostriker 2013) Eq 41a,b
- * and references therein
- **/
-KOKKOS_INLINE_FUNCTION
-auto lambda_hll(const double f, const int sign) -> double {
-  constexpr static double c = constants::c_cgs;
-  constexpr static double twothird = 2.0 / 3.0;
-
-  const double f2 = f * f;
-  const double sqrtterm = std::sqrt(4.0 - (3.0 * f2));
-  auto res = c *
-             (f + sign * std::sqrt((twothird * (4.0 - 3.0 * f2 - sqrtterm)) +
-                                   (2.0 * (2.0 - f2 - sqrtterm)))) /
-             sqrtterm;
-  return res;
-}
+struct RadiationEigenvalue {
+  double value;
+  double d_value_d_reduced_flux;
+};
 
 /**
- * @brief \lambda^{+/-} wavespeed
- * @note See Audit et al 2002
+ * @brief Eigenvalue of the 1D M1 system with the Levermore closure, and its
+ *        derivative with respect to the reduced flux r = F / (c E).
+ *
+ * The flux Jacobian d(F, c^2 P)/d(E, F) has the eigenvalues
+ *
+ *   lambda_pm = (c / 2) (chi_r pm sqrt(chi_r^2 + 4 (chi - r chi_r))),
+ *
+ * with chi_r = d(chi)/dr (Audit et al. 2002). For the Levermore closure, let
+ * s = sqrt(4 - 3 r^2). Then chi = (5 - 2 s) / 3, chi_r = 2 r / s, and the
+ * discriminant is the exact square (16 / 3) (1 - 1 / s)^2. Thus
+ *
+ *   lambda_pm       = c (r pm (2 / sqrt(3)) (s - 1)) / s,
+ *   d(lambda_pm)/dr = c (4 -+ 2 sqrt(3) r) / s^3.
+ *
+ * Use this form, not the general one. As |r| -> 1 the two eigenvalues meet at
+ * c sgn(r), and the general discriminant cancels to zero in floating point:
+ * at |r| = 1 - 1e-9 it loses all digits. The closed form has no cancellation.
+ *
+ * Limits: lambda_pm(0) = pm c / sqrt(3), lambda_pm(0)' = c / 2, and at r = 1,
+ * lambda_pm = c and lambda_pm' = (4 -+ 2 sqrt(3)) c.
+ *
+ * @param reduced_flux Signed r = F / (c E). It is clamped to [-1, 1].
+ *        For |r| >= 1 the value is c sgn(r) and the derivative is zero:
+ *        both eigenvalues of the continued closure (eddington_factor) are
+ *        c sgn(r) there.
+ * @param sign +1 for lambda_+, -1 for lambda_-.
  */
 KOKKOS_INLINE_FUNCTION
-auto rad_lambda(const double f, const double sgn_F, const double chi,
-                const double chi_prime, const int sign) -> double {
-  const double discriminant =
-      std::max(chi_prime * chi_prime - 4.0 * chi_prime * f + 4.0 * chi, 0.0);
-  return constants::c_cgs * 0.5 *
-         (chi_prime * sgn_F + sign * std::sqrt(discriminant));
+auto rad_eigenvalue_with_derivative(const double reduced_flux, const int sign)
+    -> RadiationEigenvalue {
+  constexpr double c = constants::c_cgs;
+  constexpr double two_over_sqrt3 = 2.0 / std::numbers::sqrt3;
+  constexpr double two_sqrt3 = 2.0 * std::numbers::sqrt3;
+
+  // s >= 1 on the clamped interval, so no guard is needed.
+  const double r = std::clamp(reduced_flux, -1.0, 1.0);
+  const double s = std::sqrt(4.0 - 3.0 * r * r);
+  const double inv_s = 1.0 / s;
+  const double value = c * (r + sign * two_over_sqrt3 * (s - 1.0)) * inv_s;
+  const double derivative =
+      std::abs(reduced_flux) < 1.0
+          ? c * (4.0 - sign * two_sqrt3 * r) * inv_s * inv_s * inv_s
+          : 0.0;
+  return {.value = value, .d_value_d_reduced_flux = derivative};
+}
+
+/**
+ * @brief M1 eigenvalue lambda_pm of the Levermore closure.
+ * @see rad_eigenvalue_with_derivative
+ */
+KOKKOS_INLINE_FUNCTION
+auto rad_eigenvalue(const double reduced_flux, const int sign) -> double {
+  return rad_eigenvalue_with_derivative(reduced_flux, sign).value;
+}
+
+/**
+ * @brief Radiation LLF wavespeed and its state derivatives.
+ *
+ * alpha is the maximum absolute ALE eigenvalue from both states. Away from a
+ * branch change, this routine differentiates the active branch. At a tie, it
+ * averages the tied gradients. The average is a bounded Clarke derivative and
+ * is symmetric under exchange of the left and right states.
+ */
+KOKKOS_INLINE_FUNCTION
+auto rad_wavespeed_with_derivatives(const double E_L, const double E_R,
+                                    const double F_L, const double F_R,
+                                    const double vstar) -> RadiationWavespeed {
+  constexpr double c = constants::c_cgs;
+
+  const double r_l = F_L / (c * E_L);
+  const double r_r = F_R / (c * E_R);
+  const auto lambda_lp = rad_eigenvalue_with_derivative(r_l, +1);
+  const auto lambda_lm = rad_eigenvalue_with_derivative(r_l, -1);
+  const auto lambda_rp = rad_eigenvalue_with_derivative(r_r, +1);
+  const auto lambda_rm = rad_eigenvalue_with_derivative(r_r, -1);
+
+  const double candidate_lp = std::abs(lambda_lp.value - vstar);
+  const double candidate_lm = std::abs(lambda_lm.value - vstar);
+  const double candidate_rp = std::abs(lambda_rp.value - vstar);
+  const double candidate_rm = std::abs(lambda_rm.value - vstar);
+  const double alpha =
+      std::max({candidate_lp, candidate_lm, candidate_rp, candidate_rm});
+
+  // Include roundoff-level ties. Exact ties are common for equal face states.
+  // alpha is of order c: it lies between about c / sqrt(3) - |w| and c + |w|.
+  const double tie_tolerance = 1.0e-14 * c;
+  double d_alpha_dr_l = 0.0;
+  double d_alpha_dr_r = 0.0;
+  int tied = 0;
+  if (std::abs(candidate_lp - alpha) <= tie_tolerance) {
+    d_alpha_dr_l += math::utils::sgn(lambda_lp.value - vstar) *
+                    lambda_lp.d_value_d_reduced_flux;
+    ++tied;
+  }
+  if (std::abs(candidate_lm - alpha) <= tie_tolerance) {
+    d_alpha_dr_l += math::utils::sgn(lambda_lm.value - vstar) *
+                    lambda_lm.d_value_d_reduced_flux;
+    ++tied;
+  }
+  if (std::abs(candidate_rp - alpha) <= tie_tolerance) {
+    d_alpha_dr_r += math::utils::sgn(lambda_rp.value - vstar) *
+                    lambda_rp.d_value_d_reduced_flux;
+    ++tied;
+  }
+  if (std::abs(candidate_rm - alpha) <= tie_tolerance) {
+    d_alpha_dr_r += math::utils::sgn(lambda_rm.value - vstar) *
+                    lambda_rm.d_value_d_reduced_flux;
+    ++tied;
+  }
+  const double inverse_tied = 1.0 / static_cast<double>(tied);
+  d_alpha_dr_l *= inverse_tied;
+  d_alpha_dr_r *= inverse_tied;
+
+  return {
+      .speed = alpha,
+      .d_speed_dE_left = -d_alpha_dr_l * r_l / E_L,
+      .d_speed_dF_left = d_alpha_dr_l / (c * E_L),
+      .d_speed_dE_right = -d_alpha_dr_r * r_r / E_R,
+      .d_speed_dF_right = d_alpha_dr_r / (c * E_R),
+  };
 }
 
 /**
@@ -297,40 +617,28 @@ auto rad_lambda(const double f, const double sgn_F, const double chi,
 KOKKOS_INLINE_FUNCTION
 auto rad_wavespeed(const double E_L, const double E_R, const double F_L,
                    const double F_R, const double vstar) -> double {
-  using math::utils::sgn;
-  const double f_l = flux_factor(E_L, F_L);
-  const double f_r = flux_factor(E_R, F_R);
-  const double chi_l = eddington_factor(f_l);
-  const double chi_r = eddington_factor(f_r);
-  const double chi_prime_l = eddington_factor_prime(f_l);
-  const double chi_prime_r = eddington_factor_prime(f_r);
-  // const double lam_l = rad_lambda(f_l, chi_l, chi_prime_l, +1);
-  // const double lam_r = rad_lambda(f_r, chi_r, chi_prime_r, +1);
-  // const double res = std::max(lam_l - vstar, lam_r - vstar);
-  const double sgn_F_L = sgn(F_L);
-  const double sgn_F_R = sgn(F_R);
-  const double lam_lp = rad_lambda(f_l, sgn_F_L, chi_l, chi_prime_l, +1);
-  const double lam_lm = rad_lambda(f_l, sgn_F_L, chi_l, chi_prime_l, -1);
-  const double lam_rp = rad_lambda(f_r, sgn_F_R, chi_r, chi_prime_r, +1);
-  const double lam_rm = rad_lambda(f_r, sgn_F_R, chi_r, chi_prime_r, -1);
-
-  const double alpha =
-      std::max({std::abs(lam_lp - vstar), std::abs(lam_lm - vstar),
-                std::abs(lam_rp - vstar), std::abs(lam_rm - vstar)});
-  return alpha;
+  return rad_wavespeed_with_derivatives(E_L, E_R, F_L, F_R, vstar).speed;
 }
 
+/**
+ * @brief Characteristic free-streaming (vacuum) boundary flux.
+ *
+ * The interior trace U = (E, F) is split into the two M1 waves of the trace,
+ * U = w_m r_m + w_p r_p with r_k = (1, s_k) and s_k the eigenvalues. The M1
+ * flux is homogeneous of degree one, so the flux of U is exactly
+ * sum_k (s_k - w) w_k r_k. The flux keeps the waves that leave the domain and
+ * drops the waves that enter: no radiation comes in. If both waves leave, it
+ * is the full interior flux. If both enter, it is zero.
+ */
 KOKKOS_INLINE_FUNCTION
 auto free_streaming_boundary_flux_rad(const Boundary side, const double E,
                                       const double F, const double vstar)
-    -> std::tuple<double, double> {
+    -> RadNumericalFlux {
   constexpr double c = constants::c_cgs;
-  const double f = flux_factor(E, F);
-  const double chi = eddington_factor(f);
-  const double chi_prime = eddington_factor_prime(f);
-  const double sgn_F = math::utils::sgn(F);
-  const double lambda_m = rad_lambda(f, sgn_F, chi, chi_prime, -1) - vstar;
-  const double lambda_p = rad_lambda(f, sgn_F, chi, chi_prime, +1) - vstar;
+  const double chi = eddington_factor(closure_flux_factor(E, F));
+  const double reduced_flux = math::utils::sgn(F) * flux_factor(E, F);
+  const double lambda_m = rad_eigenvalue(reduced_flux, -1) - vstar;
+  const double lambda_p = rad_eigenvalue(reduced_flux, +1) - vstar;
 
   const bool use_m =
       (side == Boundary::Interior) ? (lambda_m < 0.0) : (lambda_m > 0.0);
@@ -340,8 +648,9 @@ auto free_streaming_boundary_flux_rad(const Boundary side, const double E,
   if (use_m && use_p) {
     return flux_rad(E, F, chi * E, vstar);
   }
+
   if (!use_m && !use_p) {
-    return {0.0, 0.0};
+    return {.e = 0.0, .f = 0.0};
   }
 
   const double s_m = lambda_m + vstar;
@@ -360,78 +669,324 @@ auto free_streaming_boundary_flux_rad(const Boundary side, const double E,
     flux_e += lambda_m * w_m;
     flux_f += lambda_m * w_m * s_m;
   }
+
   if (use_p) {
     flux_e += lambda_p * w_p;
     flux_f += lambda_p * w_p * s_p;
   }
-  return {flux_e, flux_f};
+
+  return {.e = flux_e, .f = flux_f};
 }
 
 KOKKOS_INLINE_FUNCTION
-auto interior_boundary_flux_rad(const double E, const double F,
-                                const double vstar)
-    -> std::tuple<double, double> {
-  return flux_rad(E, F, compute_closure(E, F), vstar);
+auto marshak_boundary_state(const Boundary side, const double E, const double F,
+                            const double e_inc) -> MarshakBoundaryState {
+  constexpr double c = constants::c_cgs;
+  constexpr double a = c / std::numbers::sqrt3;
+  // w_in = (c E_inc / 4 - k_out w_out) / k_in from the Marshak condition with
+  // E_b = w_in + w_out and F_b = n a (w_out - w_in).
+  constexpr double k_in = 0.25 * c + 0.5 * a;
+  constexpr double k_out = 0.25 * c - 0.5 * a;
+  constexpr double ratio = k_out / k_in;
+  const double n = (side == Boundary::Interior) ? -1.0 : 1.0;
+
+  // Outgoing wave: speed n a, eigenvector (1, n a).
+  const double w_out = 0.5 * (E + n * F / a);
+  // Incoming wave: speed -n a.
+  const double w_in = (0.25 * c * e_inc - k_out * w_out) / k_in;
+
+  // dw_out/dE = 1 / 2 and dw_out/dF = n / (2 a). w_in depends on U only
+  // through -ratio * w_out.
+  return {.state = {.E = w_in + w_out, .F = n * a * (w_out - w_in)},
+          .dE_dE = 0.5 * (1.0 - ratio),
+          .dE_dF = 0.5 * (1.0 - ratio) * n / a,
+          .dF_dE = 0.5 * (1.0 + ratio) * n * a,
+          .dF_dF = 0.5 * (1.0 + ratio)};
+}
+
+/**
+ * @brief Characteristic Marshak boundary flux: the M1 flux of the boundary
+ *        state of marshak_boundary_state.
+ */
+KOKKOS_INLINE_FUNCTION
+auto marshak_boundary_flux_rad(const Boundary side, const double E,
+                               const double F, const double vstar,
+                               const double e_inc) -> RadNumericalFlux {
+  const auto [E_b, F_b] = marshak_boundary_state(side, E, F, e_inc).state;
+  return flux_rad(E_b, F_b, compute_closure(E_b, F_b), vstar);
+}
+
+/**
+ * @brief Jacobian of marshak_boundary_flux_rad (component flux_index) with
+ *        respect to the interior trace (var_index: 0 = E, 1 = F).
+ *
+ * The flux is (F_b - w E_b, c^2 P(U_b) - w F_b), and U_b = M U + b with a
+ * constant M. The chain rule gives dflux/dU = (dflux/dU_b) M. The result is
+ * with respect to the volumetric variable. The caller scales it by rho.
+ */
+KOKKOS_INLINE_FUNCTION
+auto marshak_boundary_flux_jacobian(const Boundary side,
+                                    const RadState &interior,
+                                    const double vstar, const double e_inc,
+                                    const int flux_index, const int var_index)
+    -> double {
+  constexpr double c2 = constants::c_cgs * constants::c_cgs;
+  const auto boundary =
+      marshak_boundary_state(side, interior.E, interior.F, e_inc);
+  const auto [E_b, F_b] = boundary.state;
+  const double dEb = var_index == 0 ? boundary.dE_dE : boundary.dE_dF;
+  const double dFb = var_index == 0 ? boundary.dF_dE : boundary.dF_dF;
+  if (flux_index == 0) {
+    return dFb - vstar * dEb;
+  }
+
+  const double f = closure_flux_factor(E_b, F_b);
+  const double chi_prime = closure_chi_prime(E_b, F_b);
+  const double dP_dE = eddington_factor(f) - f * chi_prime;
+  const double dP_dF = chi_prime * math::utils::sgn(F_b) / constants::c_cgs;
+
+  return c2 * (dP_dE * dEb + dP_dF * dFb) - vstar * dFb;
 }
 
 KOKKOS_INLINE_FUNCTION
-auto numerical_flux_llf_rad(const RadBoundaryState &left,
-                            const RadBoundaryState &right, const double vstar,
-                            const double beta = 1.0) -> RadNumericalFlux {
+auto numerical_flux_llf_rad(const RadState &left, const RadState &right,
+                            const double vstar, const double beta = 1.0)
+    -> RadNumericalFlux {
   constexpr double c2 = constants::c_cgs * constants::c_cgs;
   const double P_L = compute_closure(left.E, left.F);
   const double P_R = compute_closure(right.E, right.F);
   const double alpha = rad_wavespeed(left.E, right.E, left.F, right.F, vstar);
 
-  const LLFRiemannState left_erad{
-      .u = left.E, .f = left.F - vstar * left.E, .alpha = alpha};
-  const LLFRiemannState right_erad{
-      .u = right.E, .f = right.F - vstar * right.E, .alpha = alpha};
+  return {.e = llf_flux(left.E, left.F - vstar * left.E, right.E,
+                        right.F - vstar * right.E, alpha, beta),
+          .f = llf_flux(left.F, c2 * P_L - vstar * left.F, right.F,
+                        c2 * P_R - vstar * right.F, alpha, beta)};
+}
 
-  const LLFRiemannState left_frad{
-      .u = left.F, .f = c2 * P_L - vstar * left.F, .alpha = alpha};
-  const LLFRiemannState right_frad{
-      .u = right.F, .f = c2 * P_R - vstar * right.F, .alpha = alpha};
+/**
+ * @brief Energy flux of the hybrid operator at an interior face.
+ *
+ * The flux is
+ *   {G_eq} + (1 - theta) {F_0}
+ *       + ((1 - theta) a + theta a_eq) (E_L - E_R) / 2,
+ * with {X} the average of the two sides. Each branch is upwinded at its own
+ * characteristic speed. The M1 branch keeps the M1 wavespeed a ~ c. The
+ * equilibrium branch carries no c-speed wave once F_0 is faded out, so it uses
+ * the material speed a_eq of G_eq.
+ *
+ * The flux is evaluated directly. In the thick limit theta rounds to one, and
+ * subtracting the nonequilibrium content from the LLF flux would cancel two
+ * O(c (E_L - E_R)) jump terms to keep the much smaller equilibrium and
+ * diffusive fluxes. At theta = 0 it is the LLF energy flux.
+ *
+ * @param left, right Volumetric (E, F) on the two sides.
+ * @param v_left, v_right Fluid velocity on the two sides.
+ * @param vstar Face (mesh) velocity.
+ * @param theta Shared thick weight of the face.
+ */
+KOKKOS_INLINE_FUNCTION
+auto hybrid_face_energy_flux(const RadState &left, const RadState &right,
+                             const double v_left, const double v_right,
+                             const double vstar, const double theta) -> double {
+  const double P_L = compute_closure(left.E, left.F);
+  const double P_R = compute_closure(right.E, right.F);
+  const double alpha = rad_wavespeed(left.E, right.E, left.F, right.F, vstar);
+  const double alpha_eq = equilibrium_wavespeed(alpha, v_left, v_right, vstar);
+  const double one_minus_theta = 1.0 - theta;
 
-  return {.e = llf_flux(left_erad, right_erad, beta),
-          .f = llf_flux(left_frad, right_frad, beta)};
+  const double central_eq =
+      0.5 * (equilibrium_flux_rad(left.E, P_L, v_left, vstar) +
+             equilibrium_flux_rad(right.E, P_R, v_right, vstar));
+
+  const double central_f0 =
+      0.5 * (comoving_flux_f0(left.E, left.F, P_L, v_left) +
+             comoving_flux_f0(right.E, right.F, P_R, v_right));
+
+  const double alpha_blend = one_minus_theta * alpha + theta * alpha_eq;
+
+  return central_eq + one_minus_theta * central_f0 +
+         0.5 * alpha_blend * (left.E - right.E);
+}
+
+/**
+ * @brief Energy flux of the hybrid operator at a one-sided (InteriorFlux)
+ *        physical boundary: G_eq + (1 - theta) F_0 of the interior trace.
+ *
+ * The flux has no jump term and no average. theta is the thick weight of the
+ * adjacent cell, so the face fades F_0 as the cell's volume term does. At
+ * theta = 0 it is the unblended M1 flux F - w E, bit for bit. At theta = 1 it
+ * is G_eq: zero normal comoving flux, which the SIPG volume term of the cell
+ * already imposes. hybrid_energy_flux_jacobian is its derivative.
+ *
+ * @param trace Volumetric (E, F) of the interior trace.
+ * @param v Fluid velocity of the interior trace.
+ * @param vstar Face (mesh) velocity.
+ * @param theta Thick weight of the adjacent cell.
+ */
+KOKKOS_INLINE_FUNCTION
+auto hybrid_boundary_energy_flux(const RadState &trace, const double v,
+                                 const double vstar, const double theta)
+    -> double {
+  const double P = compute_closure(trace.E, trace.F);
+  return equilibrium_flux_rad(trace.E, P, v, vstar) +
+         (1.0 - theta) * comoving_flux_f0(trace.E, trace.F, P, v);
+}
+
+// Derivatives of hybrid_face_energy_flux with respect to the volumetric E and
+// F and the fluid velocity of each side.
+struct HybridFaceEnergyFluxJacobian {
+  HybridEnergyFluxJacobian left;
+  HybridEnergyFluxJacobian right;
+};
+
+/// Jacobian of hybrid_face_energy_flux.
+KOKKOS_INLINE_FUNCTION
+auto hybrid_face_energy_flux_jacobian(const RadState &left,
+                                      const RadState &right,
+                                      const double v_left, const double v_right,
+                                      const double vstar, const double theta)
+    -> HybridFaceEnergyFluxJacobian {
+  const auto wavespeed =
+      rad_wavespeed_with_derivatives(left.E, right.E, left.F, right.F, vstar);
+  const auto flux_left =
+      hybrid_energy_flux_jacobian(left.E, left.F, v_left, vstar, theta);
+  const auto flux_right =
+      hybrid_energy_flux_jacobian(right.E, right.F, v_right, vstar, theta);
+
+  const auto equilibrium_speed = equilibrium_wavespeed_with_derivatives(
+      wavespeed.speed, v_left, v_right, vstar);
+
+  const double one_minus_theta = 1.0 - theta;
+  const double alpha_blend =
+      one_minus_theta * wavespeed.speed + theta * equilibrium_speed.speed;
+  const double d_blend_dalpha =
+      one_minus_theta + theta * equilibrium_speed.d_speed_dalpha;
+  const double jump = left.E - right.E;
+
+  // d(alpha_blend (E_L - E_R))/d(alpha), without the factor 1/2.
+  const double jump_dblend = jump * d_blend_dalpha;
+
+  HybridFaceEnergyFluxJacobian jacobian{};
+  jacobian.left.d_E = 0.5 * (flux_left.d_E + alpha_blend +
+                             jump_dblend * wavespeed.d_speed_dE_left);
+  jacobian.left.d_F =
+      0.5 * (flux_left.d_F + jump_dblend * wavespeed.d_speed_dF_left);
+  jacobian.left.d_v =
+      0.5 * (flux_left.d_v + theta * equilibrium_speed.d_speed_dv_left * jump);
+
+  jacobian.right.d_E = 0.5 * (flux_right.d_E - alpha_blend +
+                              jump_dblend * wavespeed.d_speed_dE_right);
+  jacobian.right.d_F =
+      0.5 * (flux_right.d_F + jump_dblend * wavespeed.d_speed_dF_right);
+  jacobian.right.d_v =
+      0.5 *
+      (flux_right.d_v + theta * equilibrium_speed.d_speed_dv_right * jump);
+
+  return jacobian;
+}
+
+/**
+ * @brief Jacobian of the radiation LLF flux with respect to volumetric states.
+ */
+KOKKOS_INLINE_FUNCTION
+auto numerical_flux_llf_rad_jacobian(const RadState &left,
+                                     const RadState &right, const double vstar,
+                                     const double beta = 1.0)
+    -> RadNumericalFluxJacobian {
+  constexpr double c = constants::c_cgs;
+  constexpr double inv_c = 1.0 / c;
+  constexpr double c2 = c * c;
+
+  const auto wavespeed =
+      rad_wavespeed_with_derivatives(left.E, right.E, left.F, right.F, vstar);
+
+  const double alpha_ap = beta * wavespeed.speed;
+  const double e_jump = left.E - right.E;
+  const double f_jump = left.F - right.F;
+
+  const double f_l = closure_flux_factor(left.E, left.F);
+  const double f_r = closure_flux_factor(right.E, right.F);
+
+  const double chi_l = eddington_factor(f_l);
+  const double chi_r = eddington_factor(f_r);
+
+  const double chi_prime_l = closure_chi_prime(left.E, left.F);
+  const double chi_prime_r = closure_chi_prime(right.E, right.F);
+
+  const double d_pressure_dE_l = chi_l - f_l * chi_prime_l;
+  const double d_pressure_dE_r = chi_r - f_r * chi_prime_r;
+  const double d_pressure_dF_l = chi_prime_l * math::utils::sgn(left.F) * inv_c;
+  const double d_pressure_dF_r =
+      chi_prime_r * math::utils::sgn(right.F) * inv_c;
+
+  RadNumericalFluxJacobian jacobian{};
+  jacobian.wavespeed = wavespeed;
+
+  jacobian.left[0][0] =
+      0.5 * (-vstar + alpha_ap + beta * e_jump * wavespeed.d_speed_dE_left);
+  jacobian.left[0][1] = 0.5 * (1.0 + beta * e_jump * wavespeed.d_speed_dF_left);
+  jacobian.right[0][0] =
+      0.5 * (-vstar - alpha_ap + beta * e_jump * wavespeed.d_speed_dE_right);
+  jacobian.right[0][1] =
+      0.5 * (1.0 + beta * e_jump * wavespeed.d_speed_dF_right);
+
+  jacobian.left[1][0] =
+      0.5 * (c2 * d_pressure_dE_l + beta * f_jump * wavespeed.d_speed_dE_left);
+  jacobian.left[1][1] = 0.5 * (c2 * d_pressure_dF_l - vstar + alpha_ap +
+                               beta * f_jump * wavespeed.d_speed_dF_left);
+  jacobian.right[1][0] =
+      0.5 * (c2 * d_pressure_dE_r + beta * f_jump * wavespeed.d_speed_dE_right);
+  jacobian.right[1][1] = 0.5 * (c2 * d_pressure_dF_r - vstar - alpha_ap +
+                                beta * f_jump * wavespeed.d_speed_dF_right);
+  return jacobian;
+}
+
+/**
+ * @brief Ghost state of the reflecting boundary: G(U) = (E, 2 w (E + P) - F).
+ *
+ * The flux is reflected relative to the moving boundary. To O(v/c), the
+ * comoving flux is F_0 = F - (E + P) w. Making F_0 odd and E even imposes zero
+ * average normal comoving flux. For w = 0 this is the lab-frame reflection
+ * F_ghost = -F.
+ */
+KOKKOS_INLINE_FUNCTION
+auto reflecting_ghost_state(const RadState &interior, const double vstar)
+    -> RadState {
+  const double pressure = compute_closure(interior.E, interior.F);
+  return {.E = interior.E,
+          .F = (2.0 * ((interior.E + pressure) * vstar)) - interior.F};
 }
 
 KOKKOS_INLINE_FUNCTION
 auto boundary_flux_rad(const Boundary side, const bc::BcType type,
-                       const RadBoundaryState &interior,
-                       const RadBoundaryState &exterior, const double vstar,
-                       const double marshak_einc = 0.0, const double beta = 1.0)
-    -> RadNumericalFlux {
-  // Reflecting / Marshak set a ghost state and share the LLF call below; the
+                       const RadState &interior, const RadState &exterior,
+                       const double vstar, const double marshak_einc = 0.0,
+                       const double beta = 1.0) -> RadNumericalFlux {
+  // Reflecting sets a ghost state and shares the LLF call below; the
   // fallback (fluid-only types, excluded by runtime validation) keeps
   // boundary = exterior.
-  RadBoundaryState boundary = exterior;
+  RadState boundary = exterior;
   switch (type) {
-  case bc::BcType::InteriorFlux: {
-    const auto [flux_e, flux_f] =
-        interior_boundary_flux_rad(interior.E, interior.F, vstar);
-    return {.e = flux_e, .f = flux_f};
-  }
-  case bc::BcType::FreeStreaming: {
-    const auto [flux_e, flux_f] =
-        free_streaming_boundary_flux_rad(side, interior.E, interior.F, vstar);
-    return {.e = flux_e, .f = flux_f};
-  }
+  case bc::BcType::InteriorFlux:
+    return flux_rad(interior.E, interior.F,
+                    compute_closure(interior.E, interior.F), vstar);
+
+  case bc::BcType::FreeStreaming:
+    return free_streaming_boundary_flux_rad(side, interior.E, interior.F,
+                                            vstar);
+
   case bc::BcType::Periodic:
     return (side == Boundary::Interior)
                ? numerical_flux_llf_rad(exterior, interior, vstar, beta)
                : numerical_flux_llf_rad(interior, exterior, vstar, beta);
+
   case bc::BcType::Reflecting:
-    boundary = {.E = interior.E, .F = -interior.F};
+    boundary = reflecting_ghost_state(interior, vstar);
     break;
-  case bc::BcType::Marshak: {
-    constexpr double c = constants::c_cgs;
-    boundary = {.E = marshak_einc,
-                .F = 0.5 * c * marshak_einc -
-                     0.5 * (c * interior.E + 2.0 * interior.F)};
-    break;
-  }
+
+  case bc::BcType::Marshak:
+    return marshak_boundary_flux_rad(side, interior.E, interior.F, vstar,
+                                     marshak_einc);
   case bc::BcType::Outflow:
   case bc::BcType::Surface:
   case bc::BcType::Null:
@@ -444,12 +999,56 @@ auto boundary_flux_rad(const Boundary side, const bc::BcType type,
              : numerical_flux_llf_rad(interior, boundary, vstar, beta);
 }
 
+/**
+ * @brief Jacobian of the reflecting boundary flux (component flux_index) with
+ *        respect to the interior trace (var_index: 0 = E, 1 = F).
+ *
+ * The flux is the LLF flux of the ghost G(U) and the interior trace U
+ * (reflecting_ghost_state). The chain rule gives
+ *
+ *   dflux/dU = J_ghost dG/dU + J_interior,
+ *   dG/dU = [[1, 0], [2 w (1 + dP/dE), 2 w dP/dF - 1]],
+ *
+ * with J_ghost and J_interior the LLF Jacobian blocks of the ghost and the
+ * interior side (numerical_flux_llf_rad_jacobian). The result is with respect
+ * to the volumetric variable. The caller scales it by rho.
+ */
+KOKKOS_INLINE_FUNCTION
+auto reflecting_boundary_flux_jacobian(const Boundary side,
+                                       const RadState &interior,
+                                       const double vstar, const double beta,
+                                       const int flux_index,
+                                       const int var_index) -> double {
+  const double f = closure_flux_factor(interior.E, interior.F);
+  const double chi_prime = closure_chi_prime(interior.E, interior.F);
+  const double dP_dE = eddington_factor(f) - (f * chi_prime);
+  const double dP_dF =
+      chi_prime * math::utils::sgn(interior.F) / constants::c_cgs;
+  const RadState ghost = reflecting_ghost_state(interior, vstar);
+
+  const bool inner = (side == Boundary::Interior);
+  const auto jacobian =
+      inner ? numerical_flux_llf_rad_jacobian(ghost, interior, vstar, beta)
+            : numerical_flux_llf_rad_jacobian(interior, ghost, vstar, beta);
+  const auto &ghost_block = inner ? jacobian.left : jacobian.right;
+  const auto &interior_block = inner ? jacobian.right : jacobian.left;
+
+  // dG/dU column var_index.
+  const double dG_E = (var_index == 0) ? 1.0 : 0.0;
+  const double dG_F = (var_index == 0) ? 2.0 * vstar * (1.0 + dP_dE)
+                                       : (2.0 * vstar * dP_dF) - 1.0;
+
+  return (ghost_block[flux_index][0] * dG_E) +
+         (ghost_block[flux_index][1] * dG_F) +
+         interior_block[flux_index][var_index];
+}
+
 KOKKOS_INLINE_FUNCTION
 auto numerical_flux_rad_with_boundary(
     const int face, const int inner_face, const int outer_face,
     const Kokkos::Array<bc::BoundaryConditionData, 2> &bcs,
-    const RadBoundaryState &left, const RadBoundaryState &right,
-    const double vstar, const double beta = 1.0) -> RadNumericalFlux {
+    const RadState &left, const RadState &right, const double vstar,
+    const double beta = 1.0) -> RadNumericalFlux {
   if (face == inner_face) {
     return boundary_flux_rad(Boundary::Interior, bcs[0].type, right, left,
                              vstar, bcs[0].marshak_incoming_energy, beta);
@@ -463,8 +1062,7 @@ auto numerical_flux_rad_with_boundary(
 }
 
 KOKKOS_INLINE_FUNCTION
-auto free_streaming_flux_jacobian(const Boundary side,
-                                  const RadBoundaryState &interior,
+auto free_streaming_flux_jacobian(const Boundary side, const RadState &interior,
                                   const double vstar, const double rho,
                                   const int flux_index, const int var_index)
     -> double {
@@ -472,16 +1070,12 @@ auto free_streaming_flux_jacobian(const Boundary side,
   constexpr double eps = 1.0e-6;
 
   const double scale = (var_index == 0)
-                           ? std::max(std::abs(interior.E), 1.0)
+                           ? interior.E
                            : std::max(std::abs(interior.F), c * interior.E);
-  double h = eps * scale;
+  const double h = eps * scale;
 
-  if (var_index == 0) {
-    h = std::min(h, 0.5 * interior.E);
-  }
-
-  const auto flux_component = [&](const double x) {
-    RadBoundaryState state = interior;
+  const auto flux_component = [&](const double x) -> double {
+    RadState state = interior;
     if (var_index == 0) {
       state.E = x;
     } else {
@@ -493,8 +1087,31 @@ auto free_streaming_flux_jacobian(const Boundary side,
   };
 
   const double x = (var_index == 0) ? interior.E : interior.F;
-  return rho * math::difference::finite_difference<DiffScheme::Central>(
-                   h, flux_component, x);
+  const bool central_is_realizable =
+      var_index == 0 ? interior.E - h > std::abs(interior.F) / c
+                     : std::abs(interior.F) + h < c * interior.E;
+  if (central_is_realizable) {
+    return rho * math::difference::finite_difference<DiffScheme::Central>(
+                     h, flux_component, x);
+  }
+
+  // Near |F| = c E, a central probe crosses the realizability cone. The
+  // closure is C1 there, but the wave split of the boundary flux is not: the
+  // two eigenvalues meet at c on the cone, and the flux changes branch. The
+  // two samples then belong to different branches and give an incorrect
+  // boundary derivative. Use a second-order one-sided difference directed
+  // into the cone instead.
+  const double f0 = flux_component(x);
+  if (var_index == 0 || interior.F < 0.0) {
+    const double f1 = flux_component(x + h);
+    const double f2 = flux_component(x + 2.0 * h);
+    return rho * (-3.0 * f0 + 4.0 * f1 - f2) / (2.0 * h);
+  }
+
+  const double f1 = flux_component(x - h);
+  const double f2 = flux_component(x - 2.0 * h);
+
+  return rho * (3.0 * f0 - 4.0 * f1 + f2) / (2.0 * h);
 }
 
 // Jacobian of the radiation boundary flux (component flux_index) with respect
@@ -503,9 +1120,9 @@ auto free_streaming_flux_jacobian(const Boundary side,
 // derivative to the specific (per-mass) one.
 KOKKOS_INLINE_FUNCTION
 auto boundary_flux_jacobian(const Boundary side, const bc::BcType type,
-                            const RadBoundaryState &interior,
-                            const double vstar, const double rho,
-                            const int flux_index, const int var_index,
+                            const RadState &interior, const double vstar,
+                            const double rho, const int flux_index,
+                            const int var_index,
                             const double marshak_einc = 0.0,
                             const double beta = 1.0) -> double {
   if (type == bc::BcType::Periodic) {
@@ -513,145 +1130,83 @@ auto boundary_flux_jacobian(const Boundary side, const bc::BcType type,
         "Periodic implicit radiation boundaries need cyclic coupling.");
   }
 
-  if (type == bc::BcType::FreeStreaming || type == bc::BcType::Reflecting ||
-      type == bc::BcType::Marshak) {
-    if (type == bc::BcType::FreeStreaming) {
-      return free_streaming_flux_jacobian(side, interior, vstar, rho,
-                                          flux_index, var_index);
-    }
+  if (type == bc::BcType::Marshak) {
+    return rho * marshak_boundary_flux_jacobian(side, interior, vstar,
+                                                marshak_einc, flux_index,
+                                                var_index);
+  }
 
-    constexpr double eps = 1.0e-6;
-    const double scale =
-        (var_index == 0)
-            ? std::max(std::abs(interior.E), 1.0)
-            : std::max(std::abs(interior.F),
-                       constants::c_cgs * std::max(interior.E, 1.0));
-    double h = eps * scale;
+  if (type == bc::BcType::FreeStreaming) {
+    return free_streaming_flux_jacobian(side, interior, vstar, rho, flux_index,
+                                        var_index);
+  }
 
-    if (var_index == 0) {
-      h = std::min(h, 0.5 * interior.E);
-    }
-
-    const auto flux_component = [&](const double x) {
-      RadBoundaryState state = interior;
-      if (var_index == 0) {
-        state.E = x;
-      } else {
-        state.F = x;
-      }
-      const auto flux = boundary_flux_rad(side, type, state, state, vstar,
-                                          marshak_einc, beta);
-      return (flux_index == 0) ? flux.e : flux.f;
-    };
-
-    const double x = (var_index == 0) ? interior.E : interior.F;
-    return rho * math::difference::finite_difference<DiffScheme::Central>(
-                     h, flux_component, x);
+  if (type == bc::BcType::Reflecting) {
+    return rho * reflecting_boundary_flux_jacobian(side, interior, vstar, beta,
+                                                   flux_index, var_index);
   }
 
   constexpr double c = constants::c_cgs;
   constexpr double c2 = c * c;
-  const double f = flux_factor(interior.E, interior.F);
+  const double f = closure_flux_factor(interior.E, interior.F);
   const double chi = eddington_factor(f);
-  const double chi_prime = eddington_factor_prime(f);
+  const double chi_prime = closure_chi_prime(interior.E, interior.F);
+  const double dpr_de = chi - f * chi_prime;
+  const double dpr_df = chi_prime * math::utils::sgn(interior.F) / c;
 
   if (flux_index == 0 && var_index == 0) {
     return rho * (-vstar);
   }
+
   if (flux_index == 0 && var_index == 1) {
     return rho;
   }
+
   if (flux_index == 1 && var_index == 0) {
-    return rho * c2 * (chi - f * chi_prime);
+    return rho * c2 * dpr_de;
   }
+
   if (flux_index == 1 && var_index == 1) {
-    return rho * (c * chi_prime * math::utils::sgn(interior.F) - vstar);
+    return rho * (c2 * dpr_df - vstar);
   }
+
   return 0.0;
-}
-
-/**
- * @brief HLL Riemann solver for radiation
- * see 2013ApJS..206...21S (Skinner & Ostriker 2013) Eq 39
- * and references & discussion therein
- **/
-KOKKOS_INLINE_FUNCTION
-auto numerical_flux_hll_rad(const double E_L, const double E_R,
-                            const double F_L, const double F_R,
-                            const double P_L, const double P_R,
-                            const double vstar) -> std::tuple<double, double> {
-  using namespace riemann;
-  using math::utils::sgn;
-
-  constexpr static double c2 = constants::c_cgs * constants::c_cgs;
-  const double f_l = flux_factor(E_L, F_L);
-  const double chi_l = eddington_factor(f_l);
-  const double chi_prime_l = eddington_factor_prime(f_l);
-
-  const double sgn_F_L = sgn(F_L);
-  const double sgn_F_R = sgn(F_R);
-  const double lam_lp = rad_lambda(f_l, sgn_F_L, chi_l, chi_prime_l, +1);
-  const double lam_lm = rad_lambda(f_l, sgn_F_L, chi_l, chi_prime_l, -1);
-
-  const double f_r = flux_factor(E_R, F_R);
-  const double chi_r = eddington_factor(f_r);
-  const double chi_prime_r = eddington_factor_prime(f_r);
-
-  const double lam_rp = rad_lambda(f_r, sgn_F_R, chi_r, chi_prime_r, +1);
-  const double lam_rm = rad_lambda(f_r, sgn_F_R, chi_r, chi_prime_r, -1);
-
-  // --- Moving-mesh signal speeds ---
-  const double s_l = std::min({lam_lm - vstar, lam_rm - vstar, 0.0});
-
-  const double s_r = std::max({lam_lp - vstar, lam_rp - vstar, 0.0});
-
-  const double flux_e =
-      hll(E_L, E_R, F_L - 0 * vstar * E_L, F_R - 0 * vstar * E_R, s_l, s_r);
-  const double flux_f = hll(F_L, F_R, c2 * P_L - 0 * vstar * F_L,
-                            c2 * P_R - 0 * vstar * F_R, s_l, s_r);
-  return {flux_e, flux_f};
-}
-
-template <OpacityType Opac>
-KOKKOS_INLINE_FUNCTION auto dkappa_dT(const Opacity &opac, const double rho,
-                                      const double T, const double X,
-                                      const double Z) -> double {
-  constexpr double h_log = 1e-4;
-  const double logT = std::log10(T);
-  const double T_plus = std::pow(10.0, logT + h_log);
-
-  double k_plus = 0.0;
-  double k_base = 0.0;
-
-  if constexpr (Opac == OpacityType::Planck) {
-    k_plus = opac.planck_mean(rho, T_plus, X, Z, nullptr);
-    k_base = opac.planck_mean(rho, T, X, Z, nullptr);
-  } else if constexpr (Opac == OpacityType::Rosseland) {
-    k_plus = opac.rosseland_mean(rho, T_plus, X, Z, nullptr);
-    k_base = opac.rosseland_mean(rho, T, X, Z, nullptr);
-  }
-
-  const double dk_dlogT = (k_plus - k_base) / h_log;
-
-  // d(kappa)/dT = d(kappa)/d(log10T) * d(log10T)/dT
-  // d(log10T)/dT = 1 / (T * ln(10)) = log10(e) / T
-  return dk_dlogT * std::numbers::log10e / T;
 }
 
 struct RadSourceInputs {
   double rho, e, v;
   // Specific radiation energy and flux (per unit mass), supplied directly
-  // by the caller. Joint transport+source solves use these directly; the
-  // legacy source-only newton_radhydro reconstructs them each Newton iter
-  // from the conservation invariants (etot, m_tot below) and writes the
-  // result into erad, frad.
+  // by the caller. Source-only solves can reconstruct them from the
+  // conservation invariants (etot, m_tot below).
   double erad, frad;
   double etot, m_tot; // conserved across a source-only step
   double X, Z;
   double dt_a_ii;
   const eos::EOS *eos;
   const Opacity *opac;
+  // A transformed-variable solve already knows T and reconstructs gas energy
+  // from it. Use that value directly so source evaluation does not invert the
+  // same EOS mapping again.
+  bool use_temperature_override = false;
+  double temperature_override = 0.0;
+  // Opacities for RadHydroSources and RadHydroSourceDerivatives. The implicit
+  // solve freezes them for each inner Newton solve. compute_rad_sources
+  // ignores them and evaluates the means live from opac.
+  double kappa_planck = 0.0;
+  double kappa_rosseland = 0.0;
+  // RadHydroSourceDerivatives only: d sie / dT, when positive. Otherwise
+  // the derivative at fixed lambda.
+  double cv = 0.0;
 };
+
+KOKKOS_INLINE_FUNCTION
+auto source_temperature(const RadSourceInputs &in, double *lambda) -> double {
+  if (in.use_temperature_override) {
+    return in.temperature_override;
+  }
+  return eos::temperature_from_density_sie(*in.eos, in.rho,
+                                           in.e - 0.5 * in.v * in.v, lambda);
+}
 
 struct RadHydroSources {
   double s_eg;
@@ -662,35 +1217,55 @@ struct RadHydroSources {
   KOKKOS_INLINE_FUNCTION
   RadHydroSources(const RadSourceInputs &in, double *lambda) {
     constexpr double c = constants::c_cgs;
+    constexpr double c2 = c * c;
     constexpr double inv_c = 1.0 / c;
+    constexpr double inv_c2 = inv_c * inv_c;
     // Volumetric radiation variables. The struct holds specific (per-mass)
     // versions; we convert here.
     const double Er = in.erad * in.rho;
     const double Fr = in.frad * in.rho;
 
-    const double temperature = eos::temperature_from_density_sie(
-        *in.eos, in.rho, in.e - 0.5 * in.v * in.v, lambda);
+    const double temperature = source_temperature(in, lambda);
 
     const double at3 = constants::a * temperature * temperature * temperature;
     const double at4 = at3 * temperature;
 
-    const double kappa_p =
-        in.opac->planck_mean(in.rho, temperature, in.X, in.Z, lambda);
-    const double kappa_r =
-        in.opac->rosseland_mean(in.rho, temperature, in.X, in.Z, lambda);
+    const double kappa_p = in.kappa_planck;
+    const double kappa_r = in.kappa_rosseland;
 
     const double Pr = compute_closure(Er, Fr);
 
-    s_eg = -c * kappa_p * (at4 - Er) - kappa_r * in.v * Fr * inv_c;
-    s_v = inv_c * (kappa_r * Fr - kappa_p * in.v * at4 - kappa_r * in.v * Pr);
+    // Mixed-frame four-force, with kappa_E = kappa_P and kappa_F = kappa_R.
+    // The comoving sources are
+    //   c G0_0 = c kappa_P (E_0 - a T^4),   G_0 = kappa_R F_0 / c,
+    // and the lab sources are their exact Lorentz transform, with
+    // beta = v / c:
+    //   s_eg = gamma [c kappa_P (E_0 - a T^4) + v kappa_R F_0 / c],
+    //   s_v  = gamma [kappa_R F_0 + kappa_P v (E_0 - a T^4)] / c,
+    // with the comoving moments of the lab moments
+    //   E_0 = gamma^2 (E - 2 v F / c^2 + beta^2 P),
+    //   F_0 = gamma^2 ((1 + beta^2) F - v (E + P)).
+    const double v = in.v;
+    const double beta2 = v * v * inv_c2;
+    const double gamma2 = 1.0 / (1.0 - beta2);
+    const double gamma = std::sqrt(gamma2);
+    const double comoving_energy =
+        gamma2 * (Er - 2.0 * v * Fr * inv_c2 + beta2 * Pr);
+    const double comoving_flux = gamma2 * ((1.0 + beta2) * Fr - v * (Er + Pr));
+    const double comoving_absorption = comoving_energy - at4;
+    s_eg = gamma * (c * kappa_p * comoving_absorption +
+                    v * kappa_r * comoving_flux * inv_c);
+    s_v = gamma * inv_c *
+          (kappa_r * comoving_flux + kappa_p * v * comoving_absorption);
 
     s_er = -s_eg; // NOLINT
-    s_fr = -c * c * s_v;
+    s_fr = -c2 * s_v;
   }
 };
 
 /**
- * @brief Radhydro exchange source derivatives to v/c
+ * @brief Derivatives of the radiation-matter exchange sources
+ *        (RadHydroSources).
  * NOTE: Derivatives are expected to be with respect to specific quantities.
  */
 struct RadHydroSourceDerivatives {
@@ -703,127 +1278,149 @@ struct RadHydroSourceDerivatives {
   double dsvder;
   double dsvdfr;
 
+  // dEg/dT of the fixed-lambda map. The nested solver uses this value for its
+  // temperature-coordinate Jacobian transform.
+  double dEg_dT;
+
   KOKKOS_INLINE_FUNCTION
   RadHydroSourceDerivatives(const RadSourceInputs &in, double *lambda) {
     constexpr double c = constants::c_cgs;
-    constexpr double c2 = c * c;
     constexpr double inv_c = 1.0 / c;
-    constexpr double inv_c2 = 1.0 / c2;
+    constexpr double inv_c2 = inv_c * inv_c;
 
     const double Er = in.erad * in.rho;
     const double Fr = in.frad * in.rho;
     const double v = in.v;
     const double rho = in.rho;
 
-    const double temperature = eos::temperature_from_density_sie(
-        *in.eos, in.rho, in.e - 0.5 * in.v * in.v, lambda);
+    const double temperature = source_temperature(in, lambda);
 
-    // Numerical cv at fixed lambda. We deliberately avoid
-    // eos::cv_from_density_temperature here: for EOSs that include
-    // ionization state in lambda (Paczynski), the analytic dsie/dT can
-    // include Saha-pathway terms that don't apply when lambda is held
-    // fixed -- the regime the rest of this Jacobian assumes (no Saha
-    // inside compute_rad_sources; only between Newton iters). A symmetric
-    // FD on sie_from_density_temperature gives the partial derivative at
-    // fixed lambda that matches what temperature_from_density_sie just
-    // inverted. Two extra EOS evaluations per cell per Jacobian build.
-    const double hT_cv = 1.0e-6 * temperature;
-    const double sie_p = eos::sie_from_density_temperature(
-        *in.eos, in.rho, temperature + hT_cv, lambda);
-    const double sie_m = eos::sie_from_density_temperature(
-        *in.eos, in.rho, temperature - hT_cv, lambda);
-    double cv = (sie_p - sie_m) / (2.0 * hT_cv);
-    if (!std::isfinite(cv) || cv <= 0.0) {
-      cv = eos::cv_from_density_temperature(*in.eos, in.rho, temperature,
-                                            lambda);
+    // The caller supplies cv when lambda follows the temperature
+    // Otherwise use a symmetric difference at fixed lambda: the derivative
+    // of the map that temperature_from_density_sie inverted. We deliberately
+    // avoid eos::cv_from_density_temperature: for Paczynski its analytic Saha
+    // terms come from the sigma moments of the Saha species only, and
+    // omit the mean-charge species.
+    double cv = in.cv;
+    if (!(cv > 0.0)) {
+      const double hT_cv = 1.0e-6 * temperature;
+      const double sie_p = eos::sie_from_density_temperature(
+          *in.eos, in.rho, temperature + hT_cv, lambda);
+      const double sie_m = eos::sie_from_density_temperature(
+          *in.eos, in.rho, temperature - hT_cv, lambda);
+      cv = (sie_p - sie_m) / (2.0 * hT_cv);
     }
+
+    if (!std::isfinite(cv) || cv <= 0.0) {
+      // A failed derivative must fail the solve instead of silently
+      // switching to a different constitutive map.
+      cv = std::numeric_limits<double>::quiet_NaN();
+    }
+
     const double inv_cv = 1.0 / cv;
+    dEg_dT = cv;
 
     const double at3 = constants::a * temperature * temperature * temperature;
     const double at4 = at3 * temperature;
 
-    const double delta = at4 - Er;
+    // The opacities are fixed inputs, so they contribute no temperature
+    // derivative.
+    const double kappa_p = in.kappa_planck;
+    const double kappa_r = in.kappa_rosseland;
 
-    const double kappa_p =
-        in.opac->planck_mean(in.rho, temperature, in.X, in.Z, lambda);
-    const double kappa_r =
-        in.opac->rosseland_mean(in.rho, temperature, in.X, in.Z, lambda);
-    // Finite difference for opacity derivatives
-    const auto *const opac = in.opac;
-    const double dkappa_p_dT =
-        dkappa_dT<OpacityType::Planck>(*opac, in.rho, temperature, in.X, in.Z);
-    const double dkappa_r_dT = dkappa_dT<OpacityType::Rosseland>(
-        *opac, in.rho, temperature, in.X, in.Z);
-
-    const double f = flux_factor(Er, Fr);
+    const double f = closure_flux_factor(Er, Fr);
     const double chi = eddington_factor(f);
-    const double chi_prime = eddington_factor_prime(f);
+    const double chi_prime = closure_chi_prime(Er, Fr);
     const double Pr = compute_closure(Er, Fr);
     const double dprder = rho * (chi - f * chi_prime);
     const double dprdfr = rho * inv_c * chi_prime * math::utils::sgn(Fr);
 
-    // Energy source derivatives
-    dsedeg = c * inv_cv *
-             (-4.0 * at3 * kappa_p - delta * dkappa_p_dT -
-              v * Fr * dkappa_r_dT * inv_c2);
-    dsedv = c * inv_cv *
-                (4 * at3 * in.v * kappa_p + delta * in.v * dkappa_p_dT +
-                 Fr * v * v * dkappa_r_dT * inv_c2) -
-            Fr * kappa_r * inv_c;
-    dseder = c * rho * kappa_p;
-    dsedfr = -rho * kappa_r * v * inv_c;
+    // Derivatives of RadHydroSources,
+    //   s_eg = gamma [c kappa_P (E_0 - a T^4) + v kappa_R F_0 / c],
+    //   s_v  = gamma [kappa_R F_0 + kappa_P v (E_0 - a T^4)] / c.
+    // The temperature enters through a T^4 only, with dT/deg = 1 / cv. The
+    // velocity enters directly and through dT/dv = -v dT/deg.
+    const double beta2 = v * v * inv_c2;
+    const double gamma2 = 1.0 / (1.0 - beta2);
+    const double gamma = std::sqrt(gamma2);
+    const double e0_bracket = Er - 2.0 * v * Fr * inv_c2 + beta2 * Pr;
+    const double f0_bracket = (1.0 + beta2) * Fr - v * (Er + Pr);
+    const double comoving_absorption = gamma2 * e0_bracket - at4;
+    const double comoving_flux = gamma2 * f0_bracket;
+    const double dgamma2_dv = 2.0 * v * inv_c2 * gamma2 * gamma2;
+    const double dgamma_dv = v * inv_c2 * gamma2 * gamma;
 
-    // Momentum source derivatives
-    dsvdeg = inv_c * inv_cv *
-             (Fr * dkappa_r_dT - 4.0 * at3 * v * kappa_p -
-              at4 * v * dkappa_p_dT - v * Pr * dkappa_r_dT);
-    dsvdv = inv_c * inv_cv *
-                (-Fr * v * dkappa_r_dT + 4.0 * at3 * kappa_p * v * v +
-                 at4 * v * v * dkappa_p_dT + v * v * Pr * dkappa_r_dT) -
-            Pr * kappa_r * inv_c - at4 * kappa_p * inv_c;
-    dsvder = -kappa_r * v * inv_c * dprder;
-    dsvdfr = rho * kappa_r * inv_c - kappa_r * v * inv_c * dprdfr;
+    // Partial derivatives of E_0 and F_0.
+    const double de0_dv =
+        dgamma2_dv * e0_bracket + gamma2 * 2.0 * (v * Pr - Fr) * inv_c2;
+    const double df0_dv =
+        dgamma2_dv * f0_bracket + gamma2 * (2.0 * v * Fr * inv_c2 - (Er + Pr));
+    const double de0_der = gamma2 * (rho + beta2 * dprder);
+    const double df0_der = -gamma2 * v * (rho + dprder);
+    const double de0_dfr = gamma2 * (beta2 * dprdfr - 2.0 * v * rho * inv_c2);
+    const double df0_dfr = gamma2 * ((1.0 + beta2) * rho - v * dprdfr);
+    const double dabsorption_deg = -4.0 * at3 * inv_cv;
+
+    const double energy_bracket =
+        c * kappa_p * comoving_absorption + v * kappa_r * comoving_flux * inv_c;
+    const double momentum_bracket =
+        kappa_r * comoving_flux + kappa_p * v * comoving_absorption;
+
+    // Energy source derivatives.
+    dsedeg = gamma * c * kappa_p * dabsorption_deg;
+    dsedv = -v * dsedeg + dgamma_dv * energy_bracket +
+            gamma * (c * kappa_p * de0_dv +
+                     kappa_r * (comoving_flux + v * df0_dv) * inv_c);
+    dseder = gamma * (c * kappa_p * de0_der + v * kappa_r * df0_der * inv_c);
+    dsedfr = gamma * (c * kappa_p * de0_dfr + v * kappa_r * df0_dfr * inv_c);
+
+    // Momentum source derivatives.
+    dsvdeg = gamma * inv_c * kappa_p * v * dabsorption_deg;
+    dsvdv = -v * dsvdeg + inv_c * dgamma_dv * momentum_bracket +
+            gamma * inv_c *
+                (kappa_r * df0_dv + kappa_p * comoving_absorption +
+                 kappa_p * v * de0_dv);
+    dsvder = gamma * inv_c * (kappa_r * df0_der + kappa_p * v * de0_der);
+    dsvdfr = gamma * inv_c * (kappa_r * df0_dfr + kappa_p * v * de0_dfr);
   }
 };
 
+/**
+ * @brief The gas energy and momentum sources (s_eg, s_v) of RadHydroSources.
+ */
 KOKKOS_INLINE_FUNCTION
 auto compute_rad_sources(const RadSourceInputs &in, double *lambda)
     -> std::tuple<double, double> {
-  constexpr double c = constants::c_cgs;
-  constexpr double inv_c = 1.0 / c;
-  // Volumetric radiation variables. The struct holds specific (per-mass)
-  // versions; we convert here.
-  const double Er = in.erad * in.rho;
-  const double Fr = in.frad * in.rho;
-
-  const double temperature = eos::temperature_from_density_sie(
-      *in.eos, in.rho, in.e - 0.5 * in.v * in.v, lambda);
-
-  const double at3 = constants::a * temperature * temperature * temperature;
-  const double at4 = at3 * temperature;
-
-  const double kappa_p =
+  RadSourceInputs live = in;
+  const double temperature = source_temperature(in, lambda);
+  live.kappa_planck =
       in.opac->planck_mean(in.rho, temperature, in.X, in.Z, lambda);
-  const double kappa_r =
+  live.kappa_rosseland =
       in.opac->rosseland_mean(in.rho, temperature, in.X, in.Z, lambda);
 
-  const double Pr = compute_closure(Er, Fr);
-
-  const double se = -c * kappa_p * (at4 - Er) - kappa_r * in.v * Fr * inv_c;
-  const double sv =
-      inv_c * (kappa_r * Fr - kappa_p * in.v * at4 - kappa_r * in.v * Pr);
-  return {se, sv};
+  // The temperature is known, so the EOS is not inverted a second time.
+  live.use_temperature_override = true;
+  live.temperature_override = temperature;
+  const RadHydroSources sources(live, lambda);
+  return {sources.s_eg, sources.s_v};
 }
 
 template <DiffScheme Scheme = DiffScheme::Forward>
 KOKKOS_INLINE_FUNCTION auto finite_diff_source(const RadSourceInputs &in,
                                                double *lambda)
     -> std::tuple<double, double, double, double> {
-  constexpr double c2 = constants::c_cgs * constants::c_cgs;
+  constexpr double c = constants::c_cgs;
+  constexpr double c2 = c * c;
   constexpr double h_base = (Scheme == DiffScheme::Central) ? 1.0e-6 : 1.0e-8;
   constexpr double tol = 1.0e-14;
 
   const double etot = in.etot;
+
+  // The velocity step moves momentum between the gas and the radiation:
+  // v += h_v and frad -= c^2 h_v. h_v scales with max(|v|, erad / c). At
+  // h_v = h_base erad / c, frad moves by h_base c erad, a fraction h_base of
+  // its largest realizable value.
+  const double h_v = h_base * std::max(std::abs(in.v), in.erad / c) + tol;
 
   double dsede;
   double dsedv;
@@ -852,7 +1449,6 @@ KOKKOS_INLINE_FUNCTION auto finite_diff_source(const RadSourceInputs &in,
     }
     // Velocity
     {
-      const double h_v = 100.0 * h_base * std::abs(in.v) + tol;
       auto in_p = in;
       in_p.v += h_v;
       in_p.frad -= c2 * h_v;
@@ -885,7 +1481,6 @@ KOKKOS_INLINE_FUNCTION auto finite_diff_source(const RadSourceInputs &in,
 
     // Velocity
     {
-      const double h_v = h_base * std::abs(in.v) + tol;
       auto in_p = in;
       auto in_m = in;
 

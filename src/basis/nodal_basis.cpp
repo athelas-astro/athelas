@@ -1,3 +1,6 @@
+#include <vector>
+
+#include "basis/bernstein.hpp"
 #include "basis/nodal_basis.hpp"
 #include "basis/polynomial_basis.hpp"
 #include "kokkos_abstraction.hpp"
@@ -14,7 +17,9 @@ NodalBasis::NodalBasis(AthelasArray3D<double> derived, Mesh *mesh, const int nN,
       inv_mass_matrix_("InvMassMatrix", nElements + 2, nN),
       differentiation_matrix_("DiffMatrix", nN, nN),
       vandermonde_("vandermonde", nN, nN),
-      inv_vandermonde_("inverse vandermonde", nN, nN) {
+      inv_vandermonde_("inverse vandermonde", nN, nN),
+      bernstein_to_nodal_("bernstein_to_nodal", nN, nN),
+      nodal_to_bernstein_("nodal_to_bernstein", nN, nN) {
 
   Kokkos::deep_copy(nodes_, mesh->nodes());
   Kokkos::deep_copy(weights_, mesh->weights());
@@ -50,6 +55,16 @@ auto NodalBasis::order() const noexcept -> int { return nNodes_; }
 [[nodiscard]] auto NodalBasis::differentiation_matrix() const noexcept
     -> AthelasArray2D<double> {
   return differentiation_matrix_;
+}
+
+[[nodiscard]] auto NodalBasis::bernstein_to_nodal() const noexcept
+    -> AthelasArray2D<double> {
+  return bernstein_to_nodal_;
+}
+
+[[nodiscard]] auto NodalBasis::nodal_to_bernstein() const noexcept
+    -> AthelasArray2D<double> {
+  return nodal_to_bernstein_;
 }
 
 /**
@@ -165,6 +180,36 @@ void NodalBasis::build_differentiation_matrix() {
 }
 
 /**
+ * @brief Build the Bernstein control-coefficient <-> nodal maps.
+ */
+void NodalBasis::build_bernstein_matrices() {
+  auto B_h = Kokkos::create_mirror_view(bernstein_to_nodal_);
+  auto Binv_h = Kokkos::create_mirror_view(nodal_to_bernstein_);
+  const auto nodes_h =
+      Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), nodes_);
+
+  const int n = nNodes_;
+  std::vector<double> nodes(n);
+  std::vector<double> B(static_cast<size_t>(n) * n);
+  std::vector<double> Binv(static_cast<size_t>(n) * n);
+  for (int p = 0; p < n; ++p) {
+    nodes[p] = nodes_h(p);
+  }
+
+  bernstein_nodal_maps(nodes.data(), n, B.data(), Binv.data());
+
+  for (int r = 0; r < n; ++r) {
+    for (int c = 0; c < n; ++c) {
+      B_h(r, c) = B[(r * n) + c];
+      Binv_h(r, c) = Binv[(r * n) + c];
+    }
+  }
+
+  Kokkos::deep_copy(bernstein_to_nodal_, B_h);
+  Kokkos::deep_copy(nodal_to_bernstein_, Binv_h);
+}
+
+/**
  * @brief Build the Vandermonde and inverse Vandermonde matrices
  * We make use of the relation
  *   M = V^T W V
@@ -258,6 +303,7 @@ void NodalBasis::initialize_basis(const AthelasArray3D<double> derived,
 
   build_differentiation_matrix();
   build_vandermonde_matrices();
+  build_bernstein_matrices();
 
   auto phi_h = Kokkos::create_mirror_view(phi_);
   auto dphi_h = Kokkos::create_mirror_view(dphi_);

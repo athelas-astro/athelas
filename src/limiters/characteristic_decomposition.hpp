@@ -110,20 +110,32 @@ KOKKOS_INLINE_FUNCTION auto characteristic_temperature(const double *lambda)
   return temp;
 }
 
-// dp/dE|_{tau,v} = (dp/dT)_rho / (de/dT)_rho at fixed composition/ionization
-// state. This avoids finite-differencing pressure_from_conserved, which would
-// require a fresh temperature root-find at E +/- dE and is fragile near EOS
-// floors. dp/dT is differenced in temperature space; cv supplies de/dT.
+// dp/dE|_{tau,v} = (dp/dT)_rho / (de/dT)_rho. This avoids finite-differencing
+// pressure_from_conserved, which would require a fresh temperature root-find
+// at E +/- dE and is fragile near EOS floors.
+//
+// Both derivatives must be taken at ionization equilibrium, to match cv and
+// the Gamma_1 in the sound speed. A difference of pressure_from_density_-
+// temperature with lambda held fixed gives the frozen-ionization dp/dT, which
+// is several times too small in a recombination front. Paczynski therefore
+// uses its analytic equilibrium dp/dT. The other EOS models do not depend on
+// the ionization state, so for them the difference in temperature is exact.
 KOKKOS_INLINE_FUNCTION auto
 pressure_derivative_energy(const eos::EOS &eos, const double rho,
                            const double temp, const double *const lambda)
     -> double {
   const double cv = cv_from_density_temperature(eos, rho, temp, lambda);
+  // TODO(astrobarker): Remove this when we can comfortably do so.
   if (!(cv > 0.0) || !std::isfinite(cv)) {
     return NAN;
   }
 
-  const double dT = std::max(1.0e-6 * std::abs(temp), 1.0e-20);
+  if (std::holds_alternative<eos::Paczynski>(eos)) {
+    return eos::Paczynski::dp_dt(temp, rho, lambda) / cv;
+  }
+
+  constexpr double h_rel = 1.0e-6;
+  const double dT = std::max(h_rel * std::abs(temp), 1.0e-20);
   const auto pressure_of_temperature = [&](const double t) {
     return pressure_from_density_temperature(eos, rho, t, lambda);
   };
@@ -145,23 +157,16 @@ template <class T1, class T2>
 KOKKOS_INLINE_FUNCTION void
 compute_radiation_characteristic_decomposition(T1 U, T2 R, T2 R_inv) {
   using math::linalg::fill_identity;
-  constexpr double c = constants::c_cgs;
-  using radiation::eddington_factor;
-  using radiation::eddington_factor_prime;
   using radiation::flux_factor;
+  using radiation::rad_eigenvalue;
 
   const double e_rad = U(0);
   const double f_rad = U(1);
 
-  const double f = flux_factor(e_rad, f_rad);
-  const double chi = eddington_factor(f);
-  const double chi_prime = eddington_factor_prime(f);
-  const double sgn_f = math::utils::sgn(f_rad);
-  const double a = chi - f * chi_prime;
-  const double b = c * chi_prime * sgn_f;
-  const double discr = std::max(0.0, b * b + 4.0 * c * c * a);
-  const double lam_m = 0.5 * (b - std::sqrt(discr));
-  const double lam_p = 0.5 * (b + std::sqrt(discr));
+  const double reduced_flux =
+      math::utils::sgn(f_rad) * flux_factor(e_rad, f_rad);
+  const double lam_m = rad_eigenvalue(reduced_flux, -1);
+  const double lam_p = rad_eigenvalue(reduced_flux, +1);
   const double inv_denom = 1.0 / (lam_p - lam_m);
 
   // Guard against ill conditioned state.
@@ -182,13 +187,16 @@ compute_radiation_characteristic_decomposition(T1 U, T2 R, T2 R_inv) {
   R_inv(1, 1) = 1.0 * inv_denom;
 }
 
+// Eigenvectors of the Lagrangian hydro system in the limiter variables
+// (tau, v, e), with e = E - v^2 / 2 the specific internal energy. In these
+// variables the eigenvectors do not depend on v. U(2) is not used: the
+// thermodynamic state comes from the lambda temperature.
 template <class T1, class T2, class EOS>
 KOKKOS_INLINE_FUNCTION void
 compute_hydro_characteristic_decomposition(T1 U, T2 R, T2 R_inv, EOS eos,
                                            const double *const lambda) {
 
   const double tau = U(0);
-  const double v = U(1);
   const double rho = 1.0 / tau;
 
   const double temp = characteristic_temperature(lambda);
@@ -199,19 +207,28 @@ compute_hydro_characteristic_decomposition(T1 U, T2 R, T2 R_inv, EOS eos,
   const double p_E = pressure_derivative_energy(eos, rho, temp, lambda);
 
   const double p_tau = p * p_E - z * z;
-  const double entropy_energy = -p_tau / p_E;
-
-  R(0, 0) = 1.0;
-  R(1, 0) = 0.0;
-  R(2, 0) = entropy_energy;
+  if (p_E != 0.0 && std::isfinite(p_E)) {
+    R(0, 0) = 1.0;
+    R(1, 0) = 0.0;
+    R(2, 0) = -p_tau / p_E;
+  } else {
+    // TODO(astrobarker): [eos, slope limiter] gate characteristic decomp on
+    // eos and remove this.
+    // A barotropic EOS has pressure independent of energy. Its zero-speed
+    // field changes energy only. This condition also supports diagnostic-
+    // temperature EOS models without selecting an EOS type here.
+    R(0, 0) = 0.0;
+    R(1, 0) = 0.0;
+    R(2, 0) = 1.0;
+  }
 
   R(0, 1) = 1.0;
   R(1, 1) = z;
-  R(2, 1) = -p + z * v;
+  R(2, 1) = -p;
 
   R(0, 2) = 1.0;
   R(1, 2) = -z;
-  R(2, 2) = -p - z * v;
+  R(2, 2) = -p;
 
   math::linalg::invert_3x3<math::linalg::InversionFallback::Identity>(R, R_inv);
 }
@@ -220,6 +237,7 @@ compute_hydro_characteristic_decomposition(T1 U, T2 R, T2 R_inv, EOS eos,
 // decomposition needs (e.g. the Paczynski ionization slots); it is unused by
 // the M1 radiation path. For EOSs that ignore the lambda (ideal gas, Marshak)
 // a default lambda is fine. Temperature is expected to be filled correctly.
+// This is a little hacky.
 template <class T1, class T2, class EOS>
 KOKKOS_INLINE_FUNCTION void
 compute_characteristic_decomposition(T1 U, T2 R, T2 R_inv, EOS eos,
