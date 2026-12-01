@@ -356,25 +356,27 @@ schema.radiation = {
     options = { "m1", "m1_sipg" },
     doc = "Radiation transport model. 'm1' uses the pure M1 operator. 'm1_sipg' (the hybrid M1-SIPG model) requires radiation.discretization = 'implicit'; it fades the M1 nonequilibrium energy flux by the thick weight theta and supplies the diffusion limit with a complete SIPG operator.",
   },
-  thick_flux_limiter = {
-    type = "bool",
-    default = true,
-    doc = "Thick-limit flux limiter for radiation.model = 'm1_sipg'.",
-  },
   llf_damping_coefficient = {
     type = "double",
     default = 0.0,
     doc = "Coefficient C in the LLF damping factor 1 / (1 + C tau). Implicit transport requires C = 0.",
   },
-  sipg_thick_exponent = {
-    type = "int",
-    default = 2,
-    doc = "Exponent m in the SIPG thick weight theta = tau^m / (1 + tau^m). Must be >= 2.",
-  },
-  sipg_penalty = {
-    type = "double",
-    default = 1.0,
-    doc = "Penalty constant C_pen in the SIPG interior penalty. Must be > 0.",
+  sipg = {
+    thick_exponent = {
+      type = "int",
+      required = { when = "radiation.model", equals = "m1_sipg" },
+      doc = "Exponent m in the SIPG thick weight theta = tau^m / (1 + tau^m). Must be >= 2. The usual value is 2.",
+    },
+    penalty = {
+      type = "double",
+      required = { when = "radiation.model", equals = "m1_sipg" },
+      doc = "Penalty constant C_pen in the SIPG interior penalty. Must be > 0. The value 1 gives the exact two-point diffusion stencil at nnodes = 1.",
+    },
+    flux_limiter = {
+      type = "bool",
+      required = { when = "radiation.model", equals = "m1_sipg" },
+      doc = "Thick-limit flux limiter: adds the opacity theta |dE/dr| / (3 rho E) to kappa_R in the radiation-matter source, so the diffusive flux does not exceed free streaming across an unresolved front. The usual value is true.",
+    },
   },
   timestep = {
     max_fractional_change_e = {
@@ -507,11 +509,6 @@ schema.bc = {
     surface_pressure_o = {
       type = "number",
       doc = "Prescribed pressure at an outer surface boundary. Defaults to zero.",
-    },
-    surface_ghost_extrapolate = {
-      type = "bool",
-      default = false,
-      doc = "At a surface boundary, fill the fluid ghost cell by extrapolating the interior gradient (tau, v, internal energy). Default: false.",
     },
     surface_rarefaction = {
       type = "bool",
@@ -736,7 +733,16 @@ schema.heating = {
     model = {
       type = "string",
       required = { when = "physics.heating", is_true = true },
-      doc = "Nickel heating model. Options. 'jeffery' and 'full_trapping'.",
+      doc = "Nickel heating model. Options: 'full_trapping' (all decay energy deposited locally) or 'gray_escape' (positrons deposited locally; gamma rays deposited locally with fraction 1 - P_esc from an absorption-only gray opacity).",
+    },
+    n_angles = {
+      type = "int",
+      required = { when = "heating.nickel.model", equals = "gray_escape" },
+      doc = "Number of directions in the gray_escape escape probability: the midpoints of equal bins in theta on [0, pi]. Must be > 0.",
+    },
+    n_shells = {
+      type = "int",
+      doc = "Number of radial shells in the gray_escape optical depth. Consecutive elements merge into shells with the volume-weighted kappa_gamma rho. The cost per ray is proportional to n_shells. Default: mesh.nx (one shell per element). Must be in [1, mesh.nx].",
     },
     operator_split = {
       type = "bool",

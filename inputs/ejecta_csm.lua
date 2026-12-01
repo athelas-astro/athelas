@@ -6,15 +6,22 @@ config.problem = {
   params = {
     rstar = 0.01,
     vmax = math.sqrt(10.0 / 3.0),
+    -- The problem defines the grid: n_ejecta cells linear in radius in the
+    -- ejecta, the rest linear in enclosed mass in the CSM. mesh.variable is
+    -- not used.
+    mesh_override = true,
+    n_ejecta = 256,
   },
 }
 
 config.mesh = {
   geometry = "spherical",
-  nx = 256,
+  nx = 1024,
   xl = 0.0,
-  xr = 1.25,
-  type = "uniform",
+  xr = 1.2,
+  variable = "radius",
+  type = "tanh",
+  tanh = { inner = 4.0, outer = 0.0 },
 }
 
 config.physics = {
@@ -27,7 +34,7 @@ config.physics = {
 }
 
 config.basis = {
-  nnodes = 2,
+  nnodes = 3,
 }
 
 config.bc = {
@@ -48,14 +55,19 @@ config.output = {
 
 config.limiter = {
   slope = {
-    method = "minmod",
+    method = "moment",
+    troubled_cell = {
+      enabled = false,
+      method = "fu_shu",
+      threshold = 0.10,
+    },
   },
 }
 
 config.time = {
   t_end = 1.0,
   nlim = -1,
-  integrator = "EX_SSPRK22",
+  integrator = "EX_SSPRK33",
 }
 
 config.eos = {

@@ -75,6 +75,11 @@ config.limiter = {
 config.radiation = {
   discretization = "implicit",
   model = "m1_sipg",
+  sipg = {
+    penalty = 1.0,
+    thick_exponent = 2,
+    flux_limiter = true,
+  },
   llf_damping_coefficient = 0.0,
   timestep = {
     max_fractional_change_e = 0.2,

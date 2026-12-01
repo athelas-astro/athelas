@@ -16,7 +16,6 @@ config.mesh = {
   nx = 128,
   xl = 0.0,
   xr = 1.0,
-  -- type = "uniform",
   type = "tanh", -- uniform | logarithmic | tanh
   tanh = { inner = 3.0, outer = 0.0 },
 }
@@ -43,7 +42,7 @@ config.bc = {
 
 config.output = {
   ncycle_out = 100,
-  dt_hdf5 = 0.1,
+  dt_hdf5 = 0.05,
   dt_growth_frac = 1.01,
   history = {
     fn = "noh.hst",
@@ -53,7 +52,7 @@ config.output = {
 config.limiter = {
   slope = {
     method = "minmod",
-    troubled_cell = { enabled = true, threshold = 0.1 },
+    troubled_cell = { enabled = false, threshold = 0.1 },
   },
 }
 

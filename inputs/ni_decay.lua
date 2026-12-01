@@ -38,7 +38,8 @@ config.composition = {
 config.heating = {
   nickel = {
     enabled = true,
-    model = "jeffery",
+    model = "gray_escape",
+    n_angles = 8,
     operator_split = false,
   },
 }

@@ -34,7 +34,7 @@ config.problem = {
 
 config.mesh = {
   geometry = "planar",
-  nx = 256,
+  nx = 128,
   xl = 0.0,
   xr = 1.0,
   type = "uniform",
@@ -56,7 +56,7 @@ config.time = {
 }
 
 config.basis = {
-  nnodes = 2,
+  nnodes = 3,
 }
 
 config.bc = {
@@ -84,14 +84,19 @@ config.output = {
 
 config.limiter = {
   slope = {
-    fluid = { enabled = false },
-    radiation = { enabled = false },
+    fluid = { enabled = true },
+    radiation = { enabled = true },
   },
 }
 
 config.radiation = {
   discretization = "implicit",
   model = "m1_sipg",
+  sipg = {
+    penalty = 1.0,
+    thick_exponent = 2,
+    flux_limiter = true,
+  },
   timestep = {
     max_fractional_change_e = 0.05,
     max_change_f = 0.05,

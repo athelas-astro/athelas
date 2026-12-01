@@ -6,7 +6,7 @@ local config = {}
 
 config.problem = {
   name = "supernova",
-  cfl = 0.5,
+  cfl = 0.75,
 
   -- Parameters unique to a setup.
   params = {
@@ -82,6 +82,9 @@ config.composition = {
   ncomps = 21,
 }
 
+-- Boxcar smoothing prescription.
+-- Sweep is a classic boxcar mixing approximation.
+-- Centered is a more gentle smoothing.
 config.boxcar = {
   enabled = true,
   delta_m = 0.4 * msun,
@@ -100,8 +103,6 @@ config.bc = {
   fluid = {
     bc_i = "reflecting",
     bc_o = "surface",
-    -- Fill the surface ghost by extrapolating the interior gradient.
-    surface_ghost_extrapolate = true,
     -- Acoustic rarefaction velocity v + p/(rho c) at the surface face.
     surface_rarefaction = true,
   },
@@ -111,43 +112,42 @@ config.bc = {
 config.limiter = {
   slope = {
     method = "minmod",
-    characteristic = false,
     fluid = { enabled = true },
     radiation = { enabled = true },
     troubled_cell = {
-      enabled = false,
+      enabled = true,
       method = "fu_shu",
-      threshold = 0.05,
+      threshold = 0.1,
     },
     minmod = { b_tvd = 1.0, m_tvb = 0.0 },
-    -- moment = { b_tvd = 1.0, m_tvb = 0.0 },
   },
 }
 
 config.radiation = {
   discretization = "implicit",
+  model = "m1_sipg",
   timestep = {
-    max_fractional_change_e = 0.075,
-    max_fractional_change_e_mode = 0.075,
+    max_fractional_change_e = 0.05,
+    max_fractional_change_e_mode = 0.05,
     max_change_f = 0.05,
     energy_change_scale = 1.0e12,
   },
-  model = "m1_sipg",
-  llf_damping_coefficient = 0.0,
+  sipg = {
+    penalty = 1.0,
+    thick_exponent = 2,
+    flux_limiter = true,
+  },
   newton = {
     report_statistics = false,
     check_jacobian = false,
     outer = {
       max_iter = 64,
-      rtol = 1.0e-3,
+      rtol = 1.0e-4,
     },
     inner = {
-      max_iter = 16,
-      -- Start at rtol_max while the transport coefficients are provisional.
-      -- Tighten toward rtol only when the refreshed outer residual requires
-      -- it.
-      rtol = 1.0e-4,
-      rtol_max = 1.0e-3,
+      max_iter = 24,
+      rtol = 1.0e-5,
+      rtol_max = 1.0e-4,
       forcing_factor = 0.5,
       step_tol = 1.0e-12,
     },
@@ -157,9 +157,11 @@ config.radiation = {
 config.heating = {
   nickel = {
     enabled = true,
-    model = "full_trapping",
+    model = "gray_escape", -- gray_escape | full_trapping
+    n_angles = 8,
+    n_shells = 128,
     operator_split = false,
-    cfl = 0.4, -- must be small (~0.1) for operator split heating
+    cfl = 0.4, -- should be small (~0.1) for operator split heating
   },
 }
 
