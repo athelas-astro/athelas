@@ -76,8 +76,8 @@ auto limit_slope_minmod(const double slope, const double avg_m,
                         const double dr_i, const double dr_m, const double dr_p,
                         const double b_tvd, const double m_tvb,
                         const double threshold, bool &changed,
-                        const bool no_minus = false,
-                        const bool no_plus = false) -> double {
+                        const bool no_minus = false, const bool no_plus = false)
+    -> double {
   const auto s =
       neighbor_slopes(avg_m, avg_i, avg_p, dr_m, dr_i, dr_p, no_minus, no_plus);
   const double scale = 0.5 * dr_i;
@@ -188,18 +188,18 @@ auto fu_shu_indicator(AthelasArray3D<double> U, AthelasArray1D<double> nodes,
   const double avg_right =
       no_right ? cell_avg : cell_average(U, weights, v, i + 1);
   const double jump_left =
-      no_left ? 0.0
-              : std::abs(cell_avg - extended_cell_average(U, nodes, weights,
-                                                          widths, left_faces,
-                                                          v, i - 1, i));
+      no_left
+          ? 0.0
+          : std::abs(cell_avg - extended_cell_average(U, nodes, weights, widths,
+                                                      left_faces, v, i - 1, i));
   const double jump_right =
-      no_right ? 0.0
-               : std::abs(cell_avg - extended_cell_average(U, nodes, weights,
-                                                           widths, left_faces,
-                                                           v, i + 1, i));
-  const double numerator =
-      (no_left || no_right) ? 2.0 * (jump_left + jump_right)
-                            : jump_left + jump_right;
+      no_right
+          ? 0.0
+          : std::abs(cell_avg - extended_cell_average(U, nodes, weights, widths,
+                                                      left_faces, v, i + 1, i));
+  const double numerator = (no_left || no_right)
+                               ? 2.0 * (jump_left + jump_right)
+                               : jump_left + jump_right;
   double denominator = std::max(std::abs(avg_left), std::abs(cell_avg));
   denominator = std::max(denominator, std::abs(avg_right));
   denominator = std::max(denominator, 1.0e-10);

@@ -252,8 +252,7 @@ class ImplicitRadiationMomentsPackage : public implicit::ImplicitSystem {
   void freeze_lagged() override;
   [[nodiscard]] auto feasible_constraint_name() const
       -> std::string_view override;
-  [[nodiscard]] auto stall_constraint_name() const
-      -> std::string_view override;
+  [[nodiscard]] auto stall_constraint_name() const -> std::string_view override;
   [[nodiscard]] auto stall_cell() const -> int override;
   void probe_iterate() override;
   [[nodiscard]] auto

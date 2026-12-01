@@ -42,8 +42,7 @@ void ImplicitRadiationMomentsPackage::probe_iterate() {
 // The scaled RMS physical step from the probe state to the trial state. The
 // gas row is measured in the internal energy.
 auto ImplicitRadiationMomentsPackage::trial_step(
-    const AthelasArray2D<double>::HostMirror &variable_scale) const
-    -> double {
+    const AthelasArray2D<double>::HostMirror &variable_scale) const -> double {
   const auto &ctx = *stage_ctx_;
   const IndexRange ib = ctx.ib;
   const int blocks = ctx.blocks;
@@ -62,8 +61,8 @@ auto ImplicitRadiationMomentsPackage::trial_step(
           change -= 0.5 * (square(trial_state(i, q, v)) -
                            square(probe_state_(i, q, v)));
         }
-        step2 += square(change /
-                        variable_scale(b, detail::newton_index(q, var)));
+        step2 +=
+            square(change / variable_scale(b, detail::newton_index(q, var)));
       }
     }
   }

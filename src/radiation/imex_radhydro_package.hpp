@@ -30,13 +30,10 @@ struct RadHydroSolverIonizationContent {
 // Solve U = U* + dt a_ii S(U) at each node. Store the rate in delta and U in
 // stage_value. Return the number of nodes where the solve failed; there the
 // stage keeps U* and the step must be rejected.
-[[nodiscard]] auto radiation_source_implicit(const StageData &stage_data,
-                                             AthelasArray3D<double> ustar,
-                                             AthelasArray3D<double> stage_value,
-                                             AthelasArray4D<double> delta,
-                                             const Mesh &mesh,
-                                             const TimeStepInfo &dt_info)
-    -> int;
+[[nodiscard]] auto radiation_source_implicit(
+    const StageData &stage_data, AthelasArray3D<double> ustar,
+    AthelasArray3D<double> stage_value, AthelasArray4D<double> delta,
+    const Mesh &mesh, const TimeStepInfo &dt_info) -> int;
 
 // Store the source rate S(state) in delta(stage).
 void radiation_source_rate(const StageData &stage_data,
@@ -188,7 +185,8 @@ newton_radhydro_fd(const double dt_a_ii, const double emin, T ustar,
   // The radiation variables are perturbations off the start,
   // erad = erad* - (e - e*), not etot - e: when e* >> erad*, etot loses the
   // small radiation part to cancellation.
-  const auto inputs_at = [&](const double e, const double v) -> RadSourceInputs {
+  const auto inputs_at = [&](const double e,
+                             const double v) -> RadSourceInputs {
     RadSourceInputs in = base;
     in.e = e;
     in.v = v;
@@ -203,7 +201,8 @@ newton_radhydro_fd(const double dt_a_ii, const double emin, T ustar,
     return er > 0.0 && std::abs(fr) < c * er && e - 0.5 * v * v > emin;
   };
 
-  const auto residual = [&](const double e, const double v) -> Kokkos::Array<double, 2> {
+  const auto residual = [&](const double e,
+                            const double v) -> Kokkos::Array<double, 2> {
     eos::EOSLambda fresh = lambda;
     const auto [se, sv] = compute_rad_sources(inputs_at(e, v), fresh.ptr());
     return Kokkos::Array<double, 2>{e - e_star - dt_a_ii * se,

@@ -3,8 +3,8 @@
 
 #include <algorithm>
 #include <cmath>
-#include <format>
 #include <expected>
+#include <format>
 
 #include "fluid/thermodynamic_reconstruction.hpp"
 #include "utils/error.hpp"
@@ -45,25 +45,25 @@ auto saha_views(StageData &stage_data) -> SahaViews {
   auto prefix_sum_pots = atomic_data->sum_pots();
 
   return SahaViews{.mass_fractions_nodal = mass_fractions_nodal,
-                        .zbar = zbars,
-                        .free_ye = free_ye,
-                        .n_e = n_e,
-                        .number_density = number_density,
-                        .ybar = ybar,
-                        .abar = abar,
-                        .e_ion_corr = e_ion_corr,
-                        .sigma1 = sigma1,
-                        .sigma2 = sigma2,
-                        .sigma3 = sigma3,
-                        .species = species,
-                        .detailed_species = detailed_species,
-                        .inv_atomic_mass = inv_atomic_mass,
-                        .mean_z_four_thirds = mean_z_four_thirds,
-                        .mean_log_density_scale = mean_log_density_scale,
-                        .species_offsets = species_offsets,
-                        .ion_data = ion_data,
-                        .sum_pots = prefix_sum_pots,
-                        .eb = eb};
+                   .zbar = zbars,
+                   .free_ye = free_ye,
+                   .n_e = n_e,
+                   .number_density = number_density,
+                   .ybar = ybar,
+                   .abar = abar,
+                   .e_ion_corr = e_ion_corr,
+                   .sigma1 = sigma1,
+                   .sigma2 = sigma2,
+                   .sigma3 = sigma3,
+                   .species = species,
+                   .detailed_species = detailed_species,
+                   .inv_atomic_mass = inv_atomic_mass,
+                   .mean_z_four_thirds = mean_z_four_thirds,
+                   .mean_log_density_scale = mean_log_density_scale,
+                   .species_offsets = species_offsets,
+                   .ion_data = ion_data,
+                   .sum_pots = prefix_sum_pots,
+                   .eb = eb};
 }
 } // namespace
 
@@ -128,7 +128,8 @@ auto try_compute_temperature_with_saha(StageData &stage_data, const Mesh &mesh,
         // The body is serial per point. Team scratch is shared by the threads
         // of a team, so exactly one thread of each team does the solve.
         Kokkos::single(Kokkos::PerTeam(member), [&]() {
-          const double rho = 1.0 / basis::basis_eval(phi, evolved, i, idx_tau, q);
+          const double rho =
+              1.0 / basis::basis_eval(phi, evolved, i, idx_tau, q);
           const double temperature_guess = derived(i, q, idx_tgas);
 
           double target_var = 0.0;
@@ -140,7 +141,8 @@ auto try_compute_temperature_with_saha(StageData &stage_data, const Mesh &mesh,
           }
 
           const CoupledSolverContent content{.views = views,
-                                             .log_saha_factors = log_saha_factors,
+                                             .log_saha_factors =
+                                                 log_saha_factors,
                                              .i = i,
                                              .q = q,
                                              .target_var = target_var};
@@ -216,11 +218,11 @@ auto try_compute_temperature_with_saha(StageData &stage_data, const Mesh &mesh,
 
           if (fill_thermodynamics) {
             const double vel = basis::basis_eval(phi, evolved, i, idx_vel, q);
-            const double sie = Inversion == eos::EOSInversion::Sie
-                                   ? target_var
-                                   : fluid::specific_internal_energy_at_point(
-                                         phi, evolved, i, q, nnodes, idx_vel,
-                                         idx_ener);
+            const double sie =
+                Inversion == eos::EOSInversion::Sie
+                    ? target_var
+                    : fluid::specific_internal_energy_at_point(
+                          phi, evolved, i, q, nnodes, idx_vel, idx_ener);
             const double pressure = pressure_from_density_temperature(
                 eos, rho, result.temperature, lambda);
             const double cs = sound_speed_from_density_temperature_pressure(
@@ -302,12 +304,12 @@ void compute_face_saha_states(StageData &stage_data, const Mesh &mesh) {
             return;
           }
 
-          const CoupledSolverContent content{
-              .views = views,
-              .log_saha_factors = log_saha_factors,
-              .i = i,
-              .q = q,
-              .target_var = 0.0};
+          const CoupledSolverContent content{.views = views,
+                                             .log_saha_factors =
+                                                 log_saha_factors,
+                                             .i = i,
+                                             .q = q,
+                                             .target_var = 0.0};
           double lambda[eos::EOS_LAMBDA_SIZE];
           double electron_density_guess = n_e(i, q);
           compute_coupled_saha_state(temperature, rho, content, lambda, true,
@@ -338,11 +340,9 @@ void compute_temperature_with_saha(StageData &stage_data, const Mesh &mesh,
 }
 
 template auto try_compute_temperature_with_saha<eos::EOSInversion::Sie>(
-    StageData &stage_data, const Mesh &mesh, SahaRefreshOptions)
-    -> SahaResult;
+    StageData &stage_data, const Mesh &mesh, SahaRefreshOptions) -> SahaResult;
 template auto try_compute_temperature_with_saha<eos::EOSInversion::Pressure>(
-    StageData &stage_data, const Mesh &mesh, SahaRefreshOptions)
-    -> SahaResult;
+    StageData &stage_data, const Mesh &mesh, SahaRefreshOptions) -> SahaResult;
 template void compute_temperature_with_saha<eos::EOSInversion::Sie>(
     StageData &stage_data, const Mesh &mesh, SahaRefreshOptions);
 template void compute_temperature_with_saha<eos::EOSInversion::Pressure>(

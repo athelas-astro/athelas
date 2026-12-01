@@ -22,9 +22,8 @@ namespace athelas::fluid {
  */
 template <typename PhiView, typename StateView>
 KOKKOS_INLINE_FUNCTION auto specific_internal_energy_at_point(
-    const PhiView &phi, const StateView &evolved, const int cell,
-    const int q, const int n_nodes, const int idx_vel,
-    const int idx_energy) -> double {
+    const PhiView &phi, const StateView &evolved, const int cell, const int q,
+    const int n_nodes, const int idx_vel, const int idx_energy) -> double {
   if (q == 0 || q == n_nodes + 1) {
     double sie = 0.0;
     for (int p = 0; p < n_nodes; ++p) {
@@ -37,11 +36,9 @@ KOKKOS_INLINE_FUNCTION auto specific_internal_energy_at_point(
   }
 
   // interior nodes
-  const double vel =
-      basis::basis_eval(phi, evolved, cell, idx_vel, q);
+  const double vel = basis::basis_eval(phi, evolved, cell, idx_vel, q);
   const double total_energy =
       basis::basis_eval(phi, evolved, cell, idx_energy, q);
-
 
   return total_energy - (0.5 * vel * vel);
 }
@@ -56,11 +53,9 @@ KOKKOS_INLINE_FUNCTION auto specific_internal_energy_at_point(
  */
 template <typename PhiView, typename NodeTemperature>
   requires(!Kokkos::is_view<NodeTemperature>::value)
-KOKKOS_INLINE_FUNCTION auto
-face_temperature_from_nodes(const PhiView &phi,
-                            const NodeTemperature &node_temperature,
-                            const int cell, const int q, const int n_nodes,
-                            const double floor = 0.0) -> double {
+KOKKOS_INLINE_FUNCTION auto face_temperature_from_nodes(
+    const PhiView &phi, const NodeTemperature &node_temperature, const int cell,
+    const int q, const int n_nodes, const double floor = 0.0) -> double {
   double log_temperature = 0.0;
   for (int p = 0; p < n_nodes; ++p) {
     log_temperature += phi(cell, q, p) * std::log(node_temperature(p + 1));

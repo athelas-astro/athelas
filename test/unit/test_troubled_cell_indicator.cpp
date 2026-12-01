@@ -154,8 +154,8 @@ TEST_CASE("Fu-Shu indicator is one-sided at an edge without a neighbor",
       "Fu-Shu edge test", 1, KOKKOS_LAMBDA(const int) {
         indicator(0) = athelas::fu_shu_indicator(state, nodes, weights, widths,
                                                  left_faces, 0, 1);
-        indicator(1) = athelas::fu_shu_indicator(
-            state, nodes, weights, widths, left_faces, 0, 1, true, false);
+        indicator(1) = athelas::fu_shu_indicator(state, nodes, weights, widths,
+                                                 left_faces, 0, 1, true, false);
       });
   Kokkos::fence();
   const auto indicator_h =

@@ -235,8 +235,8 @@ auto HydroPackage::min_timestep(const StageData &stage_data,
     if (!radiation) {
       return cs;
     }
-    const double e_rad = std::max(
-        basis::basis_eval(phi, evolved, i, idx_er, q), 0.0);
+    const double e_rad =
+        std::max(basis::basis_eval(phi, evolved, i, idx_er, q), 0.0);
     return std::sqrt(cs * cs + (4.0 / 9.0) * e_rad);
   };
 

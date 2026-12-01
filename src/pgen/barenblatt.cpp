@@ -92,7 +92,7 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   const IndexRange qb(nNodes);
 
   // The exact energy density and diffusion flux at radius r.
-  const auto exact_energy = KOKKOS_LAMBDA(const double r) ->double {
+  const auto exact_energy = KOKKOS_LAMBDA(const double r)->double {
     const double s2 = (r / r_front) * (r / r_front);
     if (s2 >= 1.0) {
       return E_floor;
@@ -102,7 +102,7 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
 
   // F = -2 K E^n dE/dr, with E^n = E_c^n (1 - s^2) and
   // dE/dr = -E_c (2 r / (n r_f^2)) (1 - s^2)^(1/n - 1).
-  const auto exact_flux = KOKKOS_LAMBDA(const double r) ->double {
+  const auto exact_flux = KOKKOS_LAMBDA(const double r)->double {
     const double s2 = (r / r_front) * (r / r_front);
     if (s2 >= 1.0) {
       return 0.0;

@@ -88,10 +88,10 @@ class OpacityGrid {
 class TabularOpacity {
  public:
   TabularOpacity() = default;
-  TabularOpacity(const std::string &fn, OpacityFloor floor,
-                 double floor_smoothing = 1.0e-2,
-                 double base_metallicity =
-                     std::numeric_limits<double>::infinity())
+  TabularOpacity(
+      const std::string &fn, OpacityFloor floor,
+      double floor_smoothing = 1.0e-2,
+      double base_metallicity = std::numeric_limits<double>::infinity())
       : floor_model_(std::move(floor)), floor_smoothing_(floor_smoothing),
         base_metallicity_(base_metallicity) {
     rosseland_.load(fn, "rosseland");

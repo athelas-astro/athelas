@@ -236,8 +236,9 @@ void radiation_source_rate(const StageData &stage_data,
 RadHydroPackage::RadHydroPackage(const ProblemIn *pin, int n_stages, int nq,
                                  BoundaryConditions *bcs, double cfl, int nx,
                                  bool active)
-    : active_(active), cfl_(cfl), llf_damping_coefficient_(pin->param()->get<double>(
-                     "radiation.llf_damping_coefficient")),
+    : active_(active), cfl_(cfl),
+      llf_damping_coefficient_(
+          pin->param()->get<double>("radiation.llf_damping_coefficient")),
       bcs_(bcs), dFlux_num_("hydro::dFlux_num_", nx + 2 + 1, 5),
       u_f_l_("hydro::u_f_l_", nx + 2, 5), u_f_r_("hydro::u_f_r_", nx + 2, 5),
       delta_("radhydro delta", n_stages, nx + 2, nq, 5),
@@ -553,8 +554,9 @@ auto RadHydroPackage::min_timestep(const StageData &stage_data,
       DEFAULT_FLAT_LOOP_PATTERN, "RadHydro :: timestep restriction",
       DevExecSpace(), ib.s, ib.e,
       KOKKOS_LAMBDA(const int i, double &lmin) {
-        const double face_speed = std::max(std::abs(interface(i, idx_vstar)),
-                                           std::abs(interface(i + 1, idx_vstar)));
+        const double face_speed =
+            std::max(std::abs(interface(i, idx_vstar)),
+                     std::abs(interface(i + 1, idx_vstar)));
         const double dt_cell = dr(i) / (constants::c_cgs + face_speed);
 
         lmin = std::min(dt_cell, lmin);

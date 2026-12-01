@@ -132,9 +132,9 @@ void WENO::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
             modified_polynomial_i(0, CellAverage) = avg;
             modified_polynomial_i(2, CellAverage) = avg;
 
-            const auto slopes = neighbor_slopes(
-                w_m(CellAverage, m), avg, w_p(CellAverage, m), dr(i - 1),
-                dr(i), dr(i + 1), no_minus, no_plus);
+            const auto slopes =
+                neighbor_slopes(w_m(CellAverage, m), avg, w_p(CellAverage, m),
+                                dr(i - 1), dr(i), dr(i + 1), no_minus, no_plus);
 
             modified_polynomial_i(0, Slope) = 0.5 * dr(i) * slopes.minus;
             modified_polynomial_i(2, Slope) = 0.5 * dr(i) * slopes.plus;

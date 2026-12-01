@@ -233,8 +233,7 @@ TEST_CASE("Sources vanish at the moving comoving equilibrium",
   const double gamma2 = 1.0 / (1.0 - beta * beta);
   const double comoving_energy =
       athelas::constants::a * std::pow(temperature, 4);
-  const double energy =
-      gamma2 * comoving_energy * (1.0 + beta * beta / 3.0);
+  const double energy = gamma2 * comoving_energy * (1.0 + beta * beta / 3.0);
   const double flux = gamma2 * beta * c * (4.0 / 3.0) * comoving_energy;
 
   const athelas::eos::EOS eos = athelas::eos::IdealGas(5.0 / 3.0);

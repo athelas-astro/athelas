@@ -164,10 +164,10 @@ TEST_CASE("Primitive face thermodynamics removes the P1 kinetic alias",
   state(0, 1, 2) = internal_energy + 0.5 * 2.0 * 2.0;
 
   // E_f - v_f^2 / 2 from the face traces, for comparison.
-  const double v_face = (phi(0, 3, 0) * state(0, 0, 1)) +
-                        (phi(0, 3, 1) * state(0, 1, 1));
-  const double energy_face = (phi(0, 3, 0) * state(0, 0, 2)) +
-                             (phi(0, 3, 1) * state(0, 1, 2));
+  const double v_face =
+      (phi(0, 3, 0) * state(0, 0, 1)) + (phi(0, 3, 1) * state(0, 1, 1));
+  const double energy_face =
+      (phi(0, 3, 0) * state(0, 0, 2)) + (phi(0, 3, 1) * state(0, 1, 2));
   const double conservative = energy_face - (0.5 * v_face * v_face);
   const double primitive =
       specific_internal_energy_at_point(phi, state, 0, 3, 2, 1, 2);

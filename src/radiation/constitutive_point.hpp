@@ -32,10 +32,11 @@ struct ConstitutivePoint {
 // solved temperature at q when ionization is on (from the coupled Saha
 // solve), and ignored otherwise.
 template <typename Phi, typename State, typename Saha>
-KOKKOS_INLINE_FUNCTION auto point_from_energy(
-    const eos::EOS &eos, const Phi &phi, const State &u, const Saha &saha,
-    const bool ionized, const double temperature, const int i, const int q,
-    const int nq) -> ConstitutivePoint {
+KOKKOS_INLINE_FUNCTION auto
+point_from_energy(const eos::EOS &eos, const Phi &phi, const State &u,
+                  const Saha &saha, const bool ionized,
+                  const double temperature, const int i, const int q,
+                  const int nq) -> ConstitutivePoint {
   ConstitutivePoint point;
   point.rho = 1.0 / basis::basis_eval(phi, u, i, state_var::specific_volume, q);
   point.sie = fluid::specific_internal_energy_at_point(
@@ -51,12 +52,12 @@ KOKKOS_INLINE_FUNCTION auto point_from_energy(
   point.sie_min = eos::min_sie(eos, point.rho, point.lambda.ptr());
   point.sie_of_temperature = eos::sie_from_density_temperature(
       eos, point.rho, point.temperature, point.lambda.ptr());
-  point.admissible =
-      std::isfinite(point.temperature) && point.rho > 0.0 &&
-      point.sie >= point.sie_min && std::isfinite(point.sie_of_temperature) &&
-      std::abs(point.sie_of_temperature - point.sie) <=
-          eos_inversion_tol *
-              std::max(std::abs(point.sie), std::abs(point.sie_min));
+  point.admissible = std::isfinite(point.temperature) && point.rho > 0.0 &&
+                     point.sie >= point.sie_min &&
+                     std::isfinite(point.sie_of_temperature) &&
+                     std::abs(point.sie_of_temperature - point.sie) <=
+                         eos_inversion_tol * std::max(std::abs(point.sie),
+                                                      std::abs(point.sie_min));
   return point;
 }
 
@@ -64,9 +65,10 @@ KOKKOS_INLINE_FUNCTION auto point_from_energy(
 // density. temperature is the face temperature and must match the Saha state
 // of the face when ionization is on.
 template <typename Phi, typename State, typename Saha>
-KOKKOS_INLINE_FUNCTION auto point_from_temperature(
-    const eos::EOS &eos, const Phi &phi, const State &u, const Saha &saha,
-    const bool ionized, const double temperature, const int i, const int q)
+KOKKOS_INLINE_FUNCTION auto
+point_from_temperature(const eos::EOS &eos, const Phi &phi, const State &u,
+                       const Saha &saha, const bool ionized,
+                       const double temperature, const int i, const int q)
     -> ConstitutivePoint {
   ConstitutivePoint point;
   point.rho = 1.0 / basis::basis_eval(phi, u, i, state_var::specific_volume, q);
@@ -98,10 +100,12 @@ KOKKOS_INLINE_FUNCTION auto point_from_temperature(
 // A face whose own state is not usable takes the whole state of its adjacent
 // node: a domain boundary face (boundary_face), which no SIPG term reads, and
 template <typename Phi, typename State, typename Saha, typename Temperature>
-KOKKOS_INLINE_FUNCTION auto constitutive_point(
-    const eos::EOS &eos, const Phi &phi, const State &u, const Saha &saha,
-    const bool ionized, const Temperature &temperature, const int i,
-    const int q, const int nq, const bool boundary_face) -> ConstitutivePoint {
+KOKKOS_INLINE_FUNCTION auto
+constitutive_point(const eos::EOS &eos, const Phi &phi, const State &u,
+                   const Saha &saha, const bool ionized,
+                   const Temperature &temperature, const int i, const int q,
+                   const int nq, const bool boundary_face)
+    -> ConstitutivePoint {
   const bool face = (q == 0) || (q == nq + 1);
   if (!face) {
     return point_from_energy(eos, phi, u, saha, ionized, temperature(q), i, q,

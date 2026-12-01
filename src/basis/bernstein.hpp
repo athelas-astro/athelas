@@ -12,7 +12,7 @@
 namespace athelas::basis {
 
 /**
- * @brief Host-only Bernstein control-coefficient <-> nodal maps on the 
+ * @brief Host-only Bernstein control-coefficient <-> nodal maps on the
  * reference cell [-0.5, 0.5].
  *
  * A cell polynomial of degree k = n - 1 is written in the Bernstein basis of

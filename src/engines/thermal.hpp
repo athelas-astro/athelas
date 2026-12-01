@@ -65,8 +65,8 @@ class ThermalEnginePackage {
  public:
   // Unnormalized deposition profile at enclosed mass m. Used by both the
   // normalization integral and the update.
-  [[nodiscard]] KOKKOS_INLINE_FUNCTION
-  auto mass_profile(const double m) const -> double {
+  [[nodiscard]] KOKKOS_INLINE_FUNCTION auto mass_profile(const double m) const
+      -> double {
     return std::exp(-a_coeff_ * m);
   }
 

@@ -31,8 +31,7 @@ auto p1_modes_even(const double a, const double c, const double r_l,
 
 } // namespace
 
-TEST_CASE("Slope limiters are one-sided at boundaries",
-          "[bc][limiter]") {
+TEST_CASE("Slope limiters are one-sided at boundaries", "[bc][limiter]") {
   // Uniform elements of width h with the inner boundary at r = 0. Element 0
   // and nx + 1 are the ghosts. Mode 0 is the average and mode 1 the slope.
   constexpr int nx = 6;
@@ -80,9 +79,9 @@ TEST_CASE("Slope limiters are one-sided at boundaries",
         // The interior difference in slope-mode units: half the difference
         // of the averages for elements of equal width.
         const double slope = u[i][1][v];
-        const double difference =
-            (i == 1) ? 0.5 * (u[2][0][v] - u[1][0][v])
-                     : 0.5 * (u[nx][0][v] - u[nx - 1][0][v]);
+        const double difference = (i == 1)
+                                      ? 0.5 * (u[2][0][v] - u[1][0][v])
+                                      : 0.5 * (u[nx][0][v] - u[nx - 1][0][v]);
         const double expected = athelas::MINMOD(slope, difference, difference);
         bool changed = false;
         CHECK(limit(i, v, true, changed) ==
@@ -93,8 +92,8 @@ TEST_CASE("Slope limiters are one-sided at boundaries",
     // keeps its slope at the origin. (At the outer edge the even profile is
     // convex, and minmod takes the smaller interior difference, as it does
     // for an interior element.)
-    for (const auto [i, v] : {std::pair{1, 0}, std::pair{nx, 0},
-                              std::pair{1, 1}}) {
+    for (const auto [i, v] :
+         {std::pair{1, 0}, std::pair{nx, 0}, std::pair{1, 1}}) {
       bool changed = true;
       CHECK(limit(i, v, true, changed) ==
             Catch::Approx(u[i][1][v]).epsilon(1.0e-14));

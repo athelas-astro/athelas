@@ -152,17 +152,15 @@ void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
         p->get<bool>("limiter.slope.characteristic") ? "characteristic"
                                                      : "component";
     const std::string_view systems =
-        slope_fluid && slope_radiation
-            ? "fluid, radiation"
-            : (slope_fluid ? "fluid" : "radiation");
+        slope_fluid && slope_radiation ? "fluid, radiation"
+                                       : (slope_fluid ? "fluid" : "radiation");
     row("slope", std::format("{} ({}) on {}", method, variables, systems));
     if (method == "weno") {
-      row("weno",
-          std::format("gamma {}/{}/{}, exponent {}",
-                      p->get<double>("limiter.slope.weno.gamma_l"),
-                      p->get<double>("limiter.slope.weno.gamma_i"),
-                      p->get<double>("limiter.slope.weno.gamma_r"),
-                      p->get<double>("limiter.slope.weno.exponent")));
+      row("weno", std::format("gamma {}/{}/{}, exponent {}",
+                              p->get<double>("limiter.slope.weno.gamma_l"),
+                              p->get<double>("limiter.slope.weno.gamma_i"),
+                              p->get<double>("limiter.slope.weno.gamma_r"),
+                              p->get<double>("limiter.slope.weno.exponent")));
     } else {
       const auto prefix = std::format("limiter.slope.{}", method);
       row(method,
@@ -171,19 +169,18 @@ void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
     }
     if (p->get<bool>("limiter.slope.troubled_cell.enabled")) {
       row("troubled cell",
-          std::format(
-              "{}, threshold {}",
-              p->get<std::string>("limiter.slope.troubled_cell.method"),
-              p->get<double>("limiter.slope.troubled_cell.threshold")));
+          std::format("{}, threshold {}",
+                      p->get<std::string>("limiter.slope.troubled_cell.method"),
+                      p->get<double>("limiter.slope.troubled_cell.threshold")));
     }
   }
   if (p->contains("limiter.bound.fluid.enabled")) {
     std::string bound = std::format(
         "fluid {}", on_off(p->get<bool>("limiter.bound.fluid.enabled")));
     if (rad_enabled) {
-      bound += std::format(
-          ", radiation {}",
-          on_off(p->get<bool>("limiter.bound.radiation.enabled")));
+      bound +=
+          std::format(", radiation {}",
+                      on_off(p->get<bool>("limiter.bound.radiation.enabled")));
     }
     row("bound", bound);
   }
@@ -224,8 +221,7 @@ void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
           std::format(
               "dE/E <= {}, dE_mode <= {}, df <= {}",
               p->get<double>("radiation.timestep.max_fractional_change_e"),
-              p->get<double>(
-                  "radiation.timestep.max_fractional_change_e_mode"),
+              p->get<double>("radiation.timestep.max_fractional_change_e_mode"),
               p->get<double>("radiation.timestep.max_change_f")));
       // rtol, the rtol range when rtol_max differs, atol when nonzero.
       const auto newton = [&](const std::string &level) -> std::string {
@@ -243,8 +239,8 @@ void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
         if (atol > 0.0) {
           text += std::format(", atol {}", sci(atol));
         }
-        return text + std::format(", max {} iters",
-                                  p->get<int>(key + ".max_iter"));
+        return text +
+               std::format(", max {} iters", p->get<int>(key + ".max_iter"));
       };
       row("newton inner", newton("inner"));
       row("newton outer", newton("outer"));
@@ -613,8 +609,7 @@ void write_output(const MeshState &mesh_state, Mesh &mesh,
                       H5::PredType::NATIVE_INT);
   writer.write_scalar("/info/time", info.time, H5::PredType::NATIVE_DOUBLE);
   writer.write_scalar("/info/dt", info.dt, H5::PredType::NATIVE_DOUBLE);
-  writer.write_scalar("/info/dt_cap", info.dt_cap,
-                      H5::PredType::NATIVE_DOUBLE);
+  writer.write_scalar("/info/dt_cap", info.dt_cap, H5::PredType::NATIVE_DOUBLE);
   writer.write_scalar("/info/last_out_h5", info.last_out_h5,
                       H5::PredType::NATIVE_INT);
   writer.write_scalar("/info/last_out_hist", info.last_out_hist,

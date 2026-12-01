@@ -35,9 +35,9 @@ concept ExplicitPackage =
 
 template <typename T>
 concept ImplicitPackage =
-    PackageCore<T> && requires(T &pkg, StageData &stage_data_derived,
-                               AthelasArray3D<double> dU,
-                               const TimeStepInfo &dt_info) {
+    PackageCore<T> &&
+    requires(T &pkg, StageData &stage_data_derived, AthelasArray3D<double> dU,
+             const TimeStepInfo &dt_info) {
       {
         pkg.update_implicit(stage_data_derived, dU, dt_info)
       } -> std::same_as<UpdateStatus>;

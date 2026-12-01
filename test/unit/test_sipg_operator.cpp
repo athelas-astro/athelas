@@ -526,8 +526,7 @@ TEST_CASE("SIPG is exact across a coefficient jump at a face",
           }
         }
         const Eigen::VectorXd rows = op.matrix * state;
-        const double scale =
-            max_abs(op.matrix) * state.cwiseAbs().maxCoeff();
+        const double scale = max_abs(op.matrix) * state.cwiseAbs().maxCoeff();
 
         for (int cell = 1; cell + 1 < nx; ++cell) {
           for (int q = 0; q < op.n_nodes; ++q) {

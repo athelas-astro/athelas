@@ -94,8 +94,8 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
       DEFAULT_LOOP_PATTERN, "Pgen :: RadDiffusion", DevExecSpace(), ib.s, ib.e,
       qb.s, qb.e, KOKKOS_LAMBDA(const int i, const int q) {
         const double x = mesh->node_coordinate(i, q);
-        const double velocity = rad_test::profile_velocity(
-            velocity_profile, v0, x, x_left, x_right);
+        const double velocity = rad_test::profile_velocity(velocity_profile, v0,
+                                                           x, x_left, x_right);
         double radiation_energy = 0.0;
         double radiation_flux = 0.0;
         double gas_temperature = t_gas;
@@ -108,16 +108,14 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
           radiation_energy = background + (amp - background) * gaussian;
           gas_temperature = std::pow(radiation_energy / constants::a, 0.25);
 
-          const double t_background =
-              std::pow(background / constants::a, 0.25);
+          const double t_background = std::pow(background / constants::a, 0.25);
           const double p_total =
               rho * constants::k_B * t_background / (mu * constants::m_p) +
               background / 3.0;
           density = (p_total - radiation_energy / 3.0) * mu * constants::m_p /
                     (constants::k_B * gas_temperature);
 
-          const double d_local =
-              constants::c_cgs / (3.0 * density * kappa_r);
+          const double d_local = constants::c_cgs / (3.0 * density * kappa_r);
           const double gradient =
               -(x - x0) * (radiation_energy - background) / (width * width);
 

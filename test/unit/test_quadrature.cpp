@@ -22,8 +22,7 @@ TEST_CASE("Gauss-Legendre quadrature on the reference cell", "[quadrature]") {
     athelas::math::quadrature::lg_quadrature(3, nodes, weights);
     const double node = 0.5 * std::sqrt(3.0 / 5.0);
     const std::vector<double> nodes_ans = {-node, 0.0, node};
-    const std::vector<double> weights_ans = {5.0 / 18.0, 4.0 / 9.0,
-                                             5.0 / 18.0};
+    const std::vector<double> weights_ans = {5.0 / 18.0, 4.0 / 9.0, 5.0 / 18.0};
     for (int i = 0; i < 3; ++i) {
       REQUIRE(soft_equal(nodes[i], nodes_ans[i], 1.0e-14));
       REQUIRE(soft_equal(weights[i], weights_ans[i], 1.0e-14));

@@ -362,9 +362,8 @@ TEST_CASE("Internal energy limiter keeps a cell admissible at every point",
 
     // The outer-face quadratic is convex and negative at its vertex.
     const double mass = dm_h(cell, 0) + dm_h(cell, 1);
-    const double v_avg = ((dm_h(cell, 0) * velocity[0]) +
-                          (dm_h(cell, 1) * velocity[1])) /
-                         mass;
+    const double v_avg =
+        ((dm_h(cell, 0) * velocity[0]) + (dm_h(cell, 1) * velocity[1])) / mass;
     double variance = 0.0;
     double c2 = 0.0;
     for (int p = 0; p < nq; ++p) {

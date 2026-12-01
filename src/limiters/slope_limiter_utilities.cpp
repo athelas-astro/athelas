@@ -113,9 +113,9 @@ void detect_troubled_cells(AthelasArray3D<double> U, AthelasArray1D<double> D,
           if (v == 1 || v == 4) {
             continue; /* skip momenta */
           }
-          D(i) = std::max(
-              D(i), fu_shu_indicator(U, nodes, weights, widths, left_faces, v,
-                                     i, i == ib.s, i == ib.e));
+          D(i) = std::max(D(i), fu_shu_indicator(U, nodes, weights, widths,
+                                                 left_faces, v, i, i == ib.s,
+                                                 i == ib.e));
         } // loop v;
       }); // par_for i
 }
@@ -144,8 +144,8 @@ void modify_polynomial(AthelasArray3D<double> U,
 
   // Form the neighbor slopes. We have to be mindful of the element
   // widths as they are not uniform.
-  const auto s = neighbor_slopes(c_m, c_i, c_p, dr_m, dr, dr_p, no_minus,
-                                 no_plus);
+  const auto s =
+      neighbor_slopes(c_m, c_i, c_p, dr_m, dr, dr_p, no_minus, no_plus);
   modified_polynomial(0, vars::modes::Slope) = (0.5 * dr) * s.minus;
   modified_polynomial(2, vars::modes::Slope) = (0.5 * dr) * s.plus;
 

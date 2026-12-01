@@ -15,7 +15,7 @@
  *     Jacobian, and the residual terms -a_h(E, phi).
  *
  * The coefficients and operator are assembled in the
- * ImplicitRadiationMomentsPackage::compute_sipg_coefficients and 
+ * ImplicitRadiationMomentsPackage::compute_sipg_coefficients and
  * the residual/Jacobian routines in radiation_operator.cpp.
  *
  * Notation:
@@ -69,8 +69,8 @@ auto diffusion_coefficient(const double sigma) -> double {
  *       length resolved by a degree-p basis.
  */
 KOKKOS_FORCEINLINE_FUNCTION
-auto resolution_optical_depth(const double sigma, const double dr,
-                              const int nq) -> double {
+auto resolution_optical_depth(const double sigma, const double dr, const int nq)
+    -> double {
   assert(nq >= 1 && "resolution_optical_depth: nq must be >= 1!");
   return sigma * dr / static_cast<double>(nq);
 }
@@ -214,11 +214,12 @@ auto penalty_coefficient(const double conductance, const double c_pen,
  */
 template <typename InvJacobianView, typename WeightsView, typename MetricView,
           typename KNodeView, typename DPhiView>
-KOKKOS_FORCEINLINE_FUNCTION auto sipg_volume_bilinear_entry(
-    const int cell, const int row, const int column, const int nq,
-    const InvJacobianView &inv_jacobian, const WeightsView &weights,
-    const MetricView &sqrt_gm, const KNodeView &k_node, const DPhiView &dphi)
-    -> double {
+KOKKOS_FORCEINLINE_FUNCTION auto
+sipg_volume_bilinear_entry(const int cell, const int row, const int column,
+                           const int nq, const InvJacobianView &inv_jacobian,
+                           const WeightsView &weights,
+                           const MetricView &sqrt_gm, const KNodeView &k_node,
+                           const DPhiView &dphi) -> double {
   double volume = 0.0;
   for (int p = 0; p < nq; ++p) {
     volume += weights(p) * sqrt_gm(cell, p + 1) * k_node(cell, p) *
@@ -249,20 +250,18 @@ KOKKOS_FORCEINLINE_FUNCTION constexpr auto jump_sign() -> double {
  * its right neighbor at its left face give `<Right, Left>`.
  */
 template <Interface RowFace, Interface ColumnFace>
-KOKKOS_FORCEINLINE_FUNCTION auto
-sipg_face_bilinear_entry(const double phi_row, const double dphi_row,
-                         const double inv_jacobian_row, const double wk_row,
-                         const double phi_column, const double dphi_column,
-                         const double inv_jacobian_column,
-                         const double wk_column, const double eta,
-                         const double metric) -> double {
+KOKKOS_FORCEINLINE_FUNCTION auto sipg_face_bilinear_entry(
+    const double phi_row, const double dphi_row, const double inv_jacobian_row,
+    const double wk_row, const double phi_column, const double dphi_column,
+    const double inv_jacobian_column, const double wk_column, const double eta,
+    const double metric) -> double {
   constexpr double row_jump = jump_sign<RowFace>();
   constexpr double column_jump = jump_sign<ColumnFace>();
 
   const double consistency = -metric * wk_column * inv_jacobian_column *
                              dphi_column * row_jump * phi_row;
-  const double symmetry = -metric * wk_row * inv_jacobian_row * dphi_row *
-                          column_jump * phi_column;
+  const double symmetry =
+      -metric * wk_row * inv_jacobian_row * dphi_row * column_jump * phi_column;
   const double penalty =
       metric * eta * row_jump * phi_row * column_jump * phi_column;
   return consistency + symmetry + penalty;

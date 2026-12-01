@@ -79,8 +79,7 @@ class CellLuminosity {
         dm_deta_(Kokkos::create_mirror_view_and_copy(HostMemSpace(),
                                                      mesh.dm_deta())),
         idx_tau_(mesh_state.var_index("evolved", "specific_volume")),
-        idx_flux_(
-            mesh_state.var_index("evolved", "specific_radiation_flux")) {}
+        idx_flux_(mesh_state.var_index("evolved", "specific_radiation_flux")) {}
 
   [[nodiscard]] auto center(const int i) const -> double {
     return 0.5 * (grid_(i, 0) + grid_(i, nnodes_ + 1));
@@ -275,8 +274,7 @@ auto boundary_radii(const Mesh &mesh) -> BoundaryRadii {
           .outer = grid(mesh.get_ihi(), mesh.n_nodes() + 1)};
 }
 
-auto outer_luminosity(const MeshState &mesh_state, const Mesh &mesh)
-    -> double {
+auto outer_luminosity(const MeshState &mesh_state, const Mesh &mesh) -> double {
   return CellLuminosity(mesh_state, mesh)(mesh.get_ihi());
 }
 
@@ -375,8 +373,8 @@ auto detect_shocks(const MeshState &mesh_state, const Mesh &mesh,
         v_left += phi(i - 1, nnodes + 1, p) * evolved(i - 1, p, idx_vel);
         v_right += phi(i, 0, p) * evolved(i, p, idx_vel);
       }
-      const double cs = std::max(derived(i - 1, nnodes + 1, idx_cs),
-                                 derived(i, 0, idx_cs));
+      const double cs =
+          std::max(derived(i - 1, nnodes + 1, idx_cs), derived(i, 0, idx_cs));
       consider(cs > 0.0 ? -(v_right - v_left) / cs : 0.0, grid(i, 0), i);
     }
     for (int q = 0; q < nnodes; ++q) {

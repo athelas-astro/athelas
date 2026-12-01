@@ -154,9 +154,9 @@ void MomentLimiter::apply_slope_limiter(AthelasArray3D<double> U,
           for (int k = order_ - 1; k >= 1; --k) {
             const double a_k = w_i(k, m);
 
-            const auto d = neighbor_slopes(w_m(k - 1, m), w_i(k - 1, m),
-                                           w_p(k - 1, m), dr(i - 1), dr(i),
-                                           dr(i + 1), no_minus, no_plus);
+            const auto d =
+                neighbor_slopes(w_m(k - 1, m), w_i(k - 1, m), w_p(k - 1, m),
+                                dr(i - 1), dr(i), dr(i + 1), no_minus, no_plus);
 
             const double inv = 1.0 / ((2.0 * k) - 1.0);
             const double new_mode =

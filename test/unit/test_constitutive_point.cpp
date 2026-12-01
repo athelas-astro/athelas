@@ -88,9 +88,8 @@ TEST_CASE("Constitutive points of a cell with a steep internal energy",
 
     const auto right = point(nq + 1, false);
     CHECK(right.admissible);
-    CHECK(right.sie ==
-          Catch::Approx(e_right_node *
-                        std::pow(e_right_node / e_left_node, w)));
+    CHECK(right.sie == Catch::Approx(e_right_node *
+                                     std::pow(e_right_node / e_left_node, w)));
     CHECK(right.temperature < right_node.temperature);
     CHECK(right.temperature > 0.0);
 

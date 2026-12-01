@@ -83,9 +83,9 @@ void ImplicitStageSolver::allocate(const int blocks, const int size) {
       AthelasArray3D<double>("ImplicitStage::upper", blocks - 1, size, size);
   views_.lower =
       AthelasArray3D<double>("ImplicitStage::lower", blocks - 1, size, size);
-  for (auto *v : {&views_.residual, &views_.trial_residual,
-                  &views_.variable_scale, &views_.residual_scale,
-                  &views_.correction}) {
+  for (auto *v :
+       {&views_.residual, &views_.trial_residual, &views_.variable_scale,
+        &views_.residual_scale, &views_.correction}) {
     *v = AthelasArray2D<double>("ImplicitStage::vector", blocks, size);
   }
   views_.coordinate_jacobian =
@@ -204,8 +204,8 @@ auto ImplicitStageSolver::solve_once(ImplicitSystem &system) -> UpdateStatus {
     // The full residual is the residual at the start of the next inner
     // solve. Ask the next inner solve to reduce it by forcing_factor.
     iter_.rtol = adaptive_inner_rtol(iter_.rtol, check.residual_rms,
-                                   controls_->forcing_factor,
-                                   controls_->rtol_min, controls_->rtol_max);
+                                     controls_->forcing_factor,
+                                     controls_->rtol_min, controls_->rtol_max);
 
     if (!controls_->report) {
       correction = outer_correction(system, check);
@@ -405,10 +405,8 @@ void ImplicitStageSolver::transform_jacobian(ImplicitSystem &system) {
   using math::linalg::right_multiply_blocks;
   auto jac = views_.coordinate_jacobian;
   right_multiply_blocks<max_block_size>(views_.diag, jac, blocks, 0, size);
-  right_multiply_blocks<max_block_size>(views_.upper, jac, blocks - 1, 1,
-                                        size);
-  right_multiply_blocks<max_block_size>(views_.lower, jac, blocks - 1, 0,
-                                        size);
+  right_multiply_blocks<max_block_size>(views_.upper, jac, blocks - 1, 1, size);
+  right_multiply_blocks<max_block_size>(views_.lower, jac, blocks - 1, 0, size);
 }
 
 // Solve the assembled, transformed system for the right-hand side.
@@ -431,8 +429,8 @@ auto ImplicitStageSolver::solve_correction(ImplicitSystem &system,
     // The block solve factors the matrix in place. Keep a copy for the
     // check.
     if (diag0_.extent(0) == 0) {
-      diag0_ = AthelasArray3D<double>("ImplicitStage::diag0", blocks, size,
-                                      size);
+      diag0_ =
+          AthelasArray3D<double>("ImplicitStage::diag0", blocks, size, size);
       upper0_ = AthelasArray3D<double>("ImplicitStage::upper0", blocks - 1,
                                        size, size);
       lower0_ = AthelasArray3D<double>("ImplicitStage::lower0", blocks - 1,
@@ -508,12 +506,11 @@ auto ImplicitStageSolver::line_search(ImplicitSystem &system,
                       views_.trial_residual);
       trial_norm = math::linalg::weighted_rms_norm(views_.trial_residual,
                                                    views_.residual_scale);
-      accepted =
-          (within_tolerance ||
-           trial_norm * trial_norm <= (1.0 - 2.0 * controls_->armijo * alpha) *
-                                          iter_.residual_rms *
-                                          iter_.residual_rms) &&
-          std::isfinite(trial_norm);
+      accepted = (within_tolerance ||
+                  trial_norm * trial_norm <=
+                      (1.0 - 2.0 * controls_->armijo * alpha) *
+                          iter_.residual_rms * iter_.residual_rms) &&
+                 std::isfinite(trial_norm);
     }
 
     if (controls_->report) {
@@ -626,9 +623,8 @@ void ImplicitStageSolver::report_inner() const {
                "residual={:.6e} correction={:.6e} alpha={:.6e} "
                "linear_solves={} dt={:.6e}",
                shape_.info.cycle, shape_.info.stage, iter_.outer + 1,
-               iter_.iteration,
-               iter_.residual_rms, iter_.correction_rms, iter_.alpha_accepted,
-               iter_.linear_solves, shape_.dt_aii);
+               iter_.iteration, iter_.residual_rms, iter_.correction_rms,
+               iter_.alpha_accepted, iter_.linear_solves, shape_.dt_aii);
 }
 
 void ImplicitStageSolver::report_outer(const OuterCheck &check) const {
@@ -639,8 +635,8 @@ void ImplicitStageSolver::report_outer(const OuterCheck &check) const {
                "# Newton outer    cycle={} stage={} outer={} inner={} "
                "residual={:.6e} residual_max={:.6e} correction={:.6e}",
                shape_.info.cycle, shape_.info.stage, iter_.outer + 1,
-               iter_.iteration,
-               check.residual_rms, check.residual_max, check.correction_max);
+               iter_.iteration, check.residual_rms, check.residual_max,
+               check.correction_max);
 }
 
 void ImplicitStageSolver::report_reduction(const ImplicitSystem &system,
@@ -657,14 +653,13 @@ void ImplicitStageSolver::report_reduction(const ImplicitSystem &system,
   std::println(std::cerr,
                "# Newton {:<9}cycle={} stage={} cell={} constraint={}",
                system.reduction_name(), shape_.info.cycle, shape_.info.stage,
-               cell,
-               constraint);
+               cell, constraint);
 }
 
 // The failed solve named a cell that was already reduced in it, so the
 // re-solves end.
-void ImplicitStageSolver::report_refused_reduction(
-    const ImplicitSystem &system, const int cell) const {
+void ImplicitStageSolver::report_refused_reduction(const ImplicitSystem &system,
+                                                   const int cell) const {
   if (!controls_->report) {
     return;
   }
@@ -692,10 +687,11 @@ auto ImplicitStageSolver::make_trial_probe(ImplicitSystem &system) const
 // One line-search trial: the scaled residual, the error of the linear model,
 // and the physical step. line_search supplies the trial norm and the
 // acceptance, so the report shows its decision.
-void ImplicitStageSolver::report_trial(
-    const ImplicitSystem &system, const TrialProbe &probe, const int ls,
-    const double alpha, const bool decoded, const double trial_norm,
-    const bool accepted) const {
+void ImplicitStageSolver::report_trial(const ImplicitSystem &system,
+                                       const TrialProbe &probe, const int ls,
+                                       const double alpha, const bool decoded,
+                                       const double trial_norm,
+                                       const bool accepted) const {
   const int blocks = shape_.blocks;
   const int size = shape_.size;
   const double norm = iter_.residual_rms;
@@ -711,9 +707,9 @@ void ImplicitStageSolver::report_trial(
     double error = 0.0;
     for (int b = 0; b < blocks; ++b) {
       for (int r = 0; r < size; ++r) {
-        error += square(
-            (trial_rhs(b, r) - (1.0 - alpha) * probe.base_rhs(b, r)) /
-            probe.residual_scale(b, r));
+        error +=
+            square((trial_rhs(b, r) - (1.0 - alpha) * probe.base_rhs(b, r)) /
+                   probe.residual_scale(b, r));
       }
     }
 
@@ -731,9 +727,8 @@ void ImplicitStageSolver::report_trial(
                "alpha={:.6e} result={} residual={:.6e} residual_trial={:.6e} "
                "model_error={:.6e} merit_slope={:.6e} step={:.6e}",
                shape_.info.cycle, shape_.info.stage, iter_.outer + 1,
-               iter_.iteration, ls,
-               alpha, result, norm, trial_norm, model_error, merit_slope,
-               trial_step);
+               iter_.iteration, ls, alpha, result, norm, trial_norm,
+               model_error, merit_slope, trial_step);
 }
 
 // Check the assembled direction against the residual itself: the linear
@@ -748,9 +743,8 @@ void ImplicitStageSolver::check_direction(ImplicitSystem &system,
   const int outer = iter_.outer;
   const int iteration = iter_.iteration;
 
-  math::linalg::newton_block_tridiag_matvec(blocks, size, lower0_, diag0_,
-                                            upper0_, direction,
-                                            views_.trial_residual);
+  math::linalg::newton_block_tridiag_matvec(
+      blocks, size, lower0_, diag0_, upper0_, direction, views_.trial_residual);
 
   const auto action = host_copy(views_.trial_residual);
   const auto rhs = host_copy(views_.residual);

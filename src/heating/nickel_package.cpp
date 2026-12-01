@@ -51,8 +51,8 @@ NickelHeatingPackage::NickelHeatingPackage(const ProblemIn *pin,
         AthelasArray1D<int>("nickel shell first element", n_shells_ + 1);
     auto first_h = Kokkos::create_mirror_view(shell_first_element_);
     for (int s = 0; s <= n_shells_; ++s) {
-      first_h(s) = 1 + static_cast<int>((static_cast<long>(s) * nx) /
-                                        n_shells_);
+      first_h(s) =
+          1 + static_cast<int>((static_cast<long>(s) * nx) / n_shells_);
     }
     Kokkos::deep_copy(shell_first_element_, first_h);
 
@@ -293,8 +293,8 @@ void NickelHeatingPackage::fill_diagnostic_heating_rate(
       });
 }
 
-void NickelHeatingPackage::fill_derived(StageData &stage_data,
-                                        const TimeStepInfo & /*dt_info*/) const {
+void NickelHeatingPackage::fill_derived(
+    StageData &stage_data, const TimeStepInfo & /*dt_info*/) const {
   if (model_ != NiHeatingModel::GrayEscape) {
     fill_diagnostic_heating_rate<NiHeatingModel::FullTrapping>(stage_data);
     return;
@@ -373,9 +373,8 @@ void NickelHeatingPackage::compute_escape_probability(
       DevExecSpace(), ib.s, ib.e, qb.s, qb.e,
       KOKKOS_CLASS_LAMBDA(const int i, const int q) {
         escape_probability_(i, q) =
-            gamma_escape_probability(coords(i, q + 1), n_angles_,
-                                     shell_faces_, shell_attenuation_, 0,
-                                     n_shells - 1);
+            gamma_escape_probability(coords(i, q + 1), n_angles_, shell_faces_,
+                                     shell_attenuation_, 0, n_shells - 1);
       });
   escape_probability_filled_ = true;
 }

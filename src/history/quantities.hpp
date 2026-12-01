@@ -260,8 +260,8 @@ auto boundary_fluid_flux(const AthelasArray3D<double> &phi,
                          const Kokkos::Array<bc::BoundaryConditionData, 2> &bcs,
                          const IndexRange &ib, const int face,
                          const int n_nodes, const int idx_tau,
-                         const int idx_vel, const int idx_pre,
-                         const int idx_cs) -> fluid::FluidNumericalFlux {
+                         const int idx_vel, const int idx_pre, const int idx_cs)
+    -> fluid::FluidNumericalFlux {
   using basis::basis_eval;
   const fluid::FluidRiemannState left{
       .tau = basis_eval<Interface::Right>(phi, evolved, face - 1, idx_tau),
@@ -359,7 +359,8 @@ inline auto radiation_boundary_energy_rate(const MeshState &mesh_state,
 
         const double vstar =
             boundary_fluid_flux(phi, evolved, derived, fluid_bcs, ib, face,
-                                nNodes, idx_tau, idx_vel, idx_pre, idx_cs).u;
+                                nNodes, idx_tau, idx_vel, idx_pre, idx_cs)
+                .u;
 
         // Volumetric traces on the two sides of the face.
         const double tau_l =
@@ -372,8 +373,8 @@ inline auto radiation_boundary_energy_rate(const MeshState &mesh_state,
             .F = basis_eval<Interface::Right>(phi, evolved, face - 1, idx_fr) /
                  tau_l};
         const radiation::RadState right{
-            .E = basis_eval<Interface::Left>(phi, evolved, face, idx_er) /
-                 tau_r,
+            .E =
+                basis_eval<Interface::Left>(phi, evolved, face, idx_er) / tau_r,
             .F = basis_eval<Interface::Left>(phi, evolved, face, idx_fr) /
                  tau_r};
         const auto flux = radiation::numerical_flux_rad_with_boundary(

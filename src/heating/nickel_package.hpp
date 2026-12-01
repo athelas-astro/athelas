@@ -206,12 +206,12 @@ class NickelHeatingPackage {
 
   // eps_x * lambda_x: the decay energy released per gram of species x per
   // second, erg / g / s.
-  static constexpr double E_LAMBDA_NI =
-      LAMBDA_NI_ * Q_NI_MEV_ * 1.0e6 * constants::ev_to_erg /
-      (M_NI_AMU_ * constants::amu_to_g);
-  static constexpr double E_LAMBDA_CO =
-      LAMBDA_CO_ * Q_CO_MEV_ * 1.0e6 * constants::ev_to_erg /
-      (M_CO_AMU_ * constants::amu_to_g);
+  static constexpr double E_LAMBDA_NI = LAMBDA_NI_ * Q_NI_MEV_ * 1.0e6 *
+                                        constants::ev_to_erg /
+                                        (M_NI_AMU_ * constants::amu_to_g);
+  static constexpr double E_LAMBDA_CO = LAMBDA_CO_ * Q_CO_MEV_ * 1.0e6 *
+                                        constants::ev_to_erg /
+                                        (M_CO_AMU_ * constants::amu_to_g);
 };
 
 KOKKOS_FORCEINLINE_FUNCTION

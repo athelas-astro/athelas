@@ -83,7 +83,8 @@ auto ImplicitRadiationMomentsPackage::refresh_frame_velocity(
         const fluid::FluidRiemannState right{
             .tau = basis_eval<Interface::Left>(phi, state, i,
                                                state_var::specific_volume),
-            .v = basis_eval<Interface::Left>(phi, state, i, state_var::velocity),
+            .v =
+                basis_eval<Interface::Left>(phi, state, i, state_var::velocity),
             .p = derived(i, 0, idx_pressure),
             .cs = derived(i, 0, idx_sound_speed)};
         const double vstar = fluid::numerical_flux_fluid_with_boundary(
@@ -202,12 +203,11 @@ auto ImplicitRadiationMomentsPackage::compute_candidate_saha_state(
 
   // Invert the energy at the nodes, the unknowns. A face takes its
   // temperature from the nodes and its Saha state at that temperature.
-  auto saha =
-      atom::try_compute_temperature_with_saha<eos::EOSInversion::Sie>(
-          stage_data, mesh,
-          {.nodes_only = true,
-           .coupled_cv = s.coupled_cv,
-           .coupled_cv_temperature = s.coupled_cv_temperature});
+  auto saha = atom::try_compute_temperature_with_saha<eos::EOSInversion::Sie>(
+      stage_data, mesh,
+      {.nodes_only = true,
+       .coupled_cv = s.coupled_cv,
+       .coupled_cv_temperature = s.coupled_cv_temperature});
   if (saha) {
     atom::compute_face_saha_states(stage_data, mesh);
   }
@@ -278,13 +278,12 @@ auto ImplicitRadiationMomentsPackage::refresh_raw_constitutive(
   // The constitutive data of point q of cell i. temperature(p) is the
   // temperature of node p (see detail::constitutive_point). Return the number
   // of failed checks.
-  const auto evaluate = KOKKOS_LAMBDA(const int i, const int q) -> int {
+  const auto evaluate = KOKKOS_LAMBDA(const int i, const int q)->int {
     const auto temperature = [&](const int p) { return derived(i, p, it); };
     const bool boundary_face =
         (i == ib.s && q == 0) || (i == ib.e && q == nq + 1);
-    auto point = detail::constitutive_point(eos, phi, u, saha, ionized,
-                                            temperature, i, q, nq,
-                                            boundary_face);
+    auto point = detail::constitutive_point(
+        eos, phi, u, saha, ionized, temperature, i, q, nq, boundary_face);
     const double rho = point.rho;
     const double t = point.temperature;
     auto &lambda = point.lambda;
@@ -404,8 +403,8 @@ void ImplicitRadiationMomentsPackage::report_invalid_constitutive(
   auto u = Kokkos::create_mirror_view_and_copy(HostMemSpace(), scratch_.state);
   auto derived = Kokkos::create_mirror_view_and_copy(
       HostMemSpace(), stage.get_field("derived"));
-  auto phi = Kokkos::create_mirror_view_and_copy(HostMemSpace(),
-                                                 stage.basis().phi());
+  auto phi =
+      Kokkos::create_mirror_view_and_copy(HostMemSpace(), stage.basis().phi());
   using HostSaha = decltype(detail::SahaLambdaViews{}.host_copy());
   const auto saha =
       ionized ? detail::SahaLambdaViews::from(stage).host_copy() : HostSaha{};
@@ -425,8 +424,8 @@ void ImplicitRadiationMomentsPackage::report_invalid_constitutive(
       std::println(std::cerr,
                    "# Newton constitutive: cell={} node={} rho={:.6e} "
                    "sie={:.6e} sie_min={:.6e} T={:.6e} sie(rho,T)={:.6e}",
-                   i, q, point.rho, point.sie, point.sie_min,
-                   point.temperature, point.sie_of_temperature);
+                   i, q, point.rho, point.sie, point.sie_min, point.temperature,
+                   point.sie_of_temperature);
       for (int p = 1; p <= nq; ++p) {
         const auto other = node(p);
         std::println(std::cerr,

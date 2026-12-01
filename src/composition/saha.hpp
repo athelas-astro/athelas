@@ -1,8 +1,8 @@
 #pragma once
 
 #include <cmath>
-#include <limits>
 #include <expected>
+#include <limits>
 
 #include "Kokkos_Macros.hpp"
 #include "atom/atom.hpp"

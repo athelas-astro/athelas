@@ -118,4 +118,3 @@ KOKKOS_INLINE_FUNCTION double max_error(const VecStore &d, int N, int m,
           std::fabs(h(i, j) - x_exact[static_cast<std::size_t>(i * m + j)]));
   return err;
 }
-

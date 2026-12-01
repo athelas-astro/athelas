@@ -57,7 +57,6 @@ struct RadNumericalFluxJacobian {
   RadiationWavespeed wavespeed;
 };
 
-
 /**
  * @brief Boundary state of the characteristic Marshak flux.
  *
@@ -397,8 +396,7 @@ auto equilibrium_wavespeed_with_derivatives(const double alpha,
 
 KOKKOS_FORCEINLINE_FUNCTION
 auto equilibrium_wavespeed(const double alpha, const double v_left,
-                           const double v_right, const double vstar)
-    -> double {
+                           const double v_right, const double vstar) -> double {
   return equilibrium_wavespeed_with_derivatives(alpha, v_left, v_right, vstar)
       .speed;
 }
@@ -529,10 +527,10 @@ auto rad_eigenvalue_with_derivative(const double reduced_flux, const int sign)
   const double s = std::sqrt(4.0 - 3.0 * r * r);
   const double inv_s = 1.0 / s;
   const double value = c * (r + sign * two_over_sqrt3 * (s - 1.0)) * inv_s;
-  const double derivative = std::abs(reduced_flux) < 1.0
-                                ? c * (4.0 - sign * two_sqrt3 * r) * inv_s *
-                                      inv_s * inv_s
-                                : 0.0;
+  const double derivative =
+      std::abs(reduced_flux) < 1.0
+          ? c * (4.0 - sign * two_sqrt3 * r) * inv_s * inv_s * inv_s
+          : 0.0;
   return {.value = value, .d_value_d_reduced_flux = derivative};
 }
 
@@ -652,7 +650,7 @@ auto free_streaming_boundary_flux_rad(const Boundary side, const double E,
   }
 
   if (!use_m && !use_p) {
-    return {.e=0.0, .f=0.0};
+    return {.e = 0.0, .f = 0.0};
   }
 
   const double s_m = lambda_m + vstar;
@@ -677,13 +675,12 @@ auto free_streaming_boundary_flux_rad(const Boundary side, const double E,
     flux_f += lambda_p * w_p * s_p;
   }
 
-  return {.e=flux_e, .f=flux_f};
+  return {.e = flux_e, .f = flux_f};
 }
 
 KOKKOS_INLINE_FUNCTION
-auto marshak_boundary_state(const Boundary side, const double E,
-                            const double F, const double e_inc)
-    -> MarshakBoundaryState {
+auto marshak_boundary_state(const Boundary side, const double E, const double F,
+                            const double e_inc) -> MarshakBoundaryState {
   constexpr double c = constants::c_cgs;
   constexpr double a = c / std::numbers::sqrt3;
   // w_in = (c E_inc / 4 - k_out w_out) / k_in from the Marshak condition with
@@ -752,9 +749,9 @@ auto marshak_boundary_flux_jacobian(const Boundary side,
 }
 
 KOKKOS_INLINE_FUNCTION
-auto numerical_flux_llf_rad(const RadState &left,
-                            const RadState &right, const double vstar,
-                            const double beta = 1.0) -> RadNumericalFlux {
+auto numerical_flux_llf_rad(const RadState &left, const RadState &right,
+                            const double vstar, const double beta = 1.0)
+    -> RadNumericalFlux {
   constexpr double c2 = constants::c_cgs * constants::c_cgs;
   const double P_L = compute_closure(left.E, left.F);
   const double P_R = compute_closure(right.E, right.F);
@@ -788,10 +785,9 @@ auto numerical_flux_llf_rad(const RadState &left,
  * @param theta Shared thick weight of the face.
  */
 KOKKOS_INLINE_FUNCTION
-auto hybrid_face_energy_flux(const RadState &left,
-                             const RadState &right, const double v_left,
-                             const double v_right, const double vstar,
-                             const double theta) -> double {
+auto hybrid_face_energy_flux(const RadState &left, const RadState &right,
+                             const double v_left, const double v_right,
+                             const double vstar, const double theta) -> double {
   const double P_L = compute_closure(left.E, left.F);
   const double P_R = compute_closure(right.E, right.F);
   const double alpha = rad_wavespeed(left.E, right.E, left.F, right.F, vstar);
@@ -847,9 +843,8 @@ struct HybridFaceEnergyFluxJacobian {
 KOKKOS_INLINE_FUNCTION
 auto hybrid_face_energy_flux_jacobian(const RadState &left,
                                       const RadState &right,
-                                      const double v_left,
-                                      const double v_right, const double vstar,
-                                      const double theta)
+                                      const double v_left, const double v_right,
+                                      const double vstar, const double theta)
     -> HybridFaceEnergyFluxJacobian {
   const auto wavespeed =
       rad_wavespeed_with_derivatives(left.E, right.E, left.F, right.F, vstar);
@@ -883,8 +878,9 @@ auto hybrid_face_energy_flux_jacobian(const RadState &left,
                               jump_dblend * wavespeed.d_speed_dE_right);
   jacobian.right.d_F =
       0.5 * (flux_right.d_F + jump_dblend * wavespeed.d_speed_dF_right);
-  jacobian.right.d_v = 0.5 * (flux_right.d_v +
-                              theta * equilibrium_speed.d_speed_dv_right * jump);
+  jacobian.right.d_v =
+      0.5 *
+      (flux_right.d_v + theta * equilibrium_speed.d_speed_dv_right * jump);
 
   return jacobian;
 }
@@ -894,8 +890,7 @@ auto hybrid_face_energy_flux_jacobian(const RadState &left,
  */
 KOKKOS_INLINE_FUNCTION
 auto numerical_flux_llf_rad_jacobian(const RadState &left,
-                                     const RadState &right,
-                                     const double vstar,
+                                     const RadState &right, const double vstar,
                                      const double beta = 1.0)
     -> RadNumericalFluxJacobian {
   constexpr double c = constants::c_cgs;
@@ -921,7 +916,8 @@ auto numerical_flux_llf_rad_jacobian(const RadState &left,
   const double d_pressure_dE_l = chi_l - f_l * chi_prime_l;
   const double d_pressure_dE_r = chi_r - f_r * chi_prime_r;
   const double d_pressure_dF_l = chi_prime_l * math::utils::sgn(left.F) * inv_c;
-  const double d_pressure_dF_r = chi_prime_r * math::utils::sgn(right.F) * inv_c;
+  const double d_pressure_dF_r =
+      chi_prime_r * math::utils::sgn(right.F) * inv_c;
 
   RadNumericalFluxJacobian jacobian{};
   jacobian.wavespeed = wavespeed;
@@ -963,10 +959,9 @@ auto reflecting_ghost_state(const RadState &interior, const double vstar)
 
 KOKKOS_INLINE_FUNCTION
 auto boundary_flux_rad(const Boundary side, const bc::BcType type,
-                       const RadState &interior,
-                       const RadState &exterior, const double vstar,
-                       const double marshak_einc = 0.0, const double beta = 1.0)
-    -> RadNumericalFlux {
+                       const RadState &interior, const RadState &exterior,
+                       const double vstar, const double marshak_einc = 0.0,
+                       const double beta = 1.0) -> RadNumericalFlux {
   // Reflecting sets a ghost state and shares the LLF call below; the
   // fallback (fluid-only types, excluded by runtime validation) keeps
   // boundary = exterior.
@@ -1032,20 +1027,16 @@ auto reflecting_boundary_flux_jacobian(const Boundary side,
   const RadState ghost = reflecting_ghost_state(interior, vstar);
 
   const bool inner = (side == Boundary::Interior);
-  const auto jacobian = inner
-                            ? numerical_flux_llf_rad_jacobian(ghost, interior,
-                                                              vstar, beta)
-                            : numerical_flux_llf_rad_jacobian(interior, ghost,
-                                                              vstar, beta);
+  const auto jacobian =
+      inner ? numerical_flux_llf_rad_jacobian(ghost, interior, vstar, beta)
+            : numerical_flux_llf_rad_jacobian(interior, ghost, vstar, beta);
   const auto &ghost_block = inner ? jacobian.left : jacobian.right;
   const auto &interior_block = inner ? jacobian.right : jacobian.left;
 
   // dG/dU column var_index.
   const double dG_E = (var_index == 0) ? 1.0 : 0.0;
-  const double dG_F =
-      (var_index == 0)
-          ? 2.0 * vstar * (1.0 + dP_dE)
-          : (2.0 * vstar * dP_dF) - 1.0;
+  const double dG_F = (var_index == 0) ? 2.0 * vstar * (1.0 + dP_dE)
+                                       : (2.0 * vstar * dP_dF) - 1.0;
 
   return (ghost_block[flux_index][0] * dG_E) +
          (ghost_block[flux_index][1] * dG_F) +
@@ -1056,8 +1047,8 @@ KOKKOS_INLINE_FUNCTION
 auto numerical_flux_rad_with_boundary(
     const int face, const int inner_face, const int outer_face,
     const Kokkos::Array<bc::BoundaryConditionData, 2> &bcs,
-    const RadState &left, const RadState &right,
-    const double vstar, const double beta = 1.0) -> RadNumericalFlux {
+    const RadState &left, const RadState &right, const double vstar,
+    const double beta = 1.0) -> RadNumericalFlux {
   if (face == inner_face) {
     return boundary_flux_rad(Boundary::Interior, bcs[0].type, right, left,
                              vstar, bcs[0].marshak_incoming_energy, beta);
@@ -1071,8 +1062,7 @@ auto numerical_flux_rad_with_boundary(
 }
 
 KOKKOS_INLINE_FUNCTION
-auto free_streaming_flux_jacobian(const Boundary side,
-                                  const RadState &interior,
+auto free_streaming_flux_jacobian(const Boundary side, const RadState &interior,
                                   const double vstar, const double rho,
                                   const int flux_index, const int var_index)
     -> double {
@@ -1130,9 +1120,9 @@ auto free_streaming_flux_jacobian(const Boundary side,
 // derivative to the specific (per-mass) one.
 KOKKOS_INLINE_FUNCTION
 auto boundary_flux_jacobian(const Boundary side, const bc::BcType type,
-                            const RadState &interior,
-                            const double vstar, const double rho,
-                            const int flux_index, const int var_index,
+                            const RadState &interior, const double vstar,
+                            const double rho, const int flux_index,
+                            const int var_index,
                             const double marshak_einc = 0.0,
                             const double beta = 1.0) -> double {
   if (type == bc::BcType::Periodic) {
@@ -1261,8 +1251,7 @@ struct RadHydroSources {
     const double gamma = std::sqrt(gamma2);
     const double comoving_energy =
         gamma2 * (Er - 2.0 * v * Fr * inv_c2 + beta2 * Pr);
-    const double comoving_flux =
-        gamma2 * ((1.0 + beta2) * Fr - v * (Er + Pr));
+    const double comoving_flux = gamma2 * ((1.0 + beta2) * Fr - v * (Er + Pr));
     const double comoving_absorption = comoving_energy - at4;
     s_eg = gamma * (c * kappa_p * comoving_absorption +
                     v * kappa_r * comoving_flux * inv_c);

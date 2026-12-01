@@ -115,8 +115,7 @@ ImplicitRadiationMomentsPackage::ImplicitRadiationMomentsPackage(
       .rtol_min = p->get<double>("radiation.newton.inner.rtol"),
       .rtol_max = p->get<double>("radiation.newton.inner.rtol_max"),
       .forcing_factor = p->get<double>("radiation.newton.inner.forcing_factor"),
-      .max_reduction_resolves =
-          p->get<int>("radiation.newton.p0_max_resolves"),
+      .max_reduction_resolves = p->get<int>("radiation.newton.p0_max_resolves"),
   };
 
   scratch_ = SolveScratch(nx, nq, controls_.thick_flux_limiter && hybrid_,

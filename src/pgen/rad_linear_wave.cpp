@@ -56,8 +56,8 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
       DEFAULT_LOOP_PATTERN, "Pgen :: RadLinearWave", DevExecSpace(), ib.s, ib.e,
       qb.s, qb.e, KOKKOS_LAMBDA(const int i, const int q) {
         const double x = mesh->node_coordinate(i, q);
-        const double velocity = rad_test::profile_velocity(
-            velocity_profile, v0, x, x_left, x_right);
+        const double velocity = rad_test::profile_velocity(velocity_profile, v0,
+                                                           x, x_left, x_right);
         const double phase = wave_number * (x - x_left);
         const double radiation_energy =
             amp * (1.0 + perturbation * std::cos(phase));

@@ -38,8 +38,7 @@ struct FaceTraces {
 };
 
 KOKKOS_INLINE_FUNCTION
-auto face_traces(const TransportFaceScratch &faces, const int i)
-    -> FaceTraces {
+auto face_traces(const TransportFaceScratch &faces, const int i) -> FaceTraces {
   const double rho_left = 1.0 / faces.u_f_l(i, face_var::specific_volume);
   const double rho_right = 1.0 / faces.u_f_r(i, face_var::specific_volume);
   return {.rho_left = rho_left,
@@ -267,8 +266,8 @@ void ImplicitRadiationMomentsPackage::compute_sipg_coefficients(
         // information about which side is thinner.
         // The harmonic mean is at most 2 min(tau_L, tau_R): the thinner side
         // controls, so one thin neighbor turns on the M1 branch.
-        const double tau_f = math::utils::harmonic_mean(sipg.tau_cell(i - 1),
-                                                        sipg.tau_cell(i));
+        const double tau_f =
+            math::utils::harmonic_mean(sipg.tau_cell(i - 1), sipg.tau_cell(i));
         const double theta_f = thick_weight(tau_f, thick_exponent);
 
         // Interior faces blend with the same shared weight the SIPG face
@@ -409,8 +408,8 @@ void ImplicitRadiationMomentsPackage::evaluate_residual(
           return;
         }
         if (i == ib.s) {
-          faces.flux_num(i, 0) =
-              hybrid_boundary_energy_flux(face.right, face.v_right, vstar, theta);
+          faces.flux_num(i, 0) = hybrid_boundary_energy_flux(
+              face.right, face.v_right, vstar, theta);
         } else if (i == ib.e + 1) {
           faces.flux_num(i, 0) =
               hybrid_boundary_energy_flux(face.left, face.v_left, vstar, theta);
@@ -505,8 +504,7 @@ void ImplicitRadiationMomentsPackage::evaluate_residual(
             rhs_e += sipg_residual_face_term<Interface::Right>(
                 sipg.avg(i + 1), sipg.jump(i + 1), sipg.wk_l(i + 1),
                 sipg.eta(i + 1), phi(i, nq + 1, q), dphi(i, nq + 1, q),
-                sipg.inv_jacobian(i, nq + 1),
-                sqrt_gm(i, nq + 1));
+                sipg.inv_jacobian(i, nq + 1), sqrt_gm(i, nq + 1));
 
             // Left face: cell i is the R side.
             rhs_e += sipg_residual_face_term<Interface::Left>(
@@ -544,7 +542,8 @@ void ImplicitRadiationMomentsPackage::evaluate_residual(
           // Because s_fr = -c^2 s_v, the stiff exchange cancels.
           out(blk, row_momentum) =
               -(m * change(state_var::velocity) +
-                (m * inv_c2) * change(state_var::rad_flux) - (dt_aii * inv_c2) * rhs_f);
+                (m * inv_c2) * change(state_var::rad_flux) -
+                (dt_aii * inv_c2) * rhs_f);
 
           // Total-energy row
           // Because s_er = -s_eg, the stiff exchange cancels.
@@ -736,8 +735,8 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
                 er * rhop, fr * rhop, work(i, p, state_var::velocity), vstar,
                 theta_k);
 
-            // d(flux_e, flux_f) / d(E, F) at node p: the blended energy flux and
-            // the M1 flux of the flux moment.
+            // d(flux_e, flux_f) / d(E, F) at node p: the blended energy flux
+            // and the M1 flux of the flux moment.
             const double jacobian[2][2] = {
                 {energy_flux.d_E, energy_flux.d_F},
                 {sp2 - c2 * f * chi_prime, c * chi_prime * sgn_f - vstar}};
@@ -774,13 +773,12 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
         // face that this cell and the neighbor occupy. The neighbor terms go
         // into block nbr_blk of nbr_matrix. sign is +1 for the right face and
         // -1 for the left face.
-        const auto face_rows = [&](const int face, const int node,
-                                   const double sign,
-                                   const AthelasArray3D<double> &A_self,
-                                   const AthelasArray3D<double> &A_nbr,
-                                   const int nbr, const int nbr_node,
-                                   const AthelasArray3D<double> &nbr_matrix,
-                                   const int nbr_blk) -> void {
+        const auto face_rows =
+            [&](const int face, const int node, const double sign,
+                const AthelasArray3D<double> &A_self,
+                const AthelasArray3D<double> &A_nbr, const int nbr,
+                const int nbr_node, const AthelasArray3D<double> &nbr_matrix,
+                const int nbr_blk) -> void {
           const int f = face - ib.s;
           const double g = sqrt_gm(i, node);
           for (int q = 0; q < nq; ++q) {
@@ -824,9 +822,9 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
             for (int j = 0; j < nq; ++j) {
               const int col = newton_index(j, rad_energy);
               const double rho_j = 1.0 / evolved(i, j, idx_tau);
-              const double volume =
-                  sipg_volume_bilinear_entry(i, q, j, nq, sipg.inv_jacobian,
-                                             weights, sqrt_gm, sipg.k_node, dphi);
+              const double volume = sipg_volume_bilinear_entry(
+                  i, q, j, nq, sipg.inv_jacobian, weights, sqrt_gm, sipg.k_node,
+                  dphi);
               add_transport(diag, blk, q, rad_energy, col,
                             dt_aii * rho_j * volume);
               if (i < ib.e) {
@@ -914,9 +912,8 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
           const double g = sqrt_gm(cell, node);
           const double theta = hybrid ? sipg.theta_blend(face) : 0.0;
           const double vel = trace(face, face_var::velocity);
-          const RadState state{
-              .E = trace(face, face_var::rad_energy) * rho,
-              .F = trace(face, face_var::rad_flux) * rho};
+          const RadState state{.E = trace(face, face_var::rad_energy) * rho,
+                               .F = trace(face, face_var::rad_flux) * rho};
           for (int q = 0; q < nq; ++q) {
             const double ell_q = phi(cell, node, q);
             for (int p = 0; p < nq; ++p) {

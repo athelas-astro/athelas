@@ -134,7 +134,7 @@ class NodalBasis {
    * Legendre mode. ~O(h^{2k}) where the field is smooth, O(1) across a
    * discontinuity. Cheap -- one inverse-Vandermonde row dotted with the nodal
    * data, plus the nodal energy (Parseval, exact for the orthogonal Legendre
-   * modes under GL quadrature). 
+   * modes under GL quadrature).
    */
   [[nodiscard]] KOKKOS_INLINE_FUNCTION auto
   modal_decay_indicator(const AthelasArray3D<double> U, const int ix,

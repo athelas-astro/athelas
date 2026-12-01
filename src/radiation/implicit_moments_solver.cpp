@@ -263,8 +263,8 @@ auto StageContext::from(StageData &stage, AthelasArray3D<double> predictor,
   };
 }
 
-SolveScratch::SolveScratch(const int nx, const int nq,
-                           const bool flux_limiter, const bool ionization) {
+SolveScratch::SolveScratch(const int nx, const int nq, const bool flux_limiter,
+                           const bool ionization) {
   const int cells = nx + 2;
   const int points = nq + 2; // The nodes and both face traces.
 
@@ -749,8 +749,8 @@ void ImplicitRadiationMomentsPackage::perturb_trial(
   auto z = scratch_.coordinates;
   auto trial_z = scratch_.trial_coordinates;
   athelas::par_for(
-      DEFAULT_LOOP_PATTERN, "ImplicitMoments :: Jacobian probe",
-      DevExecSpace(), ib.s, ib.e, 0, nq - 1, KOKKOS_LAMBDA(int i, int q) {
+      DEFAULT_LOOP_PATTERN, "ImplicitMoments :: Jacobian probe", DevExecSpace(),
+      ib.s, ib.e, 0, nq - 1, KOKKOS_LAMBDA(int i, int q) {
         for (int var = 0; var < newton_var::nvars; ++var) {
           trial_z(i, q, var) =
               z(i, q, var) +
@@ -778,16 +778,15 @@ auto ImplicitRadiationMomentsPackage::decode(const implicit::Iterate iterate)
 
 // Residual -R of the implicit system in the solver rows at the decoded
 // iterate. P0 cells use the P0 rows.
-void ImplicitRadiationMomentsPackage::residual(
-    const implicit::Iterate iterate, const implicit::LaggedData data,
-    AthelasArray2D<double> out) {
+void ImplicitRadiationMomentsPackage::residual(const implicit::Iterate iterate,
+                                               const implicit::LaggedData data,
+                                               AthelasArray2D<double> out) {
   const auto &ctx = *stage_ctx_;
   const auto &s = scratch_;
   const bool current = iterate == implicit::Iterate::Current;
   const auto state = current ? s.state : s.trial;
   const auto temperature = current ? s.temperature : s.trial_temperature;
-  const auto physics =
-      data == implicit::LaggedData::Frozen ? s.frozen : s.raw;
+  const auto physics = data == implicit::LaggedData::Frozen ? s.frozen : s.raw;
   evaluate_residual(out, state, ctx.predictor, ctx.stage, ctx.dt_aii,
                     temperature, physics);
   p0_residual_rows(ctx, out, state);

@@ -92,7 +92,8 @@ inline void boxcar_pass(std::span<const double> edges,
   const double half = 0.5 * delta_m;
 
   // Overlap of [a, b] with cell j.
-  const auto overlap = [&](const double a, const double b, const int j) -> double {
+  const auto overlap = [&](const double a, const double b,
+                           const int j) -> double {
     return std::max(0.0, std::min(edges[j + 1], b) - std::max(edges[j], a));
   };
 
@@ -177,7 +178,8 @@ inline void boxcar_sweep(std::span<const double> edges, std::span<double> x,
   const int n_cells = static_cast<int>(edges.size()) - 1;
   const double total = edges[n_cells];
 
-  const auto overlap = [&](const double a, const double b, const int j) -> double {
+  const auto overlap = [&](const double a, const double b,
+                           const int j) -> double {
     return std::max(0.0, std::min(edges[j + 1], b) - std::max(edges[j], a));
   };
 

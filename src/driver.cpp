@@ -73,8 +73,8 @@ auto Driver::execute() -> int {
   const auto rejection_cap_relax =
       pin_->param()->get<double>("time.rejection_cap_relax");
   // A restart resumes with the cap of the step it was written after.
-  double dt_cap = restart_ ? restart_info_.dt_cap
-                           : std::numeric_limits<double>::infinity();
+  double dt_cap =
+      restart_ ? restart_info_.dt_cap : std::numeric_limits<double>::infinity();
 
   if (!restart_) {
     dt_ = dt_init;
@@ -220,8 +220,7 @@ auto Driver::execute() -> int {
                                            .last_out_h5 = i_out_h5 - 1,
                                            .last_out_hist = i_out_hist - 1};
           write_output(mesh_state_, mesh_state_.mesh(), manager_.get(),
-                       split_manager_.get(), pin_.get(), failed_info,
-                       "failed");
+                       split_manager_.get(), pin_.get(), failed_info, "failed");
           std::println(std::cerr,
                        "# Wrote the last accepted state as the \"failed\" "
                        "output");

@@ -51,8 +51,7 @@ void LimiterSuite::flag_troubled_cells(StageData &stage_data) {
                            radiation_slopes_enabled_ ? 4 : 2};
   auto evolved = stage_data.get_field("evolved");
   if (!radiation_slopes_enabled_) {
-    detect_troubled_cells(evolved, troubled_cells_, stage_data.mesh(),
-                          sensors);
+    detect_troubled_cells(evolved, troubled_cells_, stage_data.mesh(), sensors);
     return;
   }
 
@@ -67,8 +66,7 @@ void LimiterSuite::flag_troubled_cells(StageData &stage_data) {
     tci_state_ =
         AthelasArray3D<double>("LimiterSuite::TCI state", nx, nq, nsensed);
   }
-  static const int idx_tau =
-      stage_data.var_index("evolved", "specific_volume");
+  static const int idx_tau = stage_data.var_index("evolved", "specific_volume");
   static const int idx_er =
       stage_data.var_index("evolved", "specific_radiation_energy");
   auto state = tci_state_;
@@ -103,12 +101,12 @@ void LimiterSuite::limit_slopes(StageData &stage_data) {
 }
 
 /**
-* Limit the fluid variables (tau, v, e), with e = E - v^2 / 2 the specific
-* internal energy. Limiting the total fluid energy and velocity in
-* a kinetic energy dominated flow can produce error in the difference for e.
-* Limiting velocity removes kinetic energy.
-* It is added to E at every node so that the cell keeps its total energy.
-*/
+ * Limit the fluid variables (tau, v, e), with e = E - v^2 / 2 the specific
+ * internal energy. Limiting the total fluid energy and velocity in
+ * a kinetic energy dominated flow can produce error in the difference for e.
+ * Limiting velocity removes kinetic energy.
+ * It is added to E at every node so that the cell keeps its total energy.
+ */
 void LimiterSuite::limit_fluid_slopes(StageData &stage_data) {
   auto evolved = stage_data.get_field("evolved");
   const int nx = static_cast<int>(evolved.extent(0));
@@ -219,8 +217,7 @@ void LimiterSuite::limit_radiation_slopes(StageData &stage_data) {
         AthelasArray2D<double>("LimiterSuite::radiation totals", nx, 2);
   }
 
-  static const int idx_tau =
-      stage_data.var_index("evolved", "specific_volume");
+  static const int idx_tau = stage_data.var_index("evolved", "specific_volume");
   static const Kokkos::Array<int, 2> idx_rad = {
       stage_data.var_index("evolved", "specific_radiation_energy"),
       stage_data.var_index("evolved", "specific_radiation_flux")};

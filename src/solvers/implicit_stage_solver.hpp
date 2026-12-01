@@ -146,8 +146,8 @@ class ImplicitStageSolver {
       -> bool;
   [[nodiscard]] auto check_outer_residual(ImplicitSystem &system,
                                           OuterCheck &check) -> SolveResult;
-  [[nodiscard]] auto outer_correction(ImplicitSystem &system,
-                                      OuterCheck &check) -> SolveResult;
+  [[nodiscard]] auto outer_correction(ImplicitSystem &system, OuterCheck &check)
+      -> SolveResult;
   void classify_jam(ImplicitSystem &system, NewtonFailure reason);
   [[nodiscard]] auto locate_residual_jam(AthelasArray2D<double> residual) const
       -> int;

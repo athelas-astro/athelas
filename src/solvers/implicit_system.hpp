@@ -186,8 +186,7 @@ class ImplicitSystem {
   /// Set the trial coordinates at step alpha along direction.
   virtual void set_trial(AthelasArray2D<double> direction, double alpha) = 0;
   /// Set the trial coordinates z + eps direction (the Jacobian check).
-  virtual void perturb_trial(AthelasArray2D<double> direction,
-                             double eps) = 0;
+  virtual void perturb_trial(AthelasArray2D<double> direction, double eps) = 0;
   /// Make the trial the current iterate.
   virtual void accept_trial() = 0;
   /// Refresh the lagged data at the current iterate and write the residual

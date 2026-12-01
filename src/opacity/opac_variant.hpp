@@ -94,8 +94,7 @@ inline auto initialize_opacity(const ProblemIn *pin) -> Opacity {
 
   const auto type = params->get<std::string>("opacity.type");
   auto floor = initialize_opacity_floor(pin);
-  const auto floor_smoothing =
-      params->get<double>("opacity.floors.smoothing");
+  const auto floor_smoothing = params->get<double>("opacity.floors.smoothing");
 
   if (type == "tabular") {
     const double base_metallicity =

@@ -214,10 +214,10 @@ TEST_CASE("Adaptive inner tolerance tightens within configured bounds",
   constexpr double forcing = 0.25;
 
   // The request forcing * residual is clamped to [rtol_min, rtol_max].
-  REQUIRE(adaptive_inner_rtol(rtol_max, 2.0e-2, forcing, rtol_min,
-                              rtol_max) == Catch::Approx(5.0e-3));
-  REQUIRE(adaptive_inner_rtol(rtol_max, 1.0e-8, forcing, rtol_min,
-                              rtol_max) == rtol_min);
+  REQUIRE(adaptive_inner_rtol(rtol_max, 2.0e-2, forcing, rtol_min, rtol_max) ==
+          Catch::Approx(5.0e-3));
+  REQUIRE(adaptive_inner_rtol(rtol_max, 1.0e-8, forcing, rtol_min, rtol_max) ==
+          rtol_min);
   // A worse outer sweep cannot loosen a tolerance that already tightened.
   REQUIRE(adaptive_inner_rtol(5.0e-3, 1.0, forcing, rtol_min, rtol_max) ==
           Catch::Approx(5.0e-3));

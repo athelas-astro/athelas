@@ -80,10 +80,10 @@ TEST_CASE("Closed-form M1 eigenvalues match the general formula and limits",
              rad_eigenvalue_with_derivative(r - h, sign).value) /
             (2.0 * h);
         INFO("r = " << r << ", sign = " << sign);
-        REQUIRE(std::abs(
-                    rad_eigenvalue_with_derivative(r, sign)
-                        .d_value_d_reduced_flux -
-                    finite_difference) <= 1.0e-6 * c_cgs);
+        REQUIRE(
+            std::abs(
+                rad_eigenvalue_with_derivative(r, sign).d_value_d_reduced_flux -
+                finite_difference) <= 1.0e-6 * c_cgs);
       }
     }
     const double near_one = 1.0 - 1.0e-9;
@@ -289,8 +289,8 @@ TEST_CASE("The M1 closure is continuous to first order across the cone",
     for (const double f : {1.01, 1.2, 1.6}) {
       CAPTURE(f);
       REQUIRE(soft_equal(pressure(f), (2.0 * f - 1.0) * energy, 1.0e-14));
-      REQUIRE(soft_equal(closure_chi_prime(energy, f * c * energy), 2.0,
-                         1.0e-14));
+      REQUIRE(
+          soft_equal(closure_chi_prime(energy, f * c * energy), 2.0, 1.0e-14));
       REQUIRE(soft_equal(pressure(-f), pressure(f), 1.0e-14));
     }
   }
@@ -403,9 +403,9 @@ TEST_CASE("Marshak boundary flux sets one characteristic condition",
       const RadState trace{.E = energy, .F = 0.5 * c_cgs * (e_inc - energy)};
       const auto flux = marshak(Boundary::Interior, trace);
       REQUIRE(flux.e == Catch::Approx(trace.F).epsilon(1.0e-13));
-      REQUIRE(flux.f == Catch::Approx(c_cgs * c_cgs *
-                                      compute_closure(trace.E, trace.F))
-                            .epsilon(1.0e-13));
+      REQUIRE(flux.f ==
+              Catch::Approx(c_cgs * c_cgs * compute_closure(trace.E, trace.F))
+                  .epsilon(1.0e-13));
     }
   }
 
@@ -589,8 +589,8 @@ TEST_CASE("Equilibrium wavespeed branches and their derivatives",
 
   SECTION("material speed, with finite-difference velocity derivatives") {
     constexpr double alpha = 1.0e10;
-    const auto speed = equilibrium_wavespeed_with_derivatives(alpha, v_left,
-                                                              v_right, vstar);
+    const auto speed =
+        equilibrium_wavespeed_with_derivatives(alpha, v_left, v_right, vstar);
     REQUIRE(speed.speed == Catch::Approx(characteristic).epsilon(1.0e-14));
     REQUIRE(speed.d_speed_dalpha == 0.0);
 
@@ -604,16 +604,15 @@ TEST_CASE("Equilibrium wavespeed branches and their derivatives",
          equilibrium_wavespeed(alpha, v_left, v_right - h, vstar)) /
         (2.0 * h);
     // The derivative is 0.5 (1 + 1/3) in floating point. Allow a few ulp.
-    REQUIRE(speed.d_speed_dv_left ==
-            Catch::Approx(2.0 / 3.0).epsilon(1.0e-14));
+    REQUIRE(speed.d_speed_dv_left == Catch::Approx(2.0 / 3.0).epsilon(1.0e-14));
     REQUIRE(speed.d_speed_dv_left == Catch::Approx(d_left).epsilon(1.0e-6));
     REQUIRE(speed.d_speed_dv_right == Catch::Approx(d_right).epsilon(1.0e-6));
   }
 
   SECTION("cap, stagnation, and tie branches") {
     // Cap branch: alpha is below the characteristic, so alpha is the speed.
-    const auto cap = equilibrium_wavespeed_with_derivatives(1.0e6, v_left,
-                                                            v_right, vstar);
+    const auto cap =
+        equilibrium_wavespeed_with_derivatives(1.0e6, v_left, v_right, vstar);
     REQUIRE(cap.speed == 1.0e6);
     REQUIRE(cap.d_speed_dalpha == 1.0);
     REQUIRE(cap.d_speed_dv_left == 0.0);
@@ -683,8 +682,8 @@ TEST_CASE("Hybrid face energy flux matches its Jacobian",
       // Step sizes and the magnitude of each column, for the margin. The
       // flux is linear in v away from the kink of a_eq at zero (here the
       // characteristic is 5e6 / 3), so the velocity step can be large.
-      const std::array<double, 3> steps{1.0e-6 * state.E,
-                                        1.0e-6 * c * state.E, 1.0e4};
+      const std::array<double, 3> steps{1.0e-6 * state.E, 1.0e-6 * c * state.E,
+                                        1.0e4};
       const std::array<double, 3> scales{c, 1.0, state.E};
       for (int variable = 0; variable < 3; ++variable) {
         const double h = steps[variable];

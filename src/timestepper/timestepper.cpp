@@ -15,7 +15,6 @@
 
 namespace athelas {
 
-
 /**
  * The constructor creates the necessary data structures for time evolution.
  * Lots of structures used in discretizations live here.
@@ -41,7 +40,6 @@ void TimeStepper::enforce_bounds_and_rebuild_mesh(
   limiters->apply_fluid_bounds(stage_data);
   update_stage_mesh(mesh_state, stage, evolved);
 }
-
 
 void TimeStepper::step(PackageManager *pkgs, MeshState &mesh_state,
                        TimeStepInfo &dt_info, LimiterSuite *limiters) {
@@ -315,7 +313,7 @@ auto TimeStepper::update_rad_hydro_imex(PackageManager *pkgs,
 
     Kokkos::deep_copy(u, SumVar_U_);
 
-    // Rebuild the mesh after each bound enforcing limiter, 
+    // Rebuild the mesh after each bound enforcing limiter,
     // so the slope limiter sees the mesh of the state it limits.
     enforce_bounds_and_rebuild_mesh(limiters, mesh_state, stage_data, iS, u);
     limiters->limit_slopes(stage_data);
