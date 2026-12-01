@@ -48,6 +48,9 @@ bin/
 lib/
 compile_commands.json
 
+# xmake things
+.xmake/
+
 # journal things
 *.db
 
