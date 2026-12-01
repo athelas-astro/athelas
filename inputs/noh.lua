@@ -2,7 +2,7 @@ local config = {}
 
 config.problem = {
   name = "noh",
-  cfl = 0.1,
+  cfl = 0.6,
 
   params = {
     v0 = -1.0,
@@ -13,7 +13,7 @@ config.problem = {
 
 config.mesh = {
   geometry = "planar",
-  nx = 128,
+  nx = 256,
   xl = 0.0,
   xr = 1.0,
   type = "tanh", -- uniform | logarithmic | tanh
