@@ -88,26 +88,52 @@ auto positive_lagrangian_impedance(const double tau, const double cs,
 }
 
 /**
- * @brief Maximum physical signal speed for the Riemann solver.
+ * @brief Eulerian wave speeds tau * z on the two sides of a face.
+ */
+struct FaceSignalSpeeds {
+  double left;
+  double right;
+};
+
+/**
+ * @brief Signal speed on each side of a face, from the shock-aware
+ *        impedances of the Riemann solver.
+ *
+ * The speed on one side bounds the cell on that side only: the acoustic part
+ * is its sound speed, the compression part |dv| keeps the faces from
+ * crossing in one step, and the pressure part sqrt(dp tau) bounds the face
+ * displacement from the pressure kick.
  */
 KOKKOS_INLINE_FUNCTION
-auto positive_lagrangian_signal_speed(const FluidRiemannState &left,
-                                      const FluidRiemannState &right)
-    -> double {
+auto positive_lagrangian_side_speeds(const FluidRiemannState &left,
+                                     const FluidRiemannState &right)
+    -> FaceSignalSpeeds {
   const double pressure_jump = right.p - left.p;
   const double velocity_jump = right.v - left.v;
   const double z_left = positive_lagrangian_impedance(
       left.tau, left.cs, pressure_jump, velocity_jump);
   const double z_right = positive_lagrangian_impedance(
       right.tau, right.cs, -pressure_jump, velocity_jump);
-  return std::max(left.tau * z_left, right.tau * z_right);
+  return {.left = left.tau * z_left, .right = right.tau * z_right};
+}
+
+/**
+ * @brief Maximum physical signal speed for the Riemann solver.
+ */
+KOKKOS_INLINE_FUNCTION
+auto positive_lagrangian_signal_speed(const FluidRiemannState &left,
+                                      const FluidRiemannState &right)
+    -> double {
+  const auto [speed_left, speed_right] =
+      positive_lagrangian_side_speeds(left, right);
+  return std::max(speed_left, speed_right);
 }
 
 /**
  * @brief Positivity preserving Lagrangian Godunov flux.
  *
  * Constructs the common interface velocity v* and pressure p*. The nonlinear
- * impedances keep the intermediate specific volumes positive. The acoustic 
+ * impedances keep the intermediate specific volumes positive. The acoustic
  * solver is recovered in smooth flow.
  */
 KOKKOS_INLINE_FUNCTION
@@ -217,38 +243,42 @@ auto numerical_flux_fluid_with_boundary(
 }
 
 /**
- * @brief Signal speed used by the fluid flux at a face.
+ * @brief Signal speed on each side of a face, with the boundary faces.
+ *
+ * At a reflecting wall the exterior side is the mirrored interior state. At
+ * the other boundaries each side has its sound speed.
  */
 KOKKOS_INLINE_FUNCTION
-auto fluid_signal_speed_with_boundary(
+auto fluid_side_speeds_with_boundary(
     const int face, const int inner_face, const int outer_face,
     const Kokkos::Array<bc::BoundaryConditionData, 2> &bcs,
-    const FluidRiemannState &left, const FluidRiemannState &right) -> double {
+    const FluidRiemannState &left, const FluidRiemannState &right)
+    -> FaceSignalSpeeds {
   if (face == inner_face) {
     if (bcs[0].type == bc::BcType::Reflecting) {
       const FluidRiemannState wall{
           .tau = right.tau, .v = -right.v, .p = right.p, .cs = right.cs};
-      return positive_lagrangian_signal_speed(wall, right);
+      return positive_lagrangian_side_speeds(wall, right);
     }
     if (bcs[0].type == bc::BcType::Periodic) {
-      return positive_lagrangian_signal_speed(left, right);
+      return positive_lagrangian_side_speeds(left, right);
     }
-    return right.cs;
+    return {.left = left.cs, .right = right.cs};
   }
 
   if (face == outer_face) {
     if (bcs[1].type == bc::BcType::Reflecting) {
       const FluidRiemannState wall{
           .tau = left.tau, .v = -left.v, .p = left.p, .cs = left.cs};
-      return positive_lagrangian_signal_speed(left, wall);
+      return positive_lagrangian_side_speeds(left, wall);
     }
     if (bcs[1].type == bc::BcType::Periodic) {
-      return positive_lagrangian_signal_speed(left, right);
+      return positive_lagrangian_side_speeds(left, right);
     }
-    return left.cs;
+    return {.left = left.cs, .right = right.cs};
   }
 
-  return positive_lagrangian_signal_speed(left, right);
+  return positive_lagrangian_side_speeds(left, right);
 }
 
 } // namespace athelas::fluid

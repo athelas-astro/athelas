@@ -57,6 +57,40 @@ struct RadNumericalFluxJacobian {
   RadiationWavespeed wavespeed;
 };
 
+
+/**
+ * @brief Boundary state of the characteristic Marshak flux.
+ *
+ * The boundary is an isotropic bath of energy density E_inc. The boundary
+ * state U_b = (E_b, F_b) is found from the characteristics of the isotropic
+ * state (chi = 1/3, wave speeds +/- a with a = c / sqrt(3), eigenvectors
+ * r = (1, +/- a)):
+ *   - The wave that leaves the domain keeps its amplitude in the interior
+ *     trace U = (E, F): w_out = (a E + n F) / (2 a).
+ *   - The amplitude w_in of the wave that enters is set by the Marshak
+ *     condition on U_b. The incoming partial flux equals that of the bath:
+ *       c E_b / 4 - n F_b / 2 = c E_inc / 4.
+ * n is the outward normal.
+ * In the diffusion limit the interior trace then satisfies the
+ * Marshak condition F = -n (c / 2)(E_inc - E). The trace is then the boundary
+ * state, and the discrete solution has no boundary layer.
+ *
+ * @note The split uses the bath characteristics, not those of the trace. The
+ *       M1 eigenvectors of the trace become parallel as |f| -> 1, which is the
+ *       state of the beam that enters a cold medium. A split about the trace
+ *       then has an unbounded condition number.
+ * @note The condition uses the P1 partial flux. Into a cold medium the net
+ *       inflow is a c E_inc / (c + 2 a) ~= 0.268 c E_inc, not the exact
+ *       c E_inc / 4 of transport.
+ */
+struct MarshakBoundaryState {
+  RadState state;
+  double dE_dE;
+  double dE_dF;
+  double dF_dE;
+  double dF_dF;
+};
+
 /**
  * @brief AP damping factor beta = 1 / (1 + C tau) for the LLF jump term.
  *
@@ -159,6 +193,17 @@ auto flux_factor(const double E, const double F) -> double {
 }
 
 /**
+ * @brief Norm reduced flux |F| / (c E), not clamped.
+ */
+KOKKOS_FORCEINLINE_FUNCTION
+auto closure_flux_factor(const double E, const double F) -> double {
+  assert(E > 0.0 &&
+         "Radiation :: closure_flux_factor :: non positive definite energy "
+         "density.");
+  return std::abs(F) / (constants::c_cgs * E);
+}
+
+/**
  * @brief Physical M1 flux through a face that moves at vstar,
  *        (F - w E, c^2 P - w F).
  */
@@ -197,37 +242,45 @@ auto equilibrium_flux_rad(const double E, const double P, const double v,
 
 /**
  * @brief Eddington factor of the Levermore (1984) M1 closure,
- *        chi(f) = (3 + 4 f^2) / (5 + 2 sqrt(4 - 3 f^2)).
- * @param f Flux factor |F| / (c E)
+ *        chi(f) = (3 + 4 f^2) / (5 + 2 sqrt(4 - 3 f^2)) for f <= 1.
+ *
+ * For f > 1 the closure continues on its tangent at
+ * f = 1, chi(f) = 2 f - 1 (chi(1) = 1, chi'(1) = 2). Then
+ * P = chi E = 2 |F| / c - E, the tangent plane of P at the cone, and P, dP/dE
+ * and dP/dF are continuous across the cone. This form keeps it smooth across
+ * the cone for, e.g., a Newton iteration.
+ * @param f Flux factor |F| / (c E) (closure_flux_factor).
  */
 KOKKOS_INLINE_FUNCTION
 auto eddington_factor(const double f) -> double {
+  if (f > 1.0) {
+    return 2.0 * f - 1.0;
+  }
   const double f2 = f * f;
   return (3.0 + 4.0 * f2) / (5.0 + 2.0 * std::sqrt(4.0 - 3.0 * f2));
 }
 
 /**
- * @brief d(chi)/df of the Levermore closure, 2 f / sqrt(4 - 3 f^2).
- * @note For Jacobians use closure_chi_prime. It is zero where flux_factor
- *       clamps.
+ * @brief d(chi)/df of the closure: 2 f / sqrt(4 - 3 f^2) for f <= 1, and 2
+ *        on the tangent continuation for f > 1 (see eddington_factor).
  */
 KOKKOS_INLINE_FUNCTION
 auto eddington_factor_prime(const double f) -> double {
+  if (f > 1.0) {
+    return 2.0;
+  }
   return 2.0 * f / std::sqrt(4.0 - 3.0 * f * f);
 }
 
 /**
- * @brief d(chi)/df of the closure as evaluated, for Jacobians.
- * flux_factor clamps |F|/(c E) to 1, so for |F| >= c E the closure is the
- * constant chi = 1, P = E: dP/dE = 1 and dP/dF = 0. Return 0 there. Using
- * eddington_factor_prime at the clamped f = 1 instead gives dP/dE = -1 and
- * dP/dF = 2/c. Eigenvalues are not derivatives of P; they keep chi'(1) = 2.
+ * @brief d(chi)/df of the closure at the state (E, F), for Jacobians.
+ * With f = closure_flux_factor(E, F): dP/dE = chi - f chi' and
+ * dP/dF = chi' sgn(F) / c. Outside the cone these are -1 and 2 sgn(F) / c,
+ * the values at the cone.
  */
 KOKKOS_INLINE_FUNCTION
 auto closure_chi_prime(const double E, const double F) -> double {
-  return std::abs(F) < constants::c_cgs * E
-             ? eddington_factor_prime(flux_factor(E, F))
-             : 0.0;
+  return eddington_factor_prime(closure_flux_factor(E, F));
 }
 
 /**
@@ -242,7 +295,7 @@ auto closure_chi_prime(const double E, const double F) -> double {
   assert(E > 0.0 &&
          "Radiation :: compute_closure(radial) :: Non positive definite "
          "radiation energy density.");
-  const double f = flux_factor(E, F);
+  const double f = closure_flux_factor(E, F);
   const double chi = eddington_factor(f);
   return chi * E;
 }
@@ -368,7 +421,7 @@ auto hybrid_energy_flux_jacobian(const double E, const double F, const double v,
                                  const double vstar, const double theta)
     -> HybridEnergyFluxJacobian {
   constexpr double inv_c = 1.0 / constants::c_cgs;
-  const double f = flux_factor(E, F);
+  const double f = closure_flux_factor(E, F);
   const double chi = eddington_factor(f);
   const double chi_prime = closure_chi_prime(E, F);
   const double dP_dE = chi - f * chi_prime;
@@ -396,7 +449,7 @@ p_rad_perp_with_derivatives(const double E, const double F)
   assert(E > 0.0 &&
          "Radiation :: p_rad_perp_with_derivatives :: Non positive definite "
          "radiation energy density.");
-  const double f = flux_factor(E, F);
+  const double f = closure_flux_factor(E, F);
   const double chi = eddington_factor(f);
   const double chi_prime = closure_chi_prime(E, F);
   return {
@@ -412,7 +465,7 @@ p_rad_perp_with_derivatives(const double E, const double F)
  */
 [[nodiscard]] KOKKOS_INLINE_FUNCTION auto p_rad_perp(const double E,
                                                      const double F) -> double {
-  const double chi = eddington_factor(flux_factor(E, F));
+  const double chi = eddington_factor(closure_flux_factor(E, F));
   return 0.5 * E * (1.0 - chi);
 }
 
@@ -459,8 +512,9 @@ struct RadiationEigenvalue {
  * lambda_pm = c and lambda_pm' = (4 -+ 2 sqrt(3)) c.
  *
  * @param reduced_flux Signed r = F / (c E). It is clamped to [-1, 1].
- *        flux_factor clamps the closure at |r| >= 1, so there the derivative
- *        is zero.
+ *        For |r| >= 1 the value is c sgn(r) and the derivative is zero:
+ *        both eigenvalues of the continued closure (eddington_factor) are
+ *        c sgn(r) there.
  * @param sign +1 for lambda_+, -1 for lambda_-.
  */
 KOKKOS_INLINE_FUNCTION
@@ -583,9 +637,8 @@ auto free_streaming_boundary_flux_rad(const Boundary side, const double E,
                                       const double F, const double vstar)
     -> RadNumericalFlux {
   constexpr double c = constants::c_cgs;
-  const double f = flux_factor(E, F);
-  const double chi = eddington_factor(f);
-  const double reduced_flux = math::utils::sgn(F) * f;
+  const double chi = eddington_factor(closure_flux_factor(E, F));
+  const double reduced_flux = math::utils::sgn(F) * flux_factor(E, F);
   const double lambda_m = rad_eigenvalue(reduced_flux, -1) - vstar;
   const double lambda_p = rad_eigenvalue(reduced_flux, +1) - vstar;
 
@@ -626,39 +679,6 @@ auto free_streaming_boundary_flux_rad(const Boundary side, const double E,
 
   return {.e=flux_e, .f=flux_f};
 }
-
-/**
- * @brief Boundary state of the characteristic Marshak flux.
- *
- * The boundary is an isotropic bath of energy density E_inc. The boundary
- * state U_b = (E_b, F_b) is found from the characteristics of the isotropic
- * state (chi = 1/3, wave speeds +/- a with a = c / sqrt(3), eigenvectors
- * r = (1, +/- a)):
- *   - The wave that leaves the domain keeps its amplitude in the interior
- *     trace U = (E, F): w_out = (a E + n F) / (2 a).
- *   - The amplitude w_in of the wave that enters is set by the Marshak
- *     condition on U_b. The incoming partial flux equals that of the bath:
- *       c E_b / 4 - n F_b / 2 = c E_inc / 4.
- * n is the outward normal.
- * In the diffusion limit the interior trace then satisfies the
- * Marshak condition F = -n (c / 2)(E_inc - E). The trace is then the boundary
- * state, and the discrete solution has no boundary layer.
- *
- * @note The split uses the bath characteristics, not those of the trace. The
- *       M1 eigenvectors of the trace become parallel as |f| -> 1, which is the
- *       state of the beam that enters a cold medium. A split about the trace
- *       then has an unbounded condition number.
- * @note The condition uses the P1 partial flux. Into a cold medium the net
- *       inflow is a c E_inc / (c + 2 a) ~= 0.268 c E_inc, not the exact
- *       c E_inc / 4 of transport.
- */
-struct MarshakBoundaryState {
-  RadState state;
-  double dE_dE;
-  double dE_dF;
-  double dF_dE;
-  double dF_dF;
-};
 
 KOKKOS_INLINE_FUNCTION
 auto marshak_boundary_state(const Boundary side, const double E,
@@ -723,7 +743,7 @@ auto marshak_boundary_flux_jacobian(const Boundary side,
     return dFb - vstar * dEb;
   }
 
-  const double f = flux_factor(E_b, F_b);
+  const double f = closure_flux_factor(E_b, F_b);
   const double chi_prime = closure_chi_prime(E_b, F_b);
   const double dP_dE = eddington_factor(f) - f * chi_prime;
   const double dP_dF = chi_prime * math::utils::sgn(F_b) / constants::c_cgs;
@@ -889,8 +909,8 @@ auto numerical_flux_llf_rad_jacobian(const RadState &left,
   const double e_jump = left.E - right.E;
   const double f_jump = left.F - right.F;
 
-  const double f_l = flux_factor(left.E, left.F);
-  const double f_r = flux_factor(right.E, right.F);
+  const double f_l = closure_flux_factor(left.E, left.F);
+  const double f_r = closure_flux_factor(right.E, right.F);
 
   const double chi_l = eddington_factor(f_l);
   const double chi_r = eddington_factor(f_r);
@@ -1004,7 +1024,7 @@ auto reflecting_boundary_flux_jacobian(const Boundary side,
                                        const double vstar, const double beta,
                                        const int flux_index,
                                        const int var_index) -> double {
-  const double f = flux_factor(interior.E, interior.F);
+  const double f = closure_flux_factor(interior.E, interior.F);
   const double chi_prime = closure_chi_prime(interior.E, interior.F);
   const double dP_dE = eddington_factor(f) - (f * chi_prime);
   const double dP_dF =
@@ -1086,9 +1106,11 @@ auto free_streaming_flux_jacobian(const Boundary side,
   }
 
   // Near |F| = c E, a central probe crosses the realizability cone. The
-  // closure then clamps the exterior probe to |f| = 1, so the two samples
-  // belong to different branches and give an incorrect boundary derivative.
-  // Use a second-order one-sided difference directed into the cone instead.
+  // closure is C1 there, but the wave split of the boundary flux is not: the
+  // two eigenvalues meet at c on the cone, and the flux changes branch. The
+  // two samples then belong to different branches and give an incorrect
+  // boundary derivative. Use a second-order one-sided difference directed
+  // into the cone instead.
   const double f0 = flux_component(x);
   if (var_index == 0 || interior.F < 0.0) {
     const double f1 = flux_component(x + h);
@@ -1136,7 +1158,7 @@ auto boundary_flux_jacobian(const Boundary side, const bc::BcType type,
 
   constexpr double c = constants::c_cgs;
   constexpr double c2 = c * c;
-  const double f = flux_factor(interior.E, interior.F);
+  const double f = closure_flux_factor(interior.E, interior.F);
   const double chi = eddington_factor(f);
   const double chi_prime = closure_chi_prime(interior.E, interior.F);
   const double dpr_de = chi - f * chi_prime;
@@ -1317,7 +1339,7 @@ struct RadHydroSourceDerivatives {
     const double kappa_p = in.kappa_planck;
     const double kappa_r = in.kappa_rosseland;
 
-    const double f = flux_factor(Er, Fr);
+    const double f = closure_flux_factor(Er, Fr);
     const double chi = eddington_factor(f);
     const double chi_prime = closure_chi_prime(Er, Fr);
     const double Pr = compute_closure(Er, Fr);

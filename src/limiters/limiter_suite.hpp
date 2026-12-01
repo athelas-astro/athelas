@@ -39,9 +39,12 @@ class LimiterSuite {
   SlopeLimiter radiation_slope_limiter_{Unlimited()};
 
   AthelasArray1D<double> troubled_cells_;
+
   AthelasArray2D<double> fluid_velocity_;
+
   // Radiation energy and momentum of each cell before radiation limiting.
   AthelasArray2D<double> radiation_totals_;
+
   // Troubled-cell sensor input, with the volumetric radiation energy.
   AthelasArray3D<double> tci_state_;
 };

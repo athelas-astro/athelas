@@ -388,11 +388,6 @@ ProblemIn::ProblemIn(
                fluid_bc_block
                    ? (*fluid_bc_block).get_or("surface_rarefaction", false)
                    : false);
-  params_->add(
-      "fluid.bc.surface_ghost_extrapolate",
-      fluid_bc_block
-          ? (*fluid_bc_block).get_or("surface_ghost_extrapolate", false)
-          : false);
 
   // -------------------------------------
   // ---------- radiation block ----------
@@ -455,23 +450,32 @@ ProblemIn::ProblemIn(
         "implicit diffusion limit.");
     params_->add("radiation.llf_damping_coefficient", llf_damping_coefficient);
 
-    // Exponent m in the SIPG thick weight theta = tau^m / (1 + tau^m).
-    // m >= 2 is required so K = theta D vanishes in the transparent limit:
-    // theta ~ tau would leave tau D ~ sigma h / sigma ~ h.
-    const int sipg_thick_exponent = radiation.get<int>("sipg_thick_exponent");
-    athelas_requires(sipg_thick_exponent >= 2,
-                     "[radiation] block: sipg_thick_exponent must be >= 2 so "
-                     "that theta D vanishes as the opacity goes to zero.");
-    params_->add("radiation.sipg_thick_exponent", sipg_thick_exponent);
+    // The m1_sipg model requires the radiation.sipg table (see the schema).
+    if (model == "m1_sipg") {
+      sol::table sipg = radiation["sipg"];
 
-    // Penalty constant C_pen in eta_f = C_pen (p + 1)^2 K_f / d_LR. A value
-    // of 1 reproduces the exact two-point diffusion stencil at nnodes = 1,
-    // where the penalty is the entire diffusion operator; a larger constant
-    // changes the physical diffusion coefficient there.
-    const double sipg_penalty = radiation.get<double>("sipg_penalty");
-    athelas_requires(std::isfinite(sipg_penalty) && sipg_penalty > 0.0,
-                     "[radiation] block: sipg_penalty must be finite and > 0.");
-    params_->add("radiation.sipg_penalty", sipg_penalty);
+      // Exponent m in the SIPG thick weight theta = tau^m / (1 + tau^m).
+      // m >= 2 is required so K = theta D vanishes in the transparent limit:
+      // theta ~ tau would leave tau D ~ sigma h / sigma ~ h.
+      const int thick_exponent = sipg.get<int>("thick_exponent");
+      athelas_requires(thick_exponent >= 2,
+                       "[radiation] block: sipg.thick_exponent must be >= 2 "
+                       "so that theta D vanishes as the opacity goes to zero.");
+      params_->add("radiation.sipg.thick_exponent", thick_exponent);
+
+      // Penalty constant C_pen in eta_f = C_pen (p + 1)^2 K_f / d_LR. A value
+      // of 1 reproduces the exact two-point diffusion stencil at nnodes = 1,
+      // where the penalty is the entire diffusion operator; a larger constant
+      // changes the physical diffusion coefficient there.
+      const double penalty = sipg.get<double>("penalty");
+      athelas_requires(std::isfinite(penalty) && penalty > 0.0,
+                       "[radiation] block: sipg.penalty must be finite and "
+                       "> 0.");
+      params_->add("radiation.sipg.penalty", penalty);
+
+      params_->add("radiation.sipg.flux_limiter",
+                   sipg.get<bool>("flux_limiter"));
+    }
 
     // implicit radiation timestep controls
     if (discretization_type == "implicit") {
@@ -596,8 +600,6 @@ ProblemIn::ProblemIn(
       params_->add("radiation.newton.check_jacobian", check_jacobian);
       params_->add("radiation.newton.p0_max_resolves", p0_max_resolves);
       params_->add("radiation.newton.p0_lifetime", p0_lifetime);
-      params_->add("radiation.thick_flux_limiter",
-                   radiation.get<bool>("thick_flux_limiter"));
     }
 
     // --- radiation bc ---
@@ -797,6 +799,18 @@ ProblemIn::ProblemIn(
       athelas_requires(std::isfinite(nickel_cfl) && nickel_cfl > 0.0,
                        "heating.nickel.cfl must be finite and > 0.");
       params_->add("heating.nickel.cfl", nickel_cfl);
+
+      // Required by the gray_escape model (see the schema).
+      const sol::optional<int> n_angles = nickel["n_angles"];
+      if (n_angles) {
+        params_->add("heating.nickel.n_angles", *n_angles);
+      }
+      // Optional for gray_escape. The default, every element, is set by the
+      // package, which knows mesh.nx.
+      const sol::optional<int> n_shells = nickel["n_shells"];
+      if (n_shells) {
+        params_->add("heating.nickel.n_shells", *n_shells);
+      }
     } else {
       params_->add("physics.heating.nickel.enabled", false);
     }

@@ -172,6 +172,10 @@ void limit_mass_fractions(AthelasArray3D<double> mass_fractions,
  * be negative (degree >= 1), so the coefficient can be positive. The bound
  * e_min is interpolated linearly between the average and the point, as
  * before, and quadratic_admissible_theta gives each point's factor.
+ *
+ * When every point is admissible at theta = 1, the cell is left unchanged.
+ * A convex g can dip below zero between theta = 0 and 1 while g(1) >= 0;
+ * that dip only matters when some other point forces theta below 1.
  */
 template <IonizationPhysics Ionization>
 void limit_internal_energy(AthelasArray3D<double> U, const LimiterContext &ctx,
@@ -220,6 +224,7 @@ void limit_internal_energy(AthelasArray3D<double> U, const LimiterContext &ctx,
         // g(theta) = c0 + c1 theta + c2 theta^2 of e(x; theta) - e_min.
         const double c0 = etot_avg - (0.5 * v_avg * v_avg) - e_min_avg;
         double theta_cell = 1.0;
+        bool admissible_at_one = c0 >= 0.0;
         for (int q = 0; q < n_nodes + 2; ++q) {
           const double tau_q = basis_eval(phi, U, i, idx_tau, q);
           const double rho_q = 1.0 / tau_q;
@@ -246,8 +251,12 @@ void limit_internal_energy(AthelasArray3D<double> U, const LimiterContext &ctx,
             c2 -= 0.5 * weight * dv * dv;
           }
 
+          admissible_at_one = admissible_at_one && (c0 + c1 + c2 >= 0.0);
           theta_cell =
               std::min(theta_cell, quadratic_admissible_theta(c0, c1, c2));
+        }
+        if (admissible_at_one) {
+          theta_cell = 1.0;
         }
 
         // --- Scale polynomials ---
@@ -441,8 +450,8 @@ void limit_rad_energy(AthelasArray3D<double> U, const LimiterContext &ctx) {
  *
  * The bound carries a safety factor: the constraint enforced is
  * |F| <= flux_factor_max c E with flux_factor_max < 1, so a limited cell
- * lands strictly inside the cone. The closure clamps the flux factor at one,
- * so a state on the cone sits on the kink of the closure.
+ * lands strictly inside the cone, where the closure is the Levermore closure
+ * and not its continuation (see eddington_factor).
  */
 void limit_rad_momentum(AthelasArray3D<double> U, const LimiterContext &ctx) {
   constexpr static double c = constants::c_cgs;

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <expected>
+#include <iostream>
+#include <print>
 
 #include "basis/nodal_basis.hpp"
 #include "basis/polynomial_basis.hpp"
@@ -10,6 +12,7 @@
 #include "composition/saha.hpp"
 #include "fluid/fluid_utilities.hpp"
 #include "fluid/thermodynamic_reconstruction.hpp"
+#include "radiation/constitutive_point.hpp"
 #include "radiation/implicit_moments_solver.hpp"
 
 // The outer constitutive iteration of the implicit radiation solve: the outer
@@ -26,6 +29,7 @@ namespace state_var = detail::state_var;
 // this fraction per sound-crossing time. On a nearly static mesh it avoids a
 // second sweep for a rounding-level change.
 constexpr double frame_velocity_tolerance = 1.0e-8;
+
 } // namespace
 
 // Set the frame velocity of the stage from the velocity of scratch_.state: the
@@ -196,11 +200,17 @@ auto ImplicitRadiationMomentsPackage::compute_candidate_saha_state(
         }
       });
 
-  const auto saha =
+  // Invert the energy at the nodes, the unknowns. A face takes its
+  // temperature from the nodes and its Saha state at that temperature.
+  auto saha =
       atom::try_compute_temperature_with_saha<eos::EOSInversion::Sie>(
           stage_data, mesh,
-          {.coupled_cv = s.coupled_cv,
+          {.nodes_only = true,
+           .coupled_cv = s.coupled_cv,
            .coupled_cv_temperature = s.coupled_cv_temperature});
+  if (saha) {
+    atom::compute_face_saha_states(stage_data, mesh);
+  }
 
   athelas::par_for(
       DEFAULT_LOOP_PATTERN, "ImplicitMoments :: Coupled Saha :: Restore",
@@ -256,55 +266,69 @@ auto ImplicitRadiationMomentsPackage::refresh_raw_constitutive(
   }
 
   if (ionized && !compute_candidate_saha_state(u, stage)) {
+    if (controls_.newton.report) {
+      std::println(std::cerr, "# Newton constitutive: the Saha solve failed");
+    }
     return false;
   }
 
   const auto saha = ionized ? detail::SahaLambdaViews::from(stage)
                             : detail::SahaLambdaViews{};
 
-  int invalid = 0;
-  athelas::par_reduce(
-      DEFAULT_LOOP_PATTERN, "ImplicitMoments :: raw physics", DevExecSpace(),
-      ib.s, ib.e, 0, nq + 1,
-      KOKKOS_LAMBDA(int i, int q, int &bad) {
-        const double rho =
-            1.0 / basis::basis_eval(phi, u, i, state_var::specific_volume, q);
-        const double sie = fluid::specific_internal_energy_at_point(
-            phi, u, i, q, nq, state_var::velocity, state_var::total_energy);
-        eos::EOSLambda lambda;
-        if (ionized) {
-          saha.fill(lambda.ptr(), i, q);
-          lambda.data[eos::EOS_LAMBDA_TEMPERATURE] = derived(i, q, it);
-        }
+  // The constitutive data of point q of cell i. temperature(p) is the
+  // temperature of node p (see detail::constitutive_point). Return the number
+  // of failed checks.
+  const auto evaluate = KOKKOS_LAMBDA(const int i, const int q) -> int {
+    const auto temperature = [&](const int p) { return derived(i, p, it); };
+    const bool boundary_face =
+        (i == ib.s && q == 0) || (i == ib.e && q == nq + 1);
+    auto point = detail::constitutive_point(eos, phi, u, saha, ionized,
+                                            temperature, i, q, nq,
+                                            boundary_face);
+    const double rho = point.rho;
+    const double t = point.temperature;
+    auto &lambda = point.lambda;
+    // The state of a boundary face stays inside the solve. With ionization,
+    // the coupled Saha solve has stored the temperature of every point.
+    if (!boundary_face) {
+      if (!ionized) {
+        derived(i, q, it) = t;
+      }
+      derived(i, q, irho) = rho;
+    }
+    int bad = !point.admissible;
+    const double X = composition ? bulk(i, q, 0) : 0.0;
+    const double Z = composition ? bulk(i, q, 2) : 0.0;
+    raw.planck(i, q) = opac.planck_mean(rho, t, X, Z, lambda.ptr());
+    raw.rosseland(i, q) = opac.rosseland_mean(rho, t, X, Z, lambda.ptr());
+    bad += !std::isfinite(raw.planck(i, q)) || raw.planck(i, q) < 0.0 ||
+           !std::isfinite(raw.rosseland(i, q)) || raw.rosseland(i, q) < 0.0;
+    for (int k = 0; k < eos::EOS_LAMBDA_SIZE; ++k) {
+      eos_lambda(i, q, k) = lambda.data[k];
+    }
+    return bad;
+  };
 
-        const double temperature = ionized ? derived(i, q, it)
-                                           : eos::temperature_from_density_sie(
-                                                 eos, rho, sie, lambda.ptr());
-        lambda.data[eos::EOS_LAMBDA_TEMPERATURE] = temperature;
-        derived(i, q, it) = temperature;
-        derived(i, q, irho) = rho;
-        const double emin = eos::min_sie(eos, rho, lambda.ptr());
-        const double reconstructed = eos::sie_from_density_temperature(
-            eos, rho, temperature, lambda.ptr());
-        const int bad_eos = !std::isfinite(temperature) || !(rho > 0.0) ||
-                            sie < emin || !std::isfinite(reconstructed) ||
-                            std::abs(reconstructed - sie) >
-                                detail::eos_inversion_tol *
-                                    std::max(std::abs(sie), std::abs(emin));
-        bad += bad_eos;
-        const double X = composition ? bulk(i, q, 0) : 0.0;
-        const double Z = composition ? bulk(i, q, 2) : 0.0;
-        raw.planck(i, q) =
-            opac.planck_mean(rho, temperature, X, Z, lambda.ptr());
-        raw.rosseland(i, q) =
-            opac.rosseland_mean(rho, temperature, X, Z, lambda.ptr());
-        bad += !std::isfinite(raw.planck(i, q)) || raw.planck(i, q) < 0.0 ||
-               !std::isfinite(raw.rosseland(i, q)) || raw.rosseland(i, q) < 0.0;
-        for (int k = 0; k < eos::EOS_LAMBDA_SIZE; ++k) {
-          eos_lambda(i, q, k) = lambda.data[k];
-        }
+  // Two passes: the nodes first, then the faces, which read the node
+  // temperatures that the first pass (or, with ionization, the Saha solve)
+  // stored.
+  int invalid_nodes = 0;
+  athelas::par_reduce(
+      DEFAULT_LOOP_PATTERN, "ImplicitMoments :: raw physics :: nodes",
+      DevExecSpace(), ib.s, ib.e, 1, nq,
+      KOKKOS_LAMBDA(const int i, const int q, int &bad) {
+        bad += evaluate(i, q);
       },
-      Kokkos::Sum<int>(invalid));
+      Kokkos::Sum<int>(invalid_nodes));
+  int invalid_faces = 0;
+  athelas::par_reduce(
+      DEFAULT_LOOP_PATTERN, "ImplicitMoments :: raw physics :: faces",
+      DevExecSpace(), ib.s, ib.e, 0, 1,
+      KOKKOS_LAMBDA(const int i, const int side, int &bad) {
+        bad += evaluate(i, side == 0 ? 0 : nq + 1);
+      },
+      Kokkos::Sum<int>(invalid_faces));
+  const int invalid = invalid_nodes + invalid_faces;
 
   // Thick-limit flux limiter (Wilson sum form).
   if (flux_limiter && raw.limiter_opacity.extent(0) != 0 && invalid == 0) {
@@ -358,7 +382,61 @@ auto ImplicitRadiationMomentsPackage::refresh_raw_constitutive(
           }
         });
   }
+  if (invalid > 0 && controls_.newton.report) {
+    report_invalid_constitutive(stage, invalid);
+  }
   return invalid == 0;
+}
+
+// Print the first nodes that refresh_raw_constitutive rejects for their
+// thermodynamic state: the cell, the node, the state the check saw, and the
+// other nodes of the cell. A face is always admissible (it takes its node's
+// state when its own is not usable), so only nodes can appear. Points with an
+// invalid opacity count in invalid but are not listed.
+void ImplicitRadiationMomentsPackage::report_invalid_constitutive(
+    StageData &stage, const int invalid) const {
+  const auto &mesh = stage.mesh();
+  const int nq = mesh.n_nodes();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+  const auto &eos = stage.eos();
+  const int it = stage.var_index("derived", "gas_temperature");
+  const bool ionized = stage.enabled("ionization");
+  auto u = Kokkos::create_mirror_view_and_copy(HostMemSpace(), scratch_.state);
+  auto derived = Kokkos::create_mirror_view_and_copy(
+      HostMemSpace(), stage.get_field("derived"));
+  auto phi = Kokkos::create_mirror_view_and_copy(HostMemSpace(),
+                                                 stage.basis().phi());
+  using HostSaha = decltype(detail::SahaLambdaViews{}.host_copy());
+  const auto saha =
+      ionized ? detail::SahaLambdaViews::from(stage).host_copy() : HostSaha{};
+
+  std::println(std::cerr, "# Newton constitutive: {} invalid points", invalid);
+  int shown = 0;
+  for (int i = ib.s; i <= ib.e && shown < 4; ++i) {
+    const auto node = [&](const int p) {
+      return detail::point_from_energy(eos, phi, u, saha, ionized,
+                                       derived(i, p, it), i, p, nq);
+    };
+    for (int q = 1; q <= nq && shown < 4; ++q) {
+      const auto point = node(q);
+      if (point.admissible) {
+        continue;
+      }
+      std::println(std::cerr,
+                   "# Newton constitutive: cell={} node={} rho={:.6e} "
+                   "sie={:.6e} sie_min={:.6e} T={:.6e} sie(rho,T)={:.6e}",
+                   i, q, point.rho, point.sie, point.sie_min,
+                   point.temperature, point.sie_of_temperature);
+      for (int p = 1; p <= nq; ++p) {
+        const auto other = node(p);
+        std::println(std::cerr,
+                     "#   node {}: rho={:.6e} sie={:.6e} sie_min={:.6e} "
+                     "T={:.6e}",
+                     p, other.rho, other.sie, other.sie_min, other.temperature);
+      }
+      ++shown;
+    }
+  }
 }
 
 // Freeze the raw constitutive data of the last refresh: the inner solve then

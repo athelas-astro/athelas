@@ -76,10 +76,15 @@ ImplicitRadiationMomentsPackage::ImplicitRadiationMomentsPackage(
       pin->param()->get<double>("radiation.timestep.energy_change_scale"));
   params_.add<double>("max_change_f", pin->param()->get<double>(
                                           "radiation.timestep.max_change_f"));
-  params_.add<int>("sipg.thick_exponent",
-                   pin->param()->get<int>("radiation.sipg_thick_exponent"));
-  params_.add<double>("sipg.penalty",
-                      pin->param()->get<double>("radiation.sipg_penalty"));
+
+  // The SIPG settings exist only for radiation.model = "m1_sipg".
+  if (hybrid_) {
+    params_.add<int>("sipg.thick_exponent",
+                     pin->param()->get<int>("radiation.sipg.thick_exponent"));
+    params_.add<double>("sipg.penalty",
+                        pin->param()->get<double>("radiation.sipg.penalty"));
+  }
+
   // The Saha refresh copies only the four solved variables into the evolved
   // field, so only those need saving.
   saha_entry_ =
@@ -89,9 +94,11 @@ ImplicitRadiationMomentsPackage::ImplicitRadiationMomentsPackage(
   controls_ = {
       .floor = p->get<double>("limiter.bound.radiation.specific_energy_floor"),
       .fmax = p->get<double>("limiter.bound.radiation.flux_factor_max"),
-      .thick_flux_limiter = p->get<bool>("radiation.thick_flux_limiter"),
+      .thick_flux_limiter =
+          hybrid_ && p->get<bool>("radiation.sipg.flux_limiter"),
       .p0_lifetime = p->get<int>("radiation.newton.p0_lifetime"),
   };
+
   controls_.newton = {
       .report = p->get<bool>("radiation.newton.report_statistics"),
       .check_jacobian = p->get<bool>("radiation.newton.check_jacobian"),
@@ -111,6 +118,7 @@ ImplicitRadiationMomentsPackage::ImplicitRadiationMomentsPackage(
       .max_reduction_resolves =
           p->get<int>("radiation.newton.p0_max_resolves"),
   };
+
   scratch_ = SolveScratch(nx, nq, controls_.thick_flux_limiter && hybrid_,
                           p->get<bool>("physics.ionization.enabled"));
 }

@@ -986,6 +986,10 @@ coupled_temperature_residual(const double temperature, const double rho,
 struct SahaRefreshOptions {
   // Also write density, momentum density, sie, pressure, and sound speed.
   bool fill_thermodynamics = false;
+
+  // Energy inversion only: solve at the nodes, not at the faces.
+  bool nodes_only = false;
+
   // Energy inversion only. When allocated, coupled_cv receives
   // d sie / dT of the coupled map sie(rho, T, lambda(T)), and
   // coupled_cv_temperature the temperature of that value. A point whose
@@ -1031,5 +1035,11 @@ try_compute_temperature_with_saha(StageData &stage_data, const Mesh &mesh,
 template <eos::EOSInversion Inversion>
 void compute_temperature_with_saha(StageData &stage_data, const Mesh &mesh,
                                    SahaRefreshOptions options = {});
+
+// At each interior face: set the gas temperature from the nodal temperatures
+// and the Saha state at that temperature and the face density. There is no
+// energy inversion, and the face internal energy is not used. Domain
+// boundary faces are skipped. The nodal temperatures must be current.
+void compute_face_saha_states(StageData &stage_data, const Mesh &mesh);
 
 } // namespace athelas::atom

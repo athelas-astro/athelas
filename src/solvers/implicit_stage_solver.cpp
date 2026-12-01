@@ -121,6 +121,7 @@ auto ImplicitStageSolver::solve_with_reductions(ImplicitSystem &system)
       return status;
     }
     if (!system.reduce_cell(cell)) {
+      report_refused_reduction(system, cell);
       return status;
     }
     report_reduction(system, cell);
@@ -658,6 +659,26 @@ void ImplicitStageSolver::report_reduction(const ImplicitSystem &system,
                system.reduction_name(), shape_.info.cycle, shape_.info.stage,
                cell,
                constraint);
+}
+
+// The failed solve named a cell that was already reduced in it, so the
+// re-solves end.
+void ImplicitStageSolver::report_refused_reduction(
+    const ImplicitSystem &system, const int cell) const {
+  if (!controls_->report) {
+    return;
+  }
+  std::string_view constraint = "residual";
+  if (diagnostics_.jam_kind == JamKind::Feasible) {
+    constraint = system.feasible_constraint_name();
+  } else if (diagnostics_.jam_kind == JamKind::Stall) {
+    constraint = system.stall_constraint_name();
+  }
+  std::println(std::cerr,
+               "# Newton {:<9}cycle={} stage={} cell={} constraint={} "
+               "refused=already_reduced",
+               system.reduction_name(), shape_.info.cycle, shape_.info.stage,
+               cell, constraint);
 }
 
 auto ImplicitStageSolver::make_trial_probe(ImplicitSystem &system) const

@@ -15,8 +15,12 @@ namespace athelas::grid {
 
 /**
  * @brief Which monotone quantity the grid faces are placed in.
+ *
+ * Radius and Mass are input values (mesh.variable). Problem is set only by a
+ * problem generator that defines its own grid: the faces are placed in the
+ * value coordinate of the CoordinateProvider it supplies.
  */
-enum class MeshVariable { Radius, Mass };
+enum class MeshVariable { Radius, Mass, Problem };
 
 /**
  * @brief How to interpolate radius between two tabulated knots.
@@ -53,18 +57,20 @@ class CoordinateProvider {
 
   CoordinateProvider(std::vector<double> radius, std::vector<double> value,
                      const RadiusInterp interp = RadiusInterp::CubedRadius)
-      : radius_(std::move(radius)), value_(std::move(value)), interp_(interp) {
-    athelas_requires(
-        radius_.size() == value_.size() && radius_.size() >= 2,
-        "CoordinateProvider :: need matched tables of length >= 2.");
+      : radius_(std::move(radius)), value_(std::move(value)),
+        segment_interp_(radius_.empty() ? 0 : radius_.size() - 1, interp) {
+    validate();
+  }
 
-    // Check that we are really monotone!
-    for (size_t i = 1; i < radius_.size(); ++i) {
-      athelas_requires(radius_[i] > radius_[i - 1],
-                       "CoordinateProvider :: radius must strictly increase.");
-      athelas_requires(value_[i] > value_[i - 1],
-                       "CoordinateProvider :: value must strictly increase.");
-    }
+  /**
+   * @brief A table with one interpolation per segment: segment k joins knots
+   *        k and k + 1.
+   */
+  CoordinateProvider(std::vector<double> radius, std::vector<double> value,
+                     std::vector<RadiusInterp> segment_interp)
+      : radius_(std::move(radius)), value_(std::move(value)),
+        segment_interp_(std::move(segment_interp)) {
+    validate();
   }
 
   [[nodiscard]] auto empty() const noexcept -> bool { return radius_.empty(); }
@@ -83,7 +89,7 @@ class CoordinateProvider {
     const auto hi = static_cast<size_t>(upper - radius_.begin());
     const size_t lo = hi - 1;
     double frac = 0.0;
-    if (interp_ == RadiusInterp::Linear) {
+    if (segment_interp_[lo] == RadiusInterp::Linear) {
       frac = (r - radius_[lo]) / (radius_[hi] - radius_[lo]);
     } else {
       const double r_lo3 = radius_[lo] * radius_[lo] * radius_[lo];
@@ -110,7 +116,7 @@ class CoordinateProvider {
     const size_t lo = hi - 1;
     const double frac = (target - value_[lo]) / (value_[hi] - value_[lo]);
 
-    if (interp_ == RadiusInterp::Linear) {
+    if (segment_interp_[lo] == RadiusInterp::Linear) {
       return radius_[lo] + (frac * (radius_[hi] - radius_[lo]));
     }
 
@@ -120,9 +126,24 @@ class CoordinateProvider {
   }
 
  private:
+  void validate() const {
+    athelas_requires(
+        radius_.size() == value_.size() && radius_.size() >= 2,
+        "CoordinateProvider :: need matched tables of length >= 2.");
+    athelas_requires(
+        segment_interp_.size() == radius_.size() - 1,
+        "CoordinateProvider :: need one interpolation per table segment.");
+    for (size_t i = 1; i < radius_.size(); ++i) {
+      athelas_requires(radius_[i] > radius_[i - 1],
+                       "CoordinateProvider :: radius must strictly increase.");
+      athelas_requires(value_[i] > value_[i - 1],
+                       "CoordinateProvider :: value must strictly increase.");
+    }
+  }
+
   std::vector<double> radius_;
   std::vector<double> value_;
-  RadiusInterp interp_ = RadiusInterp::CubedRadius;
+  std::vector<RadiusInterp> segment_interp_;
 };
 
 } // namespace athelas::grid

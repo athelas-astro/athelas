@@ -162,6 +162,7 @@ class ImplicitStageSolver {
                     int ls, double alpha, bool decoded, double trial_norm,
                     bool accepted) const;
   void report_reduction(const ImplicitSystem &system, int cell) const;
+  void report_refused_reduction(const ImplicitSystem &system, int cell) const;
 
   const NewtonControls *controls_ = nullptr;
   StageShape shape_;

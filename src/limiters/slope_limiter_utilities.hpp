@@ -36,20 +36,53 @@ constexpr auto MINMOD_B(T a, T b, T c, T dx, T M) -> T {
   return a;
 }
 
-// TVD(B) minmod limit of a single scalar slope against the neighbour
-// cell-average differences on a (possibly non-uniform) stencil. Returns the
-// limited slope and reports via `changed` whether it triggers.
+/**
+ * @brief Physical slopes from a cell to its two neighbors, on a (possibly
+ *        non-uniform) stencil.
+ *
+ * A side without a neighbor element (the boundary side of an edge element,
+ * at every boundary, periodic included) takes the slope of the other side.
+ * The element is then limited against its interior neighbor only, and the
+ * ghost value on that side is not used.
+ */
+struct NeighborSlopes {
+  double minus;
+  double plus;
+};
+
+KOKKOS_INLINE_FUNCTION
+auto neighbor_slopes(const double u_m, const double u_i, const double u_p,
+                     const double dr_m, const double dr_i, const double dr_p,
+                     const bool no_minus, const bool no_plus)
+    -> NeighborSlopes {
+  double minus = (u_i - u_m) / (0.5 * (dr_i + dr_m));
+  double plus = (u_p - u_i) / (0.5 * (dr_i + dr_p));
+  if (no_minus) {
+    minus = plus;
+  }
+  if (no_plus) {
+    plus = minus;
+  }
+  return {.minus = minus, .plus = plus};
+}
+
+// TVD(B) minmod limit of a single scalar slope against the neighbor
+// cell-average differences. no_minus and no_plus mark a side without a
+// neighbor element (see neighbor_slopes). Returns the limited slope and
+// reports via `changed` whether it triggers.
 KOKKOS_INLINE_FUNCTION
 auto limit_slope_minmod(const double slope, const double avg_m,
                         const double avg_i, const double avg_p,
                         const double dr_i, const double dr_m, const double dr_p,
                         const double b_tvd, const double m_tvb,
-                        const double threshold, bool &changed) -> double {
-  const double s_p = (avg_p - avg_i) / (0.5 * (dr_i + dr_p));
-  const double s_m = (avg_i - avg_m) / (0.5 * (dr_i + dr_m));
+                        const double threshold, bool &changed,
+                        const bool no_minus = false,
+                        const bool no_plus = false) -> double {
+  const auto s =
+      neighbor_slopes(avg_m, avg_i, avg_p, dr_m, dr_i, dr_p, no_minus, no_plus);
   const double scale = 0.5 * dr_i;
-  const double limited =
-      MINMOD_B(slope, b_tvd * scale * s_p, b_tvd * scale * s_m, dr_i, m_tvb);
+  const double limited = MINMOD_B(slope, b_tvd * scale * s.plus,
+                                  b_tvd * scale * s.minus, dr_i, m_tvb);
   changed = std::abs(limited - slope) > threshold * std::abs(slope);
   return limited;
 }
@@ -145,17 +178,28 @@ auto fu_shu_indicator(AthelasArray3D<double> U, AthelasArray1D<double> nodes,
                       AthelasArray1D<double> weights,
                       AthelasArray1D<double> widths,
                       AthelasArray1D<double> left_faces, const int v,
-                      const int i) -> double {
+                      const int i, const bool no_left = false,
+                      const bool no_right = false) -> double {
+  // A side without a neighbor element contributes nothing, and the other
+  // side's term counts twice, so the indicator keeps its scale.
   const double cell_avg = cell_average(U, weights, v, i);
-  const double avg_left = cell_average(U, weights, v, i - 1);
-  const double avg_right = cell_average(U, weights, v, i + 1);
-  const double extended_left =
-      extended_cell_average(U, nodes, weights, widths, left_faces, v, i - 1, i);
-  const double extended_right =
-      extended_cell_average(U, nodes, weights, widths, left_faces, v, i + 1, i);
-
+  const double avg_left =
+      no_left ? cell_avg : cell_average(U, weights, v, i - 1);
+  const double avg_right =
+      no_right ? cell_avg : cell_average(U, weights, v, i + 1);
+  const double jump_left =
+      no_left ? 0.0
+              : std::abs(cell_avg - extended_cell_average(U, nodes, weights,
+                                                          widths, left_faces,
+                                                          v, i - 1, i));
+  const double jump_right =
+      no_right ? 0.0
+               : std::abs(cell_avg - extended_cell_average(U, nodes, weights,
+                                                           widths, left_faces,
+                                                           v, i + 1, i));
   const double numerator =
-      std::abs(cell_avg - extended_left) + std::abs(cell_avg - extended_right);
+      (no_left || no_right) ? 2.0 * (jump_left + jump_right)
+                            : jump_left + jump_right;
   double denominator = std::max(std::abs(avg_left), std::abs(cell_avg));
   denominator = std::max(denominator, std::abs(avg_right));
   denominator = std::max(denominator, 1.0e-10);
@@ -244,7 +288,8 @@ KOKKOS_FUNCTION
 void modify_polynomial(AthelasArray3D<double> U,
                        AthelasArray2D<double> modified_polynomial, double dr,
                        double dr_m, double dr_p, double gamma_i, double gamma_l,
-                       double gamma_r, int ix, int v);
+                       double gamma_r, int ix, int v, bool no_minus,
+                       bool no_plus);
 
 KOKKOS_FUNCTION
 auto smoothness_indicator(AthelasArray2D<double> modified_polynomial,

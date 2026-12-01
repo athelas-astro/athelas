@@ -223,13 +223,8 @@ auto HydroPackage::min_timestep(const StageData &stage_data,
 
   // With radiation, use the sound speed of the gas and the trapped radiation,
   // c_eff^2 = c_s^2 + (4/3) P_rad / rho with P_rad = E / 3, that is
-  // c_s^2 + (4/9) e_rad for the specific radiation energy e_rad. The implicit
-  // radiation solve carries the radiation-pressure part of the acoustic
-  // restoring force, but the specific-volume update and the mesh motion that
-  // close the acoustic loop are explicit. A step set by c_s alone lets the
-  // highest P2 mode grow in radiation-dominated gas
-  // (test_rad_smooth_flow). The bound is not weighted by the optical
-  // depth, so it also applies where the radiation streams.
+  // c_s^2 + (4/9) e_rad for the specific radiation energy e_rad.
+  // For simplicity this assumes \Gamma_1 = 4/3 for the radiation contribution.
   const bool radiation = stage_data.enabled("radiation");
   const int idx_er =
       radiation ? stage_data.var_index("evolved", "specific_radiation_energy")
@@ -251,13 +246,12 @@ auto HydroPackage::min_timestep(const StageData &stage_data,
       ib.e,
       KOKKOS_LAMBDA(const int i, double &lmin) {
         // Include the element nodes and both interfaces. Then include the
-        // nonlinear signal speed used by each adjacent Riemann solver.
+        // signal speed on this cell's side of each adjacent Riemann problem.
         double max_speed = sound_speed(i, 0);
         for (int q = 1; q <= nnodes + 1; ++q) {
           max_speed = std::max(max_speed, sound_speed(i, q));
         }
 
-        // This produces a more conservative timestep estimate.
         for (int face = i; face <= i + 1; ++face) {
           const FluidRiemannState left{
               .tau = basis::basis_eval<Interface::Right>(phi, evolved, face - 1,
@@ -273,9 +267,10 @@ auto HydroPackage::min_timestep(const StageData &stage_data,
                                                       idx_vel),
               .p = derived(face, 0, idx_pressure),
               .cs = sound_speed(face, 0)};
-          max_speed = std::max(
-              max_speed, fluid_signal_speed_with_boundary(
-                             face, ib.s, ib.e + 1, fluid_bcs, left, right));
+          const auto speeds = fluid_side_speeds_with_boundary(
+              face, ib.s, ib.e + 1, fluid_bcs, left, right);
+          max_speed =
+              std::max(max_speed, face == i ? speeds.right : speeds.left);
         }
 
         const double dt = dr(i) / max_speed;

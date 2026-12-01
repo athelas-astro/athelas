@@ -54,17 +54,33 @@ void temperature_from_lambda(AthelasArray3D<double> eos_lambda,
                              int nq);
 
 /**
- * @brief Device views of the Saha state that fill the Paczynski EOS lambda.
+ * @brief Views of the Saha state that fill the Paczynski EOS lambda.
  *
- * The Saha solve fills slots eos::paczynski_lambda. Copy by
- * value into kernels. The caller sets eos::EOS_LAMBDA_TEMPERATURE.
+ * The Saha solve fills slots eos::paczynski_lambda. Copy by value into
+ * kernels. The caller sets eos::EOS_LAMBDA_TEMPERATURE. View is the device
+ * view type; host_copy() gives the same struct on host copies.
  */
-struct SahaLambdaViews {
-  AthelasArray2D<double> number_density, free_ye, ybar, sigma1, sigma2, sigma3,
-      e_ion_corr;
+template <typename View>
+struct SahaLambdaViewsT {
+  View number_density, free_ye, ybar, sigma1, sigma2, sigma3, e_ion_corr;
 
   /// The views of the stage. Ionization must be enabled.
-  static auto from(const StageData &stage) -> SahaLambdaViews;
+  static auto from(const StageData &stage) -> SahaLambdaViewsT;
+
+  /// Host copies of the views.
+  [[nodiscard]] auto host_copy() const {
+    const auto copy = [](const View &view) {
+      return Kokkos::create_mirror_view_and_copy(HostMemSpace(), view);
+    };
+    using HostView = decltype(copy(number_density));
+    return SahaLambdaViewsT<HostView>{.number_density = copy(number_density),
+                                      .free_ye = copy(free_ye),
+                                      .ybar = copy(ybar),
+                                      .sigma1 = copy(sigma1),
+                                      .sigma2 = copy(sigma2),
+                                      .sigma3 = copy(sigma3),
+                                      .e_ion_corr = copy(e_ion_corr)};
+  }
 
   /// Fill the Saha slots of lambda at point (i, q) of the (cell, point)
   /// arrays.
@@ -80,6 +96,8 @@ struct SahaLambdaViews {
     lambda[slot::e_ion_corr] = e_ion_corr(i, q);
   }
 };
+
+using SahaLambdaViews = SahaLambdaViewsT<AthelasArray2D<double>>;
 } // namespace detail
 
 /**

@@ -64,6 +64,9 @@ void TVDMinmod::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
         if (tci_opt_ && D_(i) <= tci_val_) {
           return;
         }
+        // An edge element has no neighbor element on its boundary side.
+        const bool no_minus = i == ilo;
+        const bool no_plus = i == ihi;
 
         // --- Component-wise limiting (no characteristic transform) --- //
         if (!characteristic) {
@@ -72,7 +75,8 @@ void TVDMinmod::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
             const double new_slope = limit_slope_minmod(
                 u_k_(i, Slope, v), u_k_(i - 1, CellAverage, v),
                 u_k_(i, CellAverage, v), u_k_(i + 1, CellAverage, v), dr(i),
-                dr(i - 1), dr(i + 1), b_tvd_, m_tvb_, sl_threshold_, changed);
+                dr(i - 1), dr(i + 1), b_tvd_, m_tvb_, sl_threshold_, changed,
+                no_minus, no_plus);
             if (changed) {
               u_k_(i, Slope, v) = new_slope;
               for (int k = 2; k < order_; ++k) {
@@ -123,7 +127,7 @@ void TVDMinmod::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
           const double new_slope = limit_slope_minmod(
               w_i(Slope, m), w_m(CellAverage, m), w_i(CellAverage, m),
               w_p(CellAverage, m), dr(i), dr(i - 1), dr(i + 1), b_tvd_, m_tvb_,
-              sl_threshold_, changed);
+              sl_threshold_, changed, no_minus, no_plus);
           if (changed) {
             w_i(Slope, m) = new_slope;
             field_limited[m] = true;

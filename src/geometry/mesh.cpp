@@ -31,7 +31,8 @@
 
 namespace athelas {
 
-Mesh::Mesh(const ProblemIn *pin, const grid::CoordinateProvider &provider)
+Mesh::Mesh(const ProblemIn *pin, const grid::CoordinateProvider &provider,
+           const std::optional<grid::MeshVariable> variable)
     : nElements_(pin->param()->get<int>("mesh.nx")),
       nNodes_(pin->param()->get<int>("basis.nnodes")), mSize_(nElements_ + 2),
       xL_(pin->param()->get<double>("mesh.xl")),
@@ -65,8 +66,8 @@ Mesh::Mesh(const ProblemIn *pin, const grid::CoordinateProvider &provider)
 
   spacing_type_ = grid::spacing_type_from_string(
       pin->param()->get<std::string>("mesh.type"));
-  grid_variable_ = grid::mesh_variable_from_string(
-      pin->param()->get<std::string>("mesh.variable"));
+  grid_variable_ = variable.value_or(grid::mesh_variable_from_string(
+      pin->param()->get<std::string>("mesh.variable")));
 
   // Maybe only pull when using a tanh mesh?
   tanh_params_ = {.inner = pin->param()->get<double>("mesh.tanh.inner"),
@@ -218,9 +219,10 @@ void Mesh::create_graded_grid(const grid::CoordinateProvider &provider) {
     // provider.
     const int n = nElements_;
     x_l_h(0) = x_l_h(1) - (x_l_h(2) - x_l_h(1));
-    if (!(x_l_h(0) > 0.0) && do_geometry()) {
-      // Spherical geometry needs a positive radius; a wide first cell can
-      // mirror through the origin.
+    if (!(x_l_h(0) > 0.0) && do_geometry() && x_l_h(1) > 0.0) {
+      // An inner boundary away from the origin needs a positive ghost
+      // radius; a wide first cell can mirror through the origin. A boundary
+      // at the origin keeps the mirrored ghost, as on the uniform grid.
       x_l_h(0) = 0.5 * x_l_h(1);
     }
     x_l_h(n + 2) = x_l_h(n + 1) + (x_l_h(n + 1) - x_l_h(n));

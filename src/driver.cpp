@@ -454,6 +454,7 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
 
   if (!restart_) {
     initialize_fields(mesh_state_, &mesh_state_.mesh(), pin);
+
     // The mesh is built before any problem generator runs, so a non-radius
     // variable can only be honored by a generator that rebuilds the mesh
     // with a coordinate provider. If none did, the faces are still in radius
@@ -463,7 +464,7 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
         "mesh.variable is not 'radius', but this problem generator "
         "supplied no coordinate provider, so the grid was built in radius. "
         "Only generators that know the initial structure (currently "
-        "'progenitor') can grid in another variable.");
+        "'progenitor' and 'ejecta_csm') can grid in another variable.");
     bc::ghost_fill(mesh_state_, bcs_.get());
     auto evolved = mesh_state_(0).get_field("evolved");
     mesh_state_.mesh().compute_mass_measure(evolved);

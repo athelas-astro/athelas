@@ -82,8 +82,9 @@ void MomentLimiter::apply_slope_limiter(AthelasArray3D<double> U,
         // slopes (divide by inter-centroid distance) and scaled by the half
         // width, which keeps the limiter correct on the Lagrangian mesh.
         const double scale = 0.5 * dr(i);
-        const double dist_p = 0.5 * (dr(i) + dr(i + 1));
-        const double dist_m = 0.5 * (dr(i) + dr(i - 1));
+        // An edge element has no neighbor element on its boundary side.
+        const bool no_minus = i == ilo;
+        const bool no_plus = i == ihi;
 
         // --- Component-wise cascade (no characteristic transform) --- //
         if (!characteristic) {
@@ -95,13 +96,14 @@ void MomentLimiter::apply_slope_limiter(AthelasArray3D<double> U,
               const double am1_p = u_k_unlimited_(i + 1, k - 1, v);
               const double am1_m = u_k_unlimited_(i - 1, k - 1, v);
 
-              const double d_p = (am1_p - am1_i) / dist_p;
-              const double d_m = (am1_i - am1_m) / dist_m;
+              const auto d =
+                  neighbor_slopes(am1_m, am1_i, am1_p, dr(i - 1), dr(i),
+                                  dr(i + 1), no_minus, no_plus);
 
               const double inv = 1.0 / ((2.0 * k) - 1.0);
               const double new_mode =
-                  MINMOD_B(a_k, b_tvd_ * inv * scale * d_p,
-                           b_tvd_ * inv * scale * d_m, dr(i), m_tvb_);
+                  MINMOD_B(a_k, b_tvd_ * inv * scale * d.plus,
+                           b_tvd_ * inv * scale * d.minus, dr(i), m_tvb_);
               if (std::abs(new_mode - a_k) > sl_threshold_ * std::abs(a_k)) {
                 u_k_(i, k, v) = new_mode;
                 limited_cell_(i) = 1;
@@ -152,13 +154,14 @@ void MomentLimiter::apply_slope_limiter(AthelasArray3D<double> U,
           for (int k = order_ - 1; k >= 1; --k) {
             const double a_k = w_i(k, m);
 
-            const double d_p = (w_p(k - 1, m) - w_i(k - 1, m)) / dist_p;
-            const double d_m = (w_i(k - 1, m) - w_m(k - 1, m)) / dist_m;
+            const auto d = neighbor_slopes(w_m(k - 1, m), w_i(k - 1, m),
+                                           w_p(k - 1, m), dr(i - 1), dr(i),
+                                           dr(i + 1), no_minus, no_plus);
 
             const double inv = 1.0 / ((2.0 * k) - 1.0);
             const double new_mode =
-                MINMOD_B(a_k, b_tvd_ * inv * scale * d_p,
-                         b_tvd_ * inv * scale * d_m, dr(i), m_tvb_);
+                MINMOD_B(a_k, b_tvd_ * inv * scale * d.plus,
+                         b_tvd_ * inv * scale * d.minus, dr(i), m_tvb_);
 
             if (std::abs(new_mode - a_k) > sl_threshold_ * std::abs(a_k)) {
               w_i(k, m) = new_mode;

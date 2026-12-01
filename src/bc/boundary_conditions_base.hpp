@@ -51,10 +51,6 @@ struct BoundaryConditionData {
   // Move the face at the acoustic rarefaction velocity
   // v + (p - p_surface) / z instead of the trace velocity.
   bool surface_rarefaction = false;
-  // Fill the ghost by extrapolating the interior gradient
-  // instead of copying the boundary cell, so the slope limiter does not
-  // flatten the boundary cell.
-  bool surface_ghost_extrapolate = false;
   //  double time; // placeholder for now
 
   // necessary
@@ -79,13 +75,11 @@ inline auto make_marshak_bc(const double incoming_energy)
 }
 
 inline auto make_surface_bc(const double pressure,
-                            const bool rarefaction = false,
-                            const bool ghost_extrapolate = false)
+                            const bool rarefaction = false)
     -> BoundaryConditionData {
   auto bc = BoundaryConditionData(BcType::Surface);
   bc.surface_pressure = pressure;
   bc.surface_rarefaction = rarefaction;
-  bc.surface_ghost_extrapolate = ghost_extrapolate;
   return bc;
 }
 

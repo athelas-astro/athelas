@@ -1,5 +1,6 @@
 #include <algorithm> // std::min, std::max
 #include <cmath>
+#include <string>
 
 #include "basic_types.hpp"
 #include "basis/polynomial_basis.hpp"
@@ -112,8 +113,9 @@ void detect_troubled_cells(AthelasArray3D<double> U, AthelasArray1D<double> D,
           if (v == 1 || v == 4) {
             continue; /* skip momenta */
           }
-          D(i) = std::max(D(i), fu_shu_indicator(U, nodes, weights, widths,
-                                                 left_faces, v, i));
+          D(i) = std::max(
+              D(i), fu_shu_indicator(U, nodes, weights, widths, left_faces, v,
+                                     i, i == ib.s, i == ib.e));
         } // loop v;
       }); // par_for i
 }
@@ -128,7 +130,8 @@ void modify_polynomial(AthelasArray3D<double> U,
                        AthelasArray2D<double> modified_polynomial,
                        const double dr, const double dr_m, const double dr_p,
                        const double gamma_i, const double gamma_l,
-                       const double gamma_r, const int ix, const int v) {
+                       const double gamma_r, const int ix, const int v,
+                       const bool no_minus, const bool no_plus) {
   const double Ubar_i = U(ix, vars::modes::CellAverage, v);
   const int order = static_cast<int>(U.extent(1)); // change when we p-refine
 
@@ -141,10 +144,10 @@ void modify_polynomial(AthelasArray3D<double> U,
 
   // Form the neighbor slopes. We have to be mindful of the element
   // widths as they are not uniform.
-  const double s_p = (c_p - c_i) / (0.5 * (dr + dr_p));
-  const double s_m = (c_i - c_m) / (0.5 * (dr + dr_m));
-  modified_polynomial(0, vars::modes::Slope) = (0.5 * dr) * s_m;
-  modified_polynomial(2, vars::modes::Slope) = (0.5 * dr) * s_p;
+  const auto s = neighbor_slopes(c_m, c_i, c_p, dr_m, dr, dr_p, no_minus,
+                                 no_plus);
+  modified_polynomial(0, vars::modes::Slope) = (0.5 * dr) * s.minus;
+  modified_polynomial(2, vars::modes::Slope) = (0.5 * dr) * s.plus;
 
   //  std::println("i s_modpolyL s_modpolyR s_target {} {:.5e} {:.5e} {:.5e}",
   //  ix, modified_polynomial(0, 1), modified_polynomial(2, 1), U(ix, 1, v));

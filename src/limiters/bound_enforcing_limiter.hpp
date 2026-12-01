@@ -134,6 +134,8 @@ KOKKOS_INLINE_FUNCTION auto bisection(F target, const double upper = 1.0)
  * c2 <= 0 (concave), g >= 0 on [0, 1] when g(1) >= 0. For c2 > 0 (convex), g
  * can be non-negative at both ends and negative between them, with its minimum
  * at the vertex -c1 / (2 c2).
+ * A caller whose points are all admissible at theta = 1 keeps theta = 1 and
+ * does not need this interval check.
  *
  * @return 0 when the cell average violates the constraint (c0 < 0 or NaN).
  */

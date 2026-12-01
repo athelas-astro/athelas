@@ -40,6 +40,7 @@ void temperature_from_lambda(AthelasArray3D<double> eos_lambda,
       });
 }
 
+template <>
 auto SahaLambdaViews::from(const StageData &stage) -> SahaLambdaViews {
   const auto *ion = stage.ionization_state();
   return {
@@ -416,8 +417,8 @@ void ImplicitRadiationMomentsPackage::set_initial_coordinates(
               inverse, u, i, state_var::rad_flux, j);
 
           // Start strictly inside the cone, at reduced flux 2 fmax - 1 at
-          // most. The solve does not impose the cone, but the closure clamps
-          // the flux factor at one, so a start on the cone is on its kink.
+          // most. The solve does not impose the cone. Inside it the closure
+          // is the Levermore closure, not its continuation (eddington_factor).
           const double b = std::max(floor, er[j]);
           // flux_factor_max may be below 1/2; keep the bounds ordered.
           const double interior = std::max((2.0 * fmax) - 1.0, 0.0);
@@ -793,10 +794,12 @@ void ImplicitRadiationMomentsPackage::residual(
 }
 
 // Decode coordinates to the physical state and its node temperatures. Return
-// false when a point is not admissible. With ionization, the coupled
-// temperature/Saha solve gives the temperature and rejects points outside its
+// false when a node is not admissible. With ionization, the coupled
+// temperature/Saha solve gives the temperature and rejects nodes outside its
 // domain. Without it, invert the EOS at the frozen lambda and check each
-// point.
+// node. Faces are not checked: the inner residual reads node temperatures
+// only, and the constitutive refresh sets the face states from the nodes
+// (constitutive_point).
 auto ImplicitRadiationMomentsPackage::decode_state(
     StageContext &ctx, AthelasArray3D<double> coordinates,
     AthelasArray3D<double> state, AthelasArray2D<double> temperature) -> bool {
@@ -869,7 +872,7 @@ auto ImplicitRadiationMomentsPackage::decode_state(
 
   athelas::par_reduce(
       DEFAULT_LOOP_PATTERN, "ImplicitMoments :: fixed EOS", DevExecSpace(),
-      ib.s, ib.e, 0, nq + 1,
+      ib.s, ib.e, 1, nq,
       KOKKOS_LAMBDA(int i, int q, int &bad) {
         eos::EOSLambda lambda;
         for (int k = 0; k < eos::EOS_LAMBDA_SIZE; ++k) {
@@ -902,9 +905,7 @@ auto ImplicitRadiationMomentsPackage::decode_state(
           return;
         }
 
-        if (q > 0 && q <= nq) {
-          temperature(i, q - 1) = t;
-        }
+        temperature(i, q - 1) = t;
       },
       Kokkos::Sum<int>(invalid));
   return invalid == 0;
@@ -1014,8 +1015,9 @@ void ImplicitRadiationMomentsPackage::p0_jacobian_rows(
 
 // The cell with a radiation point nearest the flux cone |Fr| = c Er, if one is
 // within cone_jam_tol of it, otherwise -1.
-// flux_factor clamps f at one, so the closure has a kink on
-// the cone and a Newton line that crosses it is not a descent direction.
+// The closure is C1 across the cone (eddington_factor), but its second
+// derivative and the wave speed of the face dissipation have a kink there, so
+// a Newton line that crosses the cone can stall.
 auto ImplicitRadiationMomentsPackage::stall_cell() const -> int {
   const auto &ctx = *stage_ctx_;
   constexpr double cone_jam_tol = 1.0e-3;

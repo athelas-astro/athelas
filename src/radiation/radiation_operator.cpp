@@ -727,7 +727,7 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
             const double rhop = 1.0 / evolved(i, p, idx_tau);
             const double er = work(i, p, state_var::rad_energy);
             const double fr = work(i, p, state_var::rad_flux);
-            const double f = flux_factor(er, fr);
+            const double f = closure_flux_factor(er, fr);
             const double chi = eddington_factor(f);
             const double sp2 = c2 * chi;
             const double chi_prime = closure_chi_prime(er, fr);

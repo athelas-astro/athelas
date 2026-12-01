@@ -1,6 +1,8 @@
 #include "composition/saha.hpp"
 #include "kokkos_abstraction.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <format>
 #include <expected>
 
@@ -9,38 +11,9 @@
 
 namespace athelas::atom {
 
-template <eos::EOSInversion Inversion>
-auto try_compute_temperature_with_saha(StageData &stage_data, const Mesh &mesh,
-                                       const SahaRefreshOptions options)
-    -> SahaResult {
-  const bool fill_thermodynamics = options.fill_thermodynamics;
-  const auto nnodes = mesh.n_nodes();
-  const IndexRange ib(mesh.domain<Domain::Interior>());
-  // Pressure inversion is a problem-generator operation. Only volume nodes
-  // contribute to the evolved energy that it initializes. Face traces can be
-  // nonphysical before the first limiter runs.
-  // If we ever use a pressure inversion online then perhaps update.
-  const IndexRange qb = Inversion == eos::EOSInversion::Pressure
-                            ? IndexRange(1, nnodes)
-                            : IndexRange(nnodes + 2);
-
-  auto evolved = stage_data.get_field("evolved");
-  auto derived = stage_data.get_field("derived");
-  const int idx_tau = stage_data.var_index("evolved", "specific_volume");
-  const int idx_vel = stage_data.var_index("evolved", "velocity");
-  const int idx_ener =
-      stage_data.var_index("evolved", "specific_total_fluid_energy");
-  const int idx_pressure = stage_data.var_index("derived", "pressure");
-  const int idx_tgas = stage_data.var_index("derived", "gas_temperature");
-  const int idx_rho = stage_data.var_index("derived", "density");
-  const int idx_momentum = stage_data.var_index("derived", "momentum_density");
-  const int idx_sie =
-      stage_data.var_index("derived", "specific_internal_energy");
-  const int idx_cs = stage_data.var_index("derived", "sound_speed");
-  const auto &eos = stage_data.eos();
-  const auto &basis = stage_data.basis();
-  const double temperature_floor = eos::temperature_floor(eos);
-
+namespace {
+// The Saha views of the stage. Ionization must be enabled.
+auto saha_views(StageData &stage_data) -> SahaViews {
   const auto *const comps = stage_data.comps();
   auto mass_fractions_nodal = stage_data.get_field("composition");
   auto species = comps->charge();
@@ -71,7 +44,7 @@ auto try_compute_temperature_with_saha(StageData &stage_data, const Mesh &mesh,
   auto species_offsets = atomic_data->offsets();
   auto prefix_sum_pots = atomic_data->sum_pots();
 
-  const SahaViews views{.mass_fractions_nodal = mass_fractions_nodal,
+  return SahaViews{.mass_fractions_nodal = mass_fractions_nodal,
                         .zbar = zbars,
                         .free_ye = free_ye,
                         .n_e = n_e,
@@ -91,11 +64,50 @@ auto try_compute_temperature_with_saha(StageData &stage_data, const Mesh &mesh,
                         .ion_data = ion_data,
                         .sum_pots = prefix_sum_pots,
                         .eb = eb};
+}
+} // namespace
+
+template <eos::EOSInversion Inversion>
+auto try_compute_temperature_with_saha(StageData &stage_data, const Mesh &mesh,
+                                       const SahaRefreshOptions options)
+    -> SahaResult {
+  const auto nnodes = mesh.n_nodes();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+
+  const IndexRange qb =
+      (Inversion == eos::EOSInversion::Pressure || options.nodes_only)
+          ? IndexRange(1, nnodes)
+          : IndexRange(nnodes + 2);
+
+  auto evolved = stage_data.get_field("evolved");
+  auto derived = stage_data.get_field("derived");
+
+  const int idx_tau = stage_data.var_index("evolved", "specific_volume");
+  const int idx_vel = stage_data.var_index("evolved", "velocity");
+  const int idx_ener =
+      stage_data.var_index("evolved", "specific_total_fluid_energy");
+  const int idx_pressure = stage_data.var_index("derived", "pressure");
+  const int idx_tgas = stage_data.var_index("derived", "gas_temperature");
+  const int idx_rho = stage_data.var_index("derived", "density");
+  const int idx_momentum = stage_data.var_index("derived", "momentum_density");
+  const int idx_sie =
+      stage_data.var_index("derived", "specific_internal_energy");
+  const int idx_cs = stage_data.var_index("derived", "sound_speed");
+
+  const auto &eos = stage_data.eos();
+  const auto &basis = stage_data.basis();
+  const double temperature_floor = eos::temperature_floor(eos);
+
+  auto *const ionization_state = stage_data.ionization_state();
+  const SahaViews views = saha_views(stage_data);
+  auto n_e = views.n_e;
 
   const bool want_cv =
       Inversion == eos::EOSInversion::Sie && options.coupled_cv.extent(0) != 0;
   auto coupled_cv = options.coupled_cv;
   auto coupled_cv_temperature = options.coupled_cv_temperature;
+  const bool fill_thermodynamics = options.fill_thermodynamics;
+
   auto phi = basis.phi();
   const std::size_t n_saha_factors =
       static_cast<std::size_t>(ionization_state->saha_factor_count());
@@ -242,6 +254,67 @@ auto try_compute_temperature_with_saha(StageData &stage_data, const Mesh &mesh,
       .lower_residual = values_h(5),
       .upper_residual = values_h(6),
   });
+}
+
+void compute_face_saha_states(StageData &stage_data, const Mesh &mesh) {
+  const int nnodes = mesh.n_nodes();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+
+  auto evolved = stage_data.get_field("evolved");
+  auto derived = stage_data.get_field("derived");
+
+  const int idx_tau = stage_data.var_index("evolved", "specific_volume");
+  const int idx_tgas = stage_data.var_index("derived", "gas_temperature");
+
+  const double temperature_floor = eos::temperature_floor(stage_data.eos());
+
+  auto phi = stage_data.basis().phi();
+
+  auto *const ionization_state = stage_data.ionization_state();
+  const SahaViews views = saha_views(stage_data);
+
+  auto n_e = views.n_e;
+  const auto n_saha_factors =
+      static_cast<std::size_t>(ionization_state->saha_factor_count());
+
+  const int scratch_level = 1;
+  const size_t scratch_size = ScratchPad1D<double>::shmem_size(n_saha_factors);
+
+  athelas::par_for_outer(
+      DEFAULT_OUTER_LOOP_PATTERN, "EOS :: Face Saha state", DevExecSpace(),
+      scratch_size, scratch_level, ib.s, ib.e, 0, 1,
+      KOKKOS_LAMBDA(athelas::team_mbr_t member, const int i, const int side) {
+        ScratchPad1D<double> log_saha_factors(
+            member.team_scratch(scratch_level), n_saha_factors);
+        Kokkos::single(Kokkos::PerTeam(member), [&]() {
+          // A domain boundary face is not an interior face.
+          if ((i == ib.s && side == 0) || (i == ib.e && side == 1)) {
+            return;
+          }
+          const int q = (side == 0) ? 0 : nnodes + 1;
+          const double rho =
+              1.0 / basis::basis_eval(phi, evolved, i, idx_tau, q);
+
+          const double temperature = fluid::face_temperature_from_nodes(
+              phi, derived, idx_tgas, i, q, nnodes, temperature_floor);
+
+          if (!(rho > 0.0) || !std::isfinite(temperature)) {
+            return;
+          }
+
+          const CoupledSolverContent content{
+              .views = views,
+              .log_saha_factors = log_saha_factors,
+              .i = i,
+              .q = q,
+              .target_var = 0.0};
+          double lambda[eos::EOS_LAMBDA_SIZE];
+          double electron_density_guess = n_e(i, q);
+          compute_coupled_saha_state(temperature, rho, content, lambda, true,
+                                     &electron_density_guess);
+          derived(i, q, idx_tgas) = temperature;
+        });
+      });
 }
 
 template <eos::EOSInversion Inversion>

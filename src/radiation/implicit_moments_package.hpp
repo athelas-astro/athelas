@@ -366,6 +366,7 @@ class ImplicitRadiationMomentsPackage : public implicit::ImplicitSystem {
   // evaluate the thick flux limiter (once per implicit solve).
   bool refresh_raw_constitutive(StageData &stage_data,
                                 bool flux_limiter = false);
+  void report_invalid_constitutive(StageData &stage, int invalid) const;
   // Freeze the raw constitutive data of the last refresh (a copy).
   void freeze_raw_constitutive();
   SolveScratch scratch_;

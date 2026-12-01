@@ -91,20 +91,60 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   const IndexRange ib(mesh->domain<Domain::Interior>());
   const IndexRange qb(nNodes);
 
+  // The exact energy density and diffusion flux at radius r.
+  const auto exact_energy = KOKKOS_LAMBDA(const double r) ->double {
+    const double s2 = (r / r_front) * (r / r_front);
+    if (s2 >= 1.0) {
+      return E_floor;
+    }
+    return std::max(E_center * std::pow(1.0 - s2, 1.0 / n), E_floor);
+  };
+
+  // F = -2 K E^n dE/dr, with E^n = E_c^n (1 - s^2) and
+  // dE/dr = -E_c (2 r / (n r_f^2)) (1 - s^2)^(1/n - 1).
+  const auto exact_flux = KOKKOS_LAMBDA(const double r) ->double {
+    const double s2 = (r / r_front) * (r / r_front);
+    if (s2 >= 1.0) {
+      return 0.0;
+    }
+    return 2.0 * K * std::pow(E_center, n + 1.0) * 2.0 * r /
+           (n * r_front * r_front) * std::pow(1.0 - s2, 1.0 / n);
+  };
+
+  // Volume weight of a radius: r^2 in spherical geometry, 1 in planar.
+  const bool spherical =
+      params->get<std::string>("mesh.geometry") == "spherical";
+  auto grid = mesh->nodal_grid();
   athelas::par_for(
       DEFAULT_LOOP_PATTERN, "Pgen :: Barenblatt", DevExecSpace(), ib.s, ib.e,
       qb.s, qb.e, KOKKOS_LAMBDA(const int i, const int q) {
         const double r = mesh->node_coordinate(i, q);
-        const double s2 = (r / r_front) * (r / r_front);
-        double energy = E_floor;
-        double flux = 0.0;
-        if (s2 < 1.0) {
-          const double profile = std::pow(1.0 - s2, 1.0 / n);
-          energy = std::max(E_center * profile, E_floor);
-          // F = -2 K E^n dE/dr, with E^n = E_c^n (1 - s^2) and
-          // dE/dr = -E_c (2 r / (n r_f^2)) (1 - s^2)^(1/n - 1).
-          flux = 2.0 * K * std::pow(E_center, n + 1.0) * 2.0 * r /
-                 (n * r_front * r_front) * profile;
+        double energy = exact_energy(r);
+        double flux = exact_flux(r);
+
+        // In the element that holds the front, the profile drops to the cold
+        // background abruptly. A high order polynomial may undershoot.
+        // Every node of that element gets the volume
+        // averages of the exact energy and flux, so the element holds the
+        // exact energy. The average uses a fine midpoint rule, as the profile
+        // has a kink at the front.
+        const double x_l = grid(i, 0);
+        const double x_r = grid(i, nNodes + 1);
+        if (x_l < r_front && r_front < x_r) {
+          constexpr int n_sub = 256;
+          const double dx = (x_r - x_l) / n_sub;
+          double volume = 0.0;
+          double energy_sum = 0.0;
+          double flux_sum = 0.0;
+          for (int k = 0; k < n_sub; ++k) {
+            const double r_k = x_l + ((k + 0.5) * dx);
+            const double dv = spherical ? r_k * r_k : 1.0;
+            volume += dv;
+            energy_sum += dv * exact_energy(r_k);
+            flux_sum += dv * exact_flux(r_k);
+          }
+          energy = energy_sum / volume;
+          flux = flux_sum / volume;
         }
 
         evolved(i, q, idx_tau) = 1.0 / rho;

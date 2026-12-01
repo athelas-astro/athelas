@@ -52,6 +52,10 @@ void WENO::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
       DEFAULT_FLAT_LOOP_PATTERN, "SlopeLimiter :: WENO", DevExecSpace(), ib.s,
       ib.e, KOKKOS_CLASS_LAMBDA(const int i) {
         limited_cell_(i) = 0;
+        // An edge element has no neighbor element on its boundary side. That
+        // side's candidate polynomial takes the slope of the interior side.
+        const bool no_minus = i == ib.s;
+        const bool no_plus = i == ib.e;
 
         // Do nothing we don't need to limit slopes
         if (!tci_opt_ || D_(i) > tci_val_) {
@@ -61,7 +65,7 @@ void WENO::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
                   modified_polynomial_, i, Kokkos::ALL, Kokkos::ALL);
               modify_polynomial(u_k_unlimited_, modified_polynomial_i, dr(i),
                                 dr(i - 1), dr(i + 1), gamma_i_, gamma_l_,
-                                gamma_r_, i, v);
+                                gamma_r_, i, v, no_minus, no_plus);
 
               const double beta_l =
                   smoothness_indicator(modified_polynomial_i, mesh, 0, v);
@@ -128,13 +132,12 @@ void WENO::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
             modified_polynomial_i(0, CellAverage) = avg;
             modified_polynomial_i(2, CellAverage) = avg;
 
-            const double slope_m =
-                (avg - w_m(CellAverage, m)) / (0.5 * (dr(i) + dr(i - 1)));
-            const double slope_p =
-                (w_p(CellAverage, m) - avg) / (0.5 * (dr(i) + dr(i + 1)));
+            const auto slopes = neighbor_slopes(
+                w_m(CellAverage, m), avg, w_p(CellAverage, m), dr(i - 1),
+                dr(i), dr(i + 1), no_minus, no_plus);
 
-            modified_polynomial_i(0, Slope) = 0.5 * dr(i) * slope_m;
-            modified_polynomial_i(2, Slope) = 0.5 * dr(i) * slope_p;
+            modified_polynomial_i(0, Slope) = 0.5 * dr(i) * slopes.minus;
+            modified_polynomial_i(2, Slope) = 0.5 * dr(i) * slopes.plus;
 
             for (int k = 2; k < order_; ++k) {
               modified_polynomial_i(0, k) = 0.0;

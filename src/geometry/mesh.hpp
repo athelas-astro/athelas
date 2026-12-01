@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -21,8 +22,11 @@ class Mesh {
   // `provider` supplies the monotone map v(r) when mesh.variable is not
   // "radius". It must be installed at construction because the constructor
   // builds the grid. A problem generator that can supply one rebuilds the mesh.
+  // `variable` replaces mesh.variable: a problem generator that defines its
+  // own grid passes grid::MeshVariable::Problem.
   explicit Mesh(const ProblemIn *pin,
-                const grid::CoordinateProvider &provider = {});
+                const grid::CoordinateProvider &provider = {},
+                std::optional<grid::MeshVariable> variable = std::nullopt);
   Mesh() = default;
 
   [[nodiscard]] auto centers(int iC) const -> double;
