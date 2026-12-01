@@ -273,3 +273,127 @@ TEST_CASE("Quadratic limiting factor is admissible on the whole interval",
     REQUIRE(quadratic_admissible_theta(-1.0, 3.0, 0.0) == 0.0);
   }
 }
+
+TEST_CASE("Internal energy limiter keeps a cell admissible at every point",
+          "[fluid][limiter]") {
+  // One P1 element with the mass skew of the element at a spherical origin:
+  // the r^2 weight puts most of the mass on the outer node. The velocity is
+  // linear and the internal energy uniform and small. At the outer face the
+  // quadratic in theta is convex, with a vertex near 0.6 where it dips below
+  // zero, but every node and face is admissible at theta = 1.
+  constexpr int nx = 1;
+  constexpr int nq = 2;
+  constexpr int cell = 1;
+  constexpr int idx_tau = 0;
+  constexpr int idx_vel = 1;
+  constexpr int idx_ener = 2;
+
+  athelas::AthelasArray3D<double> state("energy limiter state", nx + 2, nq, 3);
+  athelas::AthelasArray3D<double> phi("energy limiter basis", nx + 2, nq + 2,
+                                      nq);
+  athelas::AthelasArray2D<double> dm_deta("energy limiter dm", nx + 2, nq);
+  athelas::AthelasArray2D<double> sqrt_gm("energy limiter metric", nx + 2,
+                                          nq + 2);
+  athelas::AthelasArray1D<double> weights("energy limiter weights", nq);
+  athelas::AthelasArray1D<double> widths("energy limiter widths", nx + 2);
+  athelas::AthelasArray2D<double> unused("energy limiter unused", nx + 2,
+                                         nq + 2);
+
+  auto state_h = Kokkos::create_mirror_view(state);
+  auto phi_h = Kokkos::create_mirror_view(phi);
+  auto dm_h = Kokkos::create_mirror_view(dm_deta);
+  auto weights_h = Kokkos::create_mirror_view(weights);
+
+  const double sqrt_three = std::sqrt(3.0);
+  for (int i = 0; i < nx + 2; ++i) {
+    phi_h(i, 0, 0) = 0.5 * (1.0 + sqrt_three);
+    phi_h(i, 0, 1) = 0.5 * (1.0 - sqrt_three);
+    phi_h(i, 1, 0) = 1.0;
+    phi_h(i, 1, 1) = 0.0;
+    phi_h(i, 2, 0) = 0.0;
+    phi_h(i, 2, 1) = 1.0;
+    phi_h(i, 3, 0) = 0.5 * (1.0 - sqrt_three);
+    phi_h(i, 3, 1) = 0.5 * (1.0 + sqrt_three);
+    dm_h(i, 0) = 0.067;
+    dm_h(i, 1) = 0.933;
+  }
+  weights_h(0) = 0.5;
+  weights_h(1) = 0.5;
+  Kokkos::deep_copy(phi, phi_h);
+  Kokkos::deep_copy(dm_deta, dm_h);
+  Kokkos::deep_copy(weights, weights_h);
+
+  const athelas::eos::EOS eos = athelas::eos::IdealGas(5.0 / 3.0);
+  const athelas::bel::LimiterContext context{.phi = phi,
+                                             .dm_deta = dm_deta,
+                                             .sqrt_gm = sqrt_gm,
+                                             .weights = weights,
+                                             .widths = widths,
+                                             .n_nodes = nq};
+
+  const double velocity[nq] = {0.00301, 0.01125};
+  const auto set_state = [&](const double e_inner, const double e_outer) {
+    const double e[nq] = {e_inner, e_outer};
+    for (int q = 0; q < nq; ++q) {
+      state_h(cell, q, idx_tau) = 1.0;
+      state_h(cell, q, idx_vel) = velocity[q];
+      state_h(cell, q, idx_ener) = e[q] + (0.5 * velocity[q] * velocity[q]);
+    }
+    Kokkos::deep_copy(state, state_h);
+  };
+  const auto internal_energy_at = [&](const int point) {
+    double e = 0.0;
+    for (int p = 0; p < nq; ++p) {
+      e += phi_h(cell, point, p) *
+           (state_h(cell, p, idx_ener) -
+            (0.5 * state_h(cell, p, idx_vel) * state_h(cell, p, idx_vel)));
+    }
+    return e;
+  };
+  const auto limit = [&]() {
+    athelas::bel::limit_internal_energy<athelas::IonizationPhysics::Inactive>(
+        state, context, eos, unused, unused, unused, unused);
+    Kokkos::deep_copy(state_h, state);
+  };
+
+  SECTION("admissible at every point: the cell is unchanged") {
+    constexpr double e = 1.0e-6;
+    set_state(e, e);
+
+    // The outer-face quadratic is convex and negative at its vertex.
+    const double mass = dm_h(cell, 0) + dm_h(cell, 1);
+    const double v_avg = ((dm_h(cell, 0) * velocity[0]) +
+                          (dm_h(cell, 1) * velocity[1])) /
+                         mass;
+    double variance = 0.0;
+    double c2 = 0.0;
+    for (int p = 0; p < nq; ++p) {
+      const double dv = velocity[p] - v_avg;
+      variance += dm_h(cell, p) * dv * dv / mass;
+      c2 -= 0.5 * phi_h(cell, nq + 1, p) * dv * dv;
+    }
+    const double c0 = e + (0.5 * variance);
+    const double c1 = -c2 - (0.5 * variance);
+    REQUIRE(c2 > 0.0);
+    REQUIRE(c0 + c1 + c2 == Catch::Approx(e));
+    REQUIRE(c0 - (c1 * c1 / (4.0 * c2)) < 0.0);
+
+    limit();
+    for (int q = 0; q < nq; ++q) {
+      REQUIRE(state_h(cell, q, idx_vel) == velocity[q]);
+      REQUIRE(state_h(cell, q, idx_ener) ==
+              e + (0.5 * velocity[q] * velocity[q]));
+    }
+  }
+
+  SECTION("an inadmissible node is limited to admissible at every point") {
+    set_state(-2.0e-7, 1.0e-6);
+    REQUIRE(internal_energy_at(1) < 0.0);
+
+    limit();
+    for (int point = 0; point < nq + 2; ++point) {
+      REQUIRE(internal_energy_at(point) >= -1.0e-15);
+    }
+    REQUIRE(state_h(cell, 0, idx_vel) != velocity[0]);
+  }
+}

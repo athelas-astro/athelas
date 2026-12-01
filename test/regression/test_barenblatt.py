@@ -195,19 +195,21 @@ class BarenblattTest(AthelasRegressionTest):
     os.mkdir(self.run_dir)
     os.chdir(self.run_dir)
 
-    # P2 is not run: its first step jams on the energy floor when the front
-    # is at 0.3 to 0.7 of a cell width, at any resolution.
+    # The element that holds the initial front starts at the cell averages
+    # of the exact profile (src/pgen/barenblatt.cpp), so P2 starts without
+    # an undershoot below the cold background.
+    for degree, nx in ((1, 256), (2, 128)):
+      planar = self._run_case("planar", degree, nx)
+      with self.subTest(case=f"planar P{degree} n{nx}"):
+        self._check_case(planar, 1.0e-3, 2.0e-3)
+        self.assertLess(planar["theta_min"], 0.1, "no transparent cells")
+        self.assertGreater(planar["theta_max"], 0.99, "no opaque cells")
 
-    planar = self._run_case("planar", 1, 256)
-    with self.subTest(case="planar P1 n256"):
-      self._check_case(planar, 1.0e-3, 2.0e-3)
-      self.assertLess(planar["theta_min"], 0.1, "no transparent cells")
-      self.assertGreater(planar["theta_max"], 0.99, "no opaque cells")
-
-    spherical = self._run_case("spherical", 1, 128)
-    with self.subTest(case="spherical P1 n128"):
-      self._check_case(spherical, 3.0e-3, 3.0e-3)
-      self.assertGreater(spherical["theta_max"], 0.99, "no opaque cells")
+    for degree in (1, 2):
+      spherical = self._run_case("spherical", degree, 128)
+      with self.subTest(case=f"spherical P{degree} n128"):
+        self._check_case(spherical, 3.0e-3, 3.0e-3)
+        self.assertGreater(spherical["theta_max"], 0.99, "no opaque cells")
 
 
 def create_test_suite(executable_path=None):

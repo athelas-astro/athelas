@@ -108,3 +108,58 @@ TEST_CASE("Fu-Shu indicator is the step jump over the largest average",
   REQUIRE(compute_indicator(nodes, weights, true) ==
           Catch::Approx(0.75).epsilon(1.0e-12));
 }
+
+TEST_CASE("Fu-Shu indicator is one-sided at an edge without a neighbor",
+          "[limiters][tci]") {
+  // Linear data on uniform cells. Cell 1 is the target; cell 0 holds a copy
+  // of it, as a copied ghost does. With the left side marked as having no
+  // neighbor, the indicator uses only the right neighbor and vanishes.
+  constexpr int n_cells = 3;
+  constexpr int nq = 2;
+  const double node = 0.5 / std::sqrt(3.0);
+  AthelasArray1D<double> nodes("edge nodes", nq);
+  AthelasArray1D<double> weights("edge weights", nq);
+  AthelasArray1D<double> widths("edge widths", n_cells);
+  AthelasArray1D<double> left_faces("edge faces", n_cells + 1);
+  AthelasArray3D<double> state("edge state", n_cells, nq, 1);
+  AthelasArray1D<double> indicator("edge indicator", 2);
+  auto nodes_h = Kokkos::create_mirror_view(nodes);
+  auto weights_h = Kokkos::create_mirror_view(weights);
+  auto widths_h = Kokkos::create_mirror_view(widths);
+  auto faces_h = Kokkos::create_mirror_view(left_faces);
+  auto state_h = Kokkos::create_mirror_view(state);
+  nodes_h(0) = -node;
+  nodes_h(1) = node;
+  weights_h(0) = 0.5;
+  weights_h(1) = 0.5;
+  for (int i = 0; i <= n_cells; ++i) {
+    faces_h(i) = static_cast<double>(i);
+  }
+  for (int i = 0; i < n_cells; ++i) {
+    widths_h(i) = 1.0;
+    for (int q = 0; q < nq; ++q) {
+      state_h(i, q, 0) = 2.0 + 3.0 * (i + 0.5 + nodes_h(q));
+    }
+  }
+  for (int q = 0; q < nq; ++q) {
+    state_h(0, q, 0) = state_h(1, q, 0);
+  }
+  Kokkos::deep_copy(nodes, nodes_h);
+  Kokkos::deep_copy(weights, weights_h);
+  Kokkos::deep_copy(widths, widths_h);
+  Kokkos::deep_copy(left_faces, faces_h);
+  Kokkos::deep_copy(state, state_h);
+
+  Kokkos::parallel_for(
+      "Fu-Shu edge test", 1, KOKKOS_LAMBDA(const int) {
+        indicator(0) = athelas::fu_shu_indicator(state, nodes, weights, widths,
+                                                 left_faces, 0, 1);
+        indicator(1) = athelas::fu_shu_indicator(
+            state, nodes, weights, widths, left_faces, 0, 1, true, false);
+      });
+  Kokkos::fence();
+  const auto indicator_h =
+      Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), indicator);
+  CHECK(indicator_h(0) > 0.1);
+  CHECK(indicator_h(1) == Catch::Approx(0.0).margin(1.0e-14));
+}

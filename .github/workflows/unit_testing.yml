@@ -28,13 +28,23 @@ jobs:
         sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 140
         sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-14 140
         sudo apt-get install -y liblua5.4-dev
-    
+
+    # Cache compiled objects across runs. Jobs with the same compiler and build
+    # type share a key, also across workflows.
+    - name: Set up ccache
+      uses: hendrikmuhs/ccache-action@v1.2
+      with:
+        key: gcc-${{ matrix.build_type }}
+        max-size: 2G
+
     - name: Set reusable strings
       id: strings
       shell: bash
       run: |
         echo "build-output-dir=${{ github.workspace }}/build" >> "$GITHUB_OUTPUT"
         
+    # CI Debug builds use -Og: Kokkos bounds checks and ATHELAS_DEBUG stay on,
+    # and the tests run 5-11x faster than at -O0. Local Debug builds keep -O0.
     - name: Configure CMake
       run: >
         cmake -B ${{ steps.strings.outputs.build-output-dir }}
@@ -42,6 +52,9 @@ jobs:
         -DCMAKE_C_COMPILER=gcc
         -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
         -DMACHINE=UBUNTU
+        -DCMAKE_CXX_FLAGS_DEBUG="-Og -g"
+        -DCMAKE_C_COMPILER_LAUNCHER=ccache
+        -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
         -DATHELAS_ENABLE_UNIT_TESTS=On
         -S ${{ github.workspace }}
         

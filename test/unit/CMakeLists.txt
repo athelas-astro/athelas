@@ -33,6 +33,7 @@ add_executable( unit_tests
   ../../src/bc/boundary_conditions.cpp
   ../../src/geometry/mesh.cpp
   ../../src/limiters/bound_enforcing_limiter.cpp
+  ../../src/limiters/slope_limiter_utilities.cpp
   ../../src/timestepper/tableau.cpp
   ../../src/pgen/lua_validator.cpp
   ../../src/pgen/problem_in.cpp
@@ -44,6 +45,9 @@ add_executable( unit_tests
   test_legendre.cpp
   test_troubled_cell_indicator.cpp
   test_fluid_riemann.cpp
+  test_nickel_gamma.cpp
+  test_one_sided_limiting.cpp
+  test_constitutive_point.cpp
   test_characteristic_decomposition.cpp
   test_composition.cpp
   test_mixing.cpp

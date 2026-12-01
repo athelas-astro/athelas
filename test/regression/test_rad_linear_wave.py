@@ -5,7 +5,6 @@ import subprocess
 import unittest
 
 import numpy as np
-
 from athelas_tools.athelas import Athelas
 from regression_test import (
   C_LIGHT,
@@ -17,11 +16,47 @@ from regression_test import (
 MODE = 2
 WAVE_NUMBER = MODE * math.pi
 TARGET_TAU = {"thin": 1.0e-2, "transition": 1.0, "thick": 1.0e2}
-TIME_LIGHT_CROSSINGS = {"thin": 0.05, "transition": 0.2, "thick": 0.2}
 
-# Cell count and number of fixed steps of every run.
+# Tolerance of the energy amplitude. The run time makes the exact amplitude
+# change by about 40 to 50 %, so a solution that does not evolve fails. The
+# thick mode decays by only 1e-4 in the time of the flux relaxation, so its
+# energy amplitude is not checked: test_rad_diffusion_wave_hybrid measures
+# the thick decay rate.
+ENERGY_TOLERANCE = {"thin": 0.02, "transition": 0.05}
+
+# An energy check is meaningful only when the exact amplitude changes by much
+# more than its tolerance.
+MIN_CHANGE_PER_TOLERANCE = 5.0
+
+# Cell count of the P1 and P2 runs, and number of fixed steps of every run.
 CELLS = 64
 FIXED_STEPS = 80
+
+# P0 is first order. Its upwind dissipation, about c h / (2 sqrt(3)), damps
+# the thin wave by 5 % on 64 cells, so P0 runs on 512 cells (0.7 %).
+P0_CELLS = 512
+
+# At tau_h ~ 1 the P0 numerical diffusivity is of the order of the physical
+# diffusivity c / (3 sigma). Their ratio scales as h sigma = tau_h, so it does
+# not depend on the resolution at fixed tau_h: P0 decays the transition mode
+# about 19 % too fast at any nx. P0 transition checks only the frame
+# alignment.
+NO_AMPLITUDE_CHECK = {(0, "transition")}
+
+
+def run_time(regime: str, sigma: float) -> float:
+  """End time of a run.
+
+  thin: 0.3 light crossings, a third of a period of the free-streaming
+  wave. transition: half an e-folding time of the diffusive decay,
+  t = 0.5 / (D k^2) with D = c / (3 sigma). thick: 0.2 light crossings,
+  many flux relaxation times 1 / (c sigma).
+  """
+  if regime == "thin":
+    return 0.3 / C_LIGHT
+  if regime == "transition":
+    return 0.5 * 3.0 * sigma / (C_LIGHT * WAVE_NUMBER**2)
+  return 0.2 / C_LIGHT
 
 
 def linear_wave_solution(sigma: float, time: float) -> tuple[float, float]:
@@ -84,6 +119,8 @@ class RadLinearWaveTest(AthelasRegressionTest):
   About F = 0 the M1 closure is chi = 1/3, so the mode is the P1
   mode and does not test the closure. The test checks the M1-SIPG transport
   and flux damping across theta, at P0 to P2, in static and moving frames.
+  At P0 the transition mode checks only the frame alignment (see
+  NO_AMPLITUDE_CHECK).
   """
 
   def __init__(self, executable_path=None):
@@ -113,9 +150,9 @@ class RadLinearWaveTest(AthelasRegressionTest):
   ) -> dict[str, float] | None:
     n_nodes = degree + 1
 
-    # The opacity gives the target tau_h on the CELLS mesh.
-    sigma = TARGET_TAU[regime] * n_nodes * CELLS
-    time = TIME_LIGHT_CROSSINGS[regime] / C_LIGHT
+    # The opacity gives the target tau_h on the nx mesh.
+    sigma = TARGET_TAU[regime] * n_nodes * nx
+    time = run_time(regime, sigma)
     frame = "moving" if boost else "static"
     basename = f"linear_wave_p{degree}_{regime}_n{nx}_{frame}"
     fixed_steps = FIXED_STEPS
@@ -141,6 +178,7 @@ class RadLinearWaveTest(AthelasRegressionTest):
     with open(f"{basename}.log", "w") as output:
       result = subprocess.run(
         command,
+        check=False,
         stdout=output,
         stderr=subprocess.PIPE,
         env=athelas_env(),
@@ -177,6 +215,7 @@ class RadLinearWaveTest(AthelasRegressionTest):
     return {
       "energy": energy,
       "flux": flux,
+      "energy_change": abs(energy_factor - 1.0),
       "energy_error": energy_error,
       "flux_error": flux_error,
       "tau_h": tau_h,
@@ -192,10 +231,10 @@ class RadLinearWaveTest(AthelasRegressionTest):
       )
     os.mkdir(self.run_dir)
     os.chdir(self.run_dir)
-    nx = CELLS
     boost = 1.0e-3 * C_LIGHT
 
     for degree in range(3):
+      nx = P0_CELLS if degree == 0 else CELLS
       for regime in TARGET_TAU:
         results: dict[float, dict[str, float]] = {}
         for velocity in (0.0, boost):
@@ -210,14 +249,23 @@ class RadLinearWaveTest(AthelasRegressionTest):
               self.fail("linear-wave simulation did not complete")
             continue
           results[velocity] = result
+          if (degree, regime) in NO_AMPLITUDE_CHECK:
+            continue
 
-          energy_tolerance = 0.05 if regime == "transition" else 0.02
           with self.subTest(degree=degree, regime=regime, velocity=velocity):
-            self.assertLess(
-              result["energy_error"],
-              energy_tolerance,
-              f"P{degree} {regime} energy amplitude",
-            )
+            if regime in ENERGY_TOLERANCE:
+              tolerance = ENERGY_TOLERANCE[regime]
+              self.assertGreater(
+                result["energy_change"],
+                MIN_CHANGE_PER_TOLERANCE * tolerance,
+                f"P{degree} {regime}: the exact energy amplitude changes too "
+                "little for the energy check to detect an error",
+              )
+              self.assertLess(
+                result["energy_error"],
+                tolerance,
+                f"P{degree} {regime} energy amplitude",
+              )
             self.assertLess(
               result["flux_error"],
               0.05,

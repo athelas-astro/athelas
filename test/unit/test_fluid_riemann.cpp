@@ -8,11 +8,12 @@
 
 namespace {
 
-using athelas::fluid::fluid_signal_speed_with_boundary;
+using athelas::fluid::fluid_side_speeds_with_boundary;
 using athelas::fluid::FluidRiemannState;
 using athelas::fluid::numerical_flux_gudonov;
 using athelas::fluid::numerical_flux_gudonov_positivity;
 using athelas::fluid::positive_lagrangian_impedance;
+using athelas::fluid::positive_lagrangian_side_speeds;
 using athelas::fluid::positive_lagrangian_signal_speed;
 using athelas::fluid::specific_internal_energy_at_point;
 using Catch::Approx;
@@ -127,10 +128,23 @@ TEST_CASE("Shock-aware signal speeds include compression", "[fluid][riemann]") {
         .tau = 1.0, .v = -1.0, .p = 1.0e-6, .cs = 1.0e-3};
     const FluidRiemannState interior = ghost;
 
-    const double speed =
-        fluid_signal_speed_with_boundary(1, 1, 10, bcs, ghost, interior);
+    const auto speeds =
+        fluid_side_speeds_with_boundary(1, 1, 10, bcs, ghost, interior);
 
-    REQUIRE(speed > 2.0);
+    REQUIRE(speeds.right > 2.0);
+  }
+
+  SECTION("each side has its own speed at a contact") {
+    // A cold, dense cell against a hot, light cell at equal p and v: each
+    // side keeps its own sound speed.
+    const FluidRiemannState cold{.tau = 1.0e-3, .v = 0.0, .p = 1.0, .cs = 0.01};
+    const FluidRiemannState hot{.tau = 10.0, .v = 0.0, .p = 1.0, .cs = 1.0};
+
+    const auto [speed_cold, speed_hot] =
+        positive_lagrangian_side_speeds(cold, hot);
+
+    REQUIRE(speed_cold == Approx(0.01));
+    REQUIRE(speed_hot == Approx(1.0));
   }
 }
 

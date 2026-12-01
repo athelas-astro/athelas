@@ -1,8 +1,9 @@
 import os
 import unittest
 
+import h5py  # type: ignore[import]
 import numpy as np
-
+from athelas_tools.athelas import Athelas
 from regression_test import (
   A_RAD,
   C_LIGHT,
@@ -13,7 +14,6 @@ from regression_test import (
   eddington_factor,
   run_athelas,
 )
-from athelas_tools.athelas import Athelas
 
 # Half width of the pulse window, in pulse widths.
 PULSE_WINDOW = 4.0
@@ -25,9 +25,91 @@ BOOST = 2.99792458e7
 # is measured (the domain half width is 10 widths).
 FAR_FIELD = 7.0
 
+# The static and boosted runs have outflow boundaries. There the background
+# pressure does work on the outside, so a third, closed static run (reflecting
+# walls) checks the total energy.
+REFLECTING = [
+  '--bc.fluid.bc_i="reflecting"',
+  '--bc.fluid.bc_o="reflecting"',
+  '--bc.radiation.bc_i="reflecting"',
+  '--bc.radiation.bc_o="reflecting"',
+]
+
+
+def lagrange_basis(nodes, x: float):
+  """Values of the Lagrange basis on nodes at the reference point x."""
+  values = np.ones(len(nodes))
+  for j, node_j in enumerate(nodes):
+    for m, node_m in enumerate(nodes):
+      if m != j:
+        values[j] *= (x - node_m) / (node_j - node_m)
+  return values
+
+
+def node_mass(dataset: Athelas):
+  """Mass of each node, w_q dm/deta, (cell, node).
+
+  The initial state is in pressure balance, so the density and dm/deta vary
+  inside a cell.
+  """
+  with h5py.File(dataset.filename, "r") as f:
+    dm_deta = np.asarray(f["mesh/dm_deta"])[dataset.sl]
+  return dataset.quadrature.weights[np.newaxis, :] * dm_deta
+
+
+def total_energy(dataset: Athelas) -> tuple[float, float]:
+  """Total (gas + radiation) energy and radiation energy of the domain."""
+  mass = node_mass(dataset)
+  gas = dataset.get("specific_total_fluid_energy", average=False)
+  radiation = dataset.get("specific_radiation_energy", average=False)
+  return float(np.sum(mass * (gas + radiation))), float(
+    np.sum(mass * radiation)
+  )
+
+
+def flux_law_error(dataset: Athelas, mask) -> float:
+  """Error of the thick-limit law F_0 = -c dE/dr / (3 kappa_R rho).
+
+  The volume average of the comoving flux over a cell equals
+  -c (E_R - E_L) / (3 kappa_R rho dr), with E_L and E_R the energy density at
+  its faces. The face values are the mean of the two DG traces. This
+  comparison has no truncation error of its own, unlike a finite difference
+  of cell averages.
+  """
+  kappa = float(dataset.params["opacity.kR"])
+  tau = dataset.get("specific_volume", average=False)
+  energy = dataset.get("specific_radiation_energy", average=False) / tau
+  flux = dataset.get("specific_radiation_flux", average=False) / tau
+  velocity = dataset.get("velocity", average=False)
+  reduced_flux = np.clip(np.abs(flux) / (C_LIGHT * energy), 0.0, 1.0)
+  pressure = eddington_factor(reduced_flux) * energy
+  comoving_flux = flux - velocity * (energy + pressure)
+  # The node volume is w_q tau_q dm/deta.
+  volume = node_mass(dataset) * tau
+  cell_flux = np.sum(volume * comoving_flux, axis=1) / np.sum(volume, axis=1)
+  nodes = dataset.quadrature.nodes
+  left = energy @ lagrange_basis(nodes, -0.5)
+  right = energy @ lagrange_basis(nodes, 0.5)
+  face = np.empty(len(energy) + 1)
+  face[1:-1] = 0.5 * (right[:-1] + left[1:])
+  face[0] = left[0]
+  face[-1] = right[-1]
+  density = dataset.dm / dataset.dr
+  target = (
+    -C_LIGHT * (face[1:] - face[:-1]) / (3.0 * kappa * density * dataset.dr)
+  )
+  scale = np.max(np.abs(target[mask]))
+  return float(np.max(np.abs(cell_flux[mask] - target[mask])) / scale)
+
 
 class RadDynamicDiffusionHybridTest(AthelasRegressionTest):
-  """Verify the static and uniformly boosted thick-diffusion limits."""
+  """Verify the static and uniformly boosted thick-diffusion limits.
+
+  A Gaussian radiation pulse diffuses in an optically thick, gas-pressure
+  dominated medium, once at rest and once with a uniform boost. The pulse
+  variance grows by about 0.4 width^2, so the checks measure the diffusion
+  and not only the initial projection.
+  """
 
   def __init__(
     self,
@@ -135,19 +217,22 @@ class RadDynamicDiffusionHybridTest(AthelasRegressionTest):
     ]
     run_athelas(self, runtime_executable, moving_args, ".", "out_moving.dat")
 
+    closed_args = [
+      "-i",
+      os.path.abspath(self.infile),
+      f"--basis.nnodes={self.degree + 1}",
+      *step_args,
+      *REFLECTING,
+      '--output.basename="rad_dynamic_closed"',
+    ]
+    run_athelas(self, runtime_executable, closed_args, ".", "out_closed.dat")
+
     static_initial = Athelas("rad_dynamic_static_rad_diffusion_000000.ath")
     static_final = Athelas("rad_dynamic_static_rad_diffusion_final.ath")
     moving_initial = Athelas("rad_dynamic_moving_rad_diffusion_000000.ath")
     moving_final = Athelas("rad_dynamic_moving_rad_diffusion_final.ath")
 
     floor = float(static_final.params["problem.params.background"])
-    # Full-domain moments, for the conservation checks.
-    static_0, static_1 = self._moments(
-      static_initial, static_final, (floor, floor)
-    )
-    moving_0, moving_1 = self._moments(
-      moving_initial, moving_final, (floor, floor)
-    )
 
     # Linear isobaric entropy-mode diffusivity, K / C_P. The setup is
     # gas-pressure dominated, so it does not launch the radiation-pressure
@@ -212,7 +297,7 @@ class RadDynamicDiffusionHybridTest(AthelasRegressionTest):
     with self.subTest(degree=self.degree, check="analytic variance"):
       self.assertLess(
         abs(static_pulse_change / expected_variance_change - 1.0),
-        0.10,
+        0.03,
         f"static P{self.degree} diffusion rate does not match the analytic rate",
       )
     with self.subTest(degree=self.degree, check="boosted variance"):
@@ -250,42 +335,37 @@ class RadDynamicDiffusionHybridTest(AthelasRegressionTest):
       )
 
     # Verify the equilibrium-diffusion constitutive law in the moving run:
-    # F - v(E + P) = -c grad(E) / (3 kappa_R rho).
-    flux = moving_final.get("specific_radiation_flux") / moving_final.get(
-      "specific_volume"
+    # F - v (E + P) = -c grad(E) / (3 kappa_R rho), with the cell-average
+    # form (see flux_law_error).
+    flux_error = flux_law_error(moving_final, pulse_mask)
+
+    # In the closed run, the radiation energy that the pulse gives to the gas
+    # must reappear as gas energy. Measure the change of the total energy
+    # against the exchanged energy.
+    total_0, radiation_0 = total_energy(
+      Athelas("rad_dynamic_closed_rad_diffusion_000000.ath")
     )
-    material_velocity = moving_final.get("velocity")
-    reduced_flux = np.clip(np.abs(flux) / (C_LIGHT * energy_moving), 0.0, 1.0)
-    chi = eddington_factor(reduced_flux)
-    pressure = chi * energy_moving
-    comoving_flux = flux - material_velocity * (energy_moving + pressure)
-    target_flux = (
-      -C_LIGHT
-      * np.gradient(energy_moving, moving_final.r)
-      / (3.0 * kappa * moving_final.get("density"))
+    total_1, radiation_1 = total_energy(
+      Athelas("rad_dynamic_closed_rad_diffusion_final.ath")
     )
-    flux_scale = np.max(np.abs(target_flux[pulse_mask]))
-    flux_error = (
-      np.max(np.abs(comoving_flux[pulse_mask] - target_flux[pulse_mask]))
-      / flux_scale
-    )
-    static_drift = static_1[0] / static_0[0] - 1.0
-    moving_drift = moving_1[0] / moving_0[0] - 1.0
+    exchange = abs(radiation_1 - radiation_0)
+    energy_error = abs(total_1 - total_0) / exchange
     print(
-      f"P{self.degree}: flux law error = {flux_error:.3e}, energy drift "
-      f"static = {static_drift:.3e}, moving = {moving_drift:.3e}"
+      f"P{self.degree}: flux law error = {flux_error:.3e}, total energy "
+      f"change / exchange = {energy_error:.3e}"
     )
     with self.subTest(degree=self.degree, check="flux law"):
       self.assertLess(
         flux_error,
-        0.01,
+        2.0e-3,
         "the moving radiation flux does not satisfy the thick-limit law",
       )
-
-    with self.subTest(degree=self.degree, check="static conservation"):
-      self.assertLess(abs(static_drift), 5.0e-4)
-    with self.subTest(degree=self.degree, check="moving conservation"):
-      self.assertLess(abs(moving_drift), 5.0e-4)
+    with self.subTest(degree=self.degree, check="total energy"):
+      self.assertLess(
+        energy_error,
+        1.0e-8,
+        "the closed run does not conserve total energy",
+      )
 
 
 # P0 is not tested. On a Lagrangian mesh the equilibrium branch dissipates at

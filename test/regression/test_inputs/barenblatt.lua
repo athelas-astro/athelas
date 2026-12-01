@@ -90,9 +90,14 @@ config.limiter = {
 config.radiation = {
   discretization = "implicit",
   model = "m1_sipg",
+  sipg = {
+    penalty = 1.0,
+    thick_exponent = 2,
+    flux_limiter = true,
+  },
   timestep = {
-    max_fractional_change_e = 0.2,
-    max_change_f = 0.2,
+    max_fractional_change_e = 0.05,
+    max_change_f = 0.05,
     -- Measure energy changes against 1e-4 of the central energy, so that
     -- the cold background ahead of the front does not limit dt.
     energy_change_scale = 1.0e-4 * a * T_center ^ 4 / rho,

@@ -44,8 +44,10 @@ TEST_CASE("Closed-form M1 eigenvalues match the general formula and limits",
     REQUIRE(rad_eigenvalue_with_derivative(-1.0, +1).value == -c_cgs);
     REQUIRE(rad_eigenvalue_with_derivative(-1.0, -1).value == -c_cgs);
 
-    // Past the clamp the closure is constant.
+    // Outside the cone the continued closure (chi = 2 f - 1) has both
+    // eigenvalues equal to c.
     REQUIRE(rad_eigenvalue_with_derivative(1.3, +1).value == c_cgs);
+    REQUIRE(rad_eigenvalue_with_derivative(1.3, -1).value == c_cgs);
     REQUIRE(rad_eigenvalue_with_derivative(1.3, +1).d_value_d_reduced_flux ==
             0.0);
   }
@@ -218,10 +220,10 @@ TEST_CASE("Radiation LLF flux Jacobian matches finite differences",
     }
   }
 
-  SECTION("clamped closure past |f| = 1") {
-    // Newton may carry a face trace outside the M1 cone. There flux_factor
-    // clamps f to 1, so P = E: dP/dE = 1 and dP/dF = 0. The analytic Jacobian
-    // must differentiate that clamped closure, not chi'(1) = 2.
+  SECTION("continued closure past |f| = 1") {
+    // Newton may carry a face trace outside the M1 cone. There the closure
+    // continues on its tangent, P = 2 |F| / c - E: dP/dE = -1 and
+    // dP/dF = 2 sgn(F) / c. The analytic Jacobian must match it.
     using athelas::radiation::numerical_flux_llf_rad;
     using athelas::radiation::numerical_flux_llf_rad_jacobian;
     using athelas::radiation::RadState;
@@ -254,6 +256,52 @@ TEST_CASE("Radiation LLF flux Jacobian matches finite differences",
                   1.0e-6 * (variable == 0 ? scale : scale / c));
         }
       }
+    }
+  }
+}
+
+TEST_CASE("The M1 closure is continuous to first order across the cone",
+          "[radiation][closure]") {
+  using athelas::radiation::closure_chi_prime;
+  using athelas::radiation::compute_closure;
+  constexpr double c = athelas::constants::c_cgs;
+  constexpr double energy = 3.0;
+  const auto pressure = [&](const double f) {
+    return compute_closure(energy, f * c * energy);
+  };
+  const auto d_pressure_dE = [&](const double f) {
+    const double h = 1.0e-7 * energy;
+    const double flux = f * c * energy;
+    return (compute_closure(energy + h, flux) -
+            compute_closure(energy - h, flux)) /
+           (2.0 * h);
+  };
+  const auto d_pressure_dF = [&](const double f) {
+    const double h = 1.0e-7 * c * energy;
+    const double flux = f * c * energy;
+    return (compute_closure(energy, flux + h) -
+            compute_closure(energy, flux - h)) /
+           (2.0 * h);
+  };
+
+  SECTION("on the cone and on the tangent past it") {
+    REQUIRE(soft_equal(pressure(1.0), energy, 1.0e-14));
+    for (const double f : {1.01, 1.2, 1.6}) {
+      CAPTURE(f);
+      REQUIRE(soft_equal(pressure(f), (2.0 * f - 1.0) * energy, 1.0e-14));
+      REQUIRE(soft_equal(closure_chi_prime(energy, f * c * energy), 2.0,
+                         1.0e-14));
+      REQUIRE(soft_equal(pressure(-f), pressure(f), 1.0e-14));
+    }
+  }
+
+  SECTION("the derivatives match on both sides of the cone") {
+    // dP/dE -> chi(1) - chi'(1) = -1 and dP/dF -> chi'(1) / c = 2 / c from
+    // inside, and the same values outside.
+    for (const double f : {1.0 - 1.0e-6, 1.0 + 1.0e-6}) {
+      CAPTURE(f);
+      REQUIRE(std::abs(d_pressure_dE(f) + 1.0) < 1.0e-4);
+      REQUIRE(std::abs(d_pressure_dF(f) * c - 2.0) < 1.0e-4);
     }
   }
 }

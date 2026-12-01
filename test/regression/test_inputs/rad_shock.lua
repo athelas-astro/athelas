@@ -6,11 +6,12 @@ config.problem = {
 
   params = {
     vL = 5.19e+07,
-    vR = 1.73e+07,
+    vR = 1.7294118231e+07,
     rhoL = 5.69,
-    rhoR = 17.1,
+    rhoR = 1.7075805545e+01,
     T_L = 2.18e+06,
-    T_R = 7.98e+06,
+    T_R = 7.9735871443e+06,
+    x_d = 0.013,
   },
 }
 
@@ -72,6 +73,11 @@ config.limiter = {
 config.radiation = {
   discretization = "implicit",
   model = "m1_sipg",
+  sipg = {
+    penalty = 1.0,
+    thick_exponent = 2,
+    flux_limiter = true,
+  },
   timestep = {
     max_fractional_change_e = 0.05,
     max_change_f = 0.05,

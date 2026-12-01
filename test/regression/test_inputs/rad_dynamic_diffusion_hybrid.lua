@@ -17,7 +17,7 @@ config.problem = {
 
 config.mesh = {
   geometry = "planar",
-  nx = 256,
+  nx = 64,
   xl = -2.0e10,
   xr = 2.0e10,
   type = "uniform",
@@ -33,7 +33,8 @@ config.physics = {
 }
 
 config.time = {
-  t_end = 1500.0,
+  t_end = 1125.0,
+  --t_end = 1500.0,
   nlim = -1,
   integrator = "IMEX_ARS222",
 }
@@ -70,6 +71,11 @@ config.limiter = {
 config.radiation = {
   discretization = "implicit",
   model = "m1_sipg",
+  sipg = {
+    penalty = 1.0,
+    thick_exponent = 2,
+    flux_limiter = true,
+  },
   llf_damping_coefficient = 0.0,
   timestep = {
     max_fractional_change_e = 0.2,
@@ -77,6 +83,10 @@ config.radiation = {
     energy_change_scale = 1.0e-12,
   },
   newton = {
+    outer = {
+      max_iter = 10,
+      rtol = 1.0e-8,
+    },
     inner = {
       max_iter = 10,
       rtol = 1.0e-10,
@@ -89,10 +99,13 @@ config.eos = {
   gamma = 5.0 / 3.0,
 }
 
+-- The pulse diffuses by a large fraction of its width before t_end: the
+-- variance grows by about 0.4 width^2. Every cell stays optically thick:
+-- kappa rho dx is about 125 at nx = 64.
 config.opacity = {
   type = "constant",
-  kP = 2.5e-6,
-  kR = 2.5e-6,
+  kP = 2.5e-8,
+  kR = 2.5e-8,
 }
 
 return config

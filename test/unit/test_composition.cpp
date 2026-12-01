@@ -117,9 +117,10 @@ TEST_CASE("More mean ionization has the expected iron charge",
       athelas::atom::more_mean_ionization(temperature, density, 26, 1.0 / 56.0);
 
   // The fit coefficients have about six significant digits. A relative
-  // tolerance of 1e-6 still detects a wrong fit. It also accepts small changes
-  // to k_B or to the eV conversion.
-  REQUIRE(state.mean_charge == Catch::Approx(1.42947087961).epsilon(1.0e-6));
+  // tolerance of 1e-6 still detects a wrong fit. The fit takes the
+  // temperature in eV, so the reference value depends on k_B and on the eV
+  // conversion (exact SI value).
+  REQUIRE(state.mean_charge == Catch::Approx(1.42939593299).epsilon(1.0e-6));
   REQUIRE(state.lower_state == 1);
   REQUIRE(state.upper_fraction ==
           Catch::Approx(state.mean_charge - 1.0).epsilon(1.0e-14));
