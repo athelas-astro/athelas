@@ -48,11 +48,6 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - —
      - No
      - Outer fluid boundary condition. Options: 'reflecting', 'outflow', 'surface', 'periodic'.
-   * - ``surface_ghost_extrapolate``
-     - bool
-     - ``false``
-     - No
-     - At a surface boundary, fill the fluid ghost cell by extrapolating the interior gradient (tau, v, internal energy). Default: false.
    * - ``surface_pressure_i``
      - number
      - —
@@ -410,7 +405,17 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - string
      - —
      - No
-     - Nickel heating model. Options. 'jeffery' and 'full_trapping'.
+     - Nickel heating model. Options: 'full_trapping' (all decay energy deposited locally) or 'gray_escape' (positrons deposited locally; gamma rays deposited locally with fraction 1 - P_esc from an absorption-only gray opacity).
+   * - ``n_angles``
+     - int
+     - —
+     - No
+     - Number of directions in the gray_escape escape probability: the midpoints of equal bins in theta on [0, pi]. Must be > 0.
+   * - ``n_shells``
+     - int
+     - —
+     - No
+     - Number of radial shells in the gray_escape optical depth. Consecutive elements merge into shells with the volume-weighted kappa_gamma rho. The cost per ray is proportional to n_shells. Default: mesh.nx (one shell per element). Must be in [1, mesh.nx].
    * - ``operator_split``
      - bool
      - ``false``
@@ -1033,21 +1038,6 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - ``m1``
      - No
      - Radiation transport model. 'm1' uses the pure M1 operator. 'm1_sipg' (the hybrid M1-SIPG model) requires radiation.discretization = 'implicit'; it fades the M1 nonequilibrium energy flux by the thick weight theta and supplies the diffusion limit with a complete SIPG operator.
-   * - ``sipg_penalty``
-     - double
-     - ``1.0``
-     - No
-     - Penalty constant C_pen in the SIPG interior penalty. Must be > 0.
-   * - ``sipg_thick_exponent``
-     - int
-     - ``2``
-     - No
-     - Exponent m in the SIPG thick weight theta = tau^m / (1 + tau^m). Must be >= 2.
-   * - ``thick_flux_limiter``
-     - bool
-     - ``true``
-     - No
-     - Thick-limit flux limiter for radiation.model = 'm1_sipg'.
 
 
 ``newton``
@@ -1170,6 +1160,35 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - ``0.005``
      - No
      - Tolerance for the largest scaled full residual.
+
+
+``sipg``
+~~~~~~~~
+
+.. list-table::
+   :widths: 10 8 12 20 50
+   :header-rows: 1
+
+   * - Key
+     - Type
+     - Default
+     - Required
+     - Description
+   * - ``flux_limiter``
+     - bool
+     - —
+     - No
+     - Thick-limit flux limiter: adds the opacity theta \|dE/dr\| / (3 rho E) to kappa_R in the radiation-matter source, so the diffusive flux does not exceed free streaming across an unresolved front. The usual value is true.
+   * - ``penalty``
+     - double
+     - —
+     - No
+     - Penalty constant C_pen in the SIPG interior penalty. Must be > 0. The value 1 gives the exact two-point diffusion stencil at nnodes = 1.
+   * - ``thick_exponent``
+     - int
+     - —
+     - No
+     - Exponent m in the SIPG thick weight theta = tau^m / (1 + tau^m). Must be >= 2. The usual value is 2.
 
 
 ``timestep``

@@ -53,15 +53,49 @@ quantities, including:
 * ``Total Internal Energy [erg]``
 * ``Total Kinetic Energy [erg]``
 * ``Total Momentum [g cm / s]``
-* ``Fluid Boundary Energy Rate [erg / s]``
+* ``Fluid Boundary Energy Rate [erg / s]`` -- the work done by the boundary
+  pressure on the domain, from the fluid flux at the boundary faces. A
+  positive value is energy into the domain.
 * ``Inner Boundary Radius [cm]`` and ``Outer Boundary Radius [cm]`` -- the
   positions of the inner face of the first interior cell and the outer face of
   the last interior cell. The mesh is Lagrangian, so these follow the
   material at the domain edges.
 
-Additional columns are registered when their physics packages are enabled. For
-example, radiation runs add radiation energy and radiation momentum columns.
-Nickel heating runs add total isotope masses.
+Additional columns are registered when their physics packages are enabled.
+Nickel heating runs add total isotope masses. Radiation runs add:
+
+* ``Total Radiation Energy [erg]`` and ``Total Radiation Momentum [g cm / s]``
+* ``Radiation Boundary Energy Rate [erg / s]`` -- the radiation energy that
+  enters the domain through its boundary faces per unit time, from the
+  energy component of the radiation flux at the faces,
+  :math:`4 \pi r_f^2 (F - v^* E)`. Here :math:`v^*` is the face velocity. A
+  positive value is energy into the domain, as for the fluid rate.
+
+The boundary faces of the Lagrangian mesh move with the material. The
+radiation boundary rate is therefore not the luminosity
+:math:`4 \pi r^2 F` through a sphere at rest. Where the radiation streams
+freely out of the outer face (:math:`E = F / c`), the rate is
+:math:`-4 \pi r^2 F (1 - v^* / c)`.
+
+The two boundary rates close the energy budget. Without other sources,
+
+.. math::
+
+   {d \over dt} \, (\text{Total Energy}) =
+   \text{Fluid Boundary Energy Rate} +
+   \text{Radiation Boundary Energy Rate}.
+
+Radioactive heating and the engine add to the right side.
+
+.. note::
+
+   The history value is the flux of the state at output time. The solver
+   applies the flux of its stage states, before the slope limiter. Where the
+   limiter changes a boundary cell, the two values differ, most where the
+   radiation at the boundary is far from free streaming. At an ``interior``
+   radiation boundary with the ``m1_sipg`` model, the solver also fades the
+   comoving flux in optically thick cells, and the history value is exact
+   only where the adjacent cell is optically thin.
 
 Gravity runs add, among others:
 

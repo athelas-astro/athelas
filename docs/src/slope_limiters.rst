@@ -40,6 +40,16 @@ solve, Athelas applies no slope limiter before the solve, and all enabled
 limiters after it. A limiter before the solve would change the gas internal
 energy immediately before the stiff material-source solve.
 
+Boundary elements
+-----------------
+
+A limiter compares an element with its neighbor elements. An element at a
+boundary has a neighbor element on one side only.
+The limiters are one-sided at every boundary. Each limiter forms
+the slopes from an element to its two neighbors, and at a boundary element
+the slope toward the boundary takes the value of the slope toward the
+interior neighbor.
+
 Fluid limiter variables
 -----------------------
 

@@ -156,7 +156,12 @@ The history quantity is:
    not a luminosity, so the input parser rejects the diagnostic.
 
 The value is useful only when the outer radiation boundary lets radiation
-leave the grid, for example ``free_streaming``. With a ``reflecting`` outer
+leave the grid, for example ``free_streaming``. The value is the
+luminosity through a sphere at rest at the outer cell, which a distant
+observer receives (use it with the observer time, see
+``History.observer_time``). The outer face moves, so the grid loses energy at
+a different rate. Use ``Radiation Boundary Energy Rate [erg / s]`` (see
+:doc:`history`) for the energy budget. With a ``reflecting`` outer
 boundary, the value does not show a luminosity that leaves the grid.
 
 Frame and observer time

@@ -201,7 +201,7 @@ quadrature-weighted harmonic mean of :math:`\kappa_R\rho` over the nodes:
 
    \theta_i = \frac{\tau_h^m}{1 + \tau_h^m}, \qquad m \ge 2
 
-(``radiation.sipg_thick_exponent``, default 2). The weight goes to 0 in
+(``radiation.sipg.thick_exponent``, usually 2). The weight goes to 0 in
 transparent elements and to 1 in opaque elements. The exponent
 :math:`m \ge 2` makes :math:`D_\theta` go to zero as :math:`\sigma \to 0`,
 because :math:`\theta \sim \tau_h^m` and :math:`D \sim 1/\sigma`. The face
@@ -317,7 +317,7 @@ length thus controls the average. The penalty is
    \frac{2\,D_{\theta,L}\,D_{\theta,R}}{h_L D_{\theta,R} + h_R D_{\theta,L}},
 
 the series conductance of the two half elements, scaled by
-:math:`C_\mathrm{pen}` (``radiation.sipg_penalty``, default 1) and the usual
+:math:`C_\mathrm{pen}` (``radiation.sipg.penalty``, usually 1) and the usual
 :math:`(k+1)^2`. At :math:`k \ge 1` the penalty controls only the jumps.
 
 The coefficients depend only on the density and the frozen Rosseland mean.
@@ -351,7 +351,7 @@ Thick flux limiter
 
 The M1-SIPG model recovers Fick's law in the stiff limit. Across an
 unresolved front, Fick's law exceeds free streaming. The limiter
-(``radiation.thick_flux_limiter``, default on, ``m1_sipg`` only) adds the
+(``radiation.sipg.flux_limiter``, usually on, ``m1_sipg`` only) adds the
 opacity :math:`\theta\,|\partial_r E_r|/(3\rho E_r)` to :math:`\kappa_R` in
 the radiation-matter source. At :math:`\theta = 1` this gives the Wilson form
 

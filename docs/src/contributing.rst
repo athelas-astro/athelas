@@ -261,12 +261,21 @@ itself, and CI runs the whole suite, so a new module needs no CI change.
 Each run uses ``OMP_NUM_THREADS`` from the environment, or one thread if it is
 not set. All runs of one test use the same thread count.
 
+``--jobs N`` (``-j N``) runs ``N`` test modules at the same time, each in its
+own process. It requires ``-e``. The slowest modules start first, and the
+output of a module is printed when it finishes. Set ``OMP_NUM_THREADS`` so that
+``N`` times the thread count does not exceed the number of cores:
+
+.. code-block:: bash
+
+   OMP_NUM_THREADS=1 python run_regression_tests.py -e ../../build/athelas -j 4
+
 There are two kinds of regression test.
 
 *Gold-file tests* compare a run with saved output in ``goldfiles/``
 (``test_sod``, ``test_sedov``, ``test_noh``, ``test_ejecta_csm``,
-``test_nickel``, ``test_one_zone_ionization``, ``test_marshak``,
-``test_radshock``). An entry passes when
+``test_nickel``, ``test_one_zone_ionization``, ``test_radshock``,
+``test_radshock_m1``). An entry passes when
 
 .. math::
 
@@ -285,7 +294,7 @@ To regenerate gold files after an intended change of behavior, add
 
 .. code-block:: bash
 
-   python run_regression_tests.py -t test_marshak -u -e ../../build/athelas
+   python run_regression_tests.py -t test_sod -u -e ../../build/athelas
 
 To add a gold-file test:
 

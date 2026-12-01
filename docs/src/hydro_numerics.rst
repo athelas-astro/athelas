@@ -323,6 +323,68 @@ velocity at the faces (:doc:`radiation_numerics`).
 
 .. _2021: https://doi.org/10.1016/j.compfluid.2021.105056
 
+.. _hydro-timestep:
+
+The time step
+-------------
+
+The time step must keep the cell average of each element admissible
+and ensure stability of the explicit solution.
+The hydrodynamics time step is
+
+.. math::
+   :label: hydro_dt
+
+   \Delta t = \frac{\mathrm{CFL}}{2k + 1}\,
+   \min_i \frac{\Delta r_i}{S_i},
+
+with :math:`k` the polynomial degree, :math:`\Delta r_i` the width of
+element :math:`i`, and :math:`S_i` its signal speed. The factor
+:math:`1/(2k+1)` is the stability limit of the DG method.
+
+The signal speed is the largest of three speeds:
+
+* the sound speed :math:`c_s` at the nodes and at the two faces of
+  the element;
+* at each face, the Eulerian wave speed :math:`\tau z` on the side of
+  element :math:`i`, with the impedance :math:`z` of Equation
+  :eq:`impedance` from the trace of element :math:`i`.
+
+With Equation :eq:`impedance`,
+
+.. math::
+
+   \tau z = \max\left(c_s,\; \sqrt{\tau\,[P]_+},\; -[u]\right).
+
+Each term bounds one failure of the update:
+
+* **Acoustic,** :math:`c_s`. A sound wave does not cross the element in
+  one step. In smooth flow this term sets the step.
+* **Compression,** :math:`-[u]`. The specific volume changes by the
+  velocity difference of the faces,
+  :math:`\Delta\tau = \Delta t\,(u^*_{i+1/2} - u^*_{i-1/2})/\Delta m_i`.
+  If the faces approach at :math:`|[u]|`, the bound
+  :math:`\Delta t < \Delta r / |[u]|` keeps the faces from crossing in one
+  step.
+* **Pressure,** :math:`\sqrt{\tau\,[P]_+}`. A pressure jump accelerates the
+  element. The bound keeps the face displacement from this acceleration
+  smaller than :math:`\Delta r` in one step. The term is non-zero only on
+  the side with the lower pressure.
+
+At a strong shock into cold gas, :math:`c_s` of the cold side is small,
+but :math:`|[u]|` and :math:`[P]` are large. The acoustic term alone then
+gives a step that can invert the cold element.
+
+With radiation, the sound speed includes the trapped radiation,
+
+.. math::
+
+   c_{\mathrm{eff}}^2 = c_s^2 + \frac{4}{9}\,e_r,
+
+with :math:`e_r` the specific radiation energy, at the nodes and faces.
+Above we have assumed fully trapped radiation with an adiabatic indec for
+radiation of 4/3.
+
 .. _hydro-gcl:
 
 Mesh motion and the geometric conservation law
