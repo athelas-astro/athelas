@@ -1,0 +1,727 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Bound-Enforcing Limiters &#8212; Athelas v0.10.0 documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/sphinx-book-theme.css?v=4418a689" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=a0fb6060" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=90905a2f556bf617f1a9"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9" />
+
+    <script src="../_static/documentation_options.js?v=63349871"></script>
+    <script src="../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=f281be69"></script>
+    <script src="../_static/scripts/sphinx-book-theme.js?v=fab101a9"></script>
+    <script async="async" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'src/bound_enforcing_limiters';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="canonical" href="https://athelas-astro.github.io/athelas/src/bound_enforcing_limiters.html" />
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Problem Setup" href="problem_setup.html" />
+    <link rel="prev" title="Slope Limiters" href="slope_limiters.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">Athelas v0.10.0 documentation</p>
+  
+</a></div>
+        <div class="sidebar-primary-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        <div class="sidebar-primary-item"><nav class="bd-links bd-docs-nav" aria-label="Main">
+    <div class="bd-toc-item navbar-nav active">
+        <ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="introduction.html">Introduction</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="getting_started.html">Getting Started</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="building.html">Building</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html">Configuration</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="physics.html">Physics</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="hydro.html">Lagrangian Hydrodynamics Equations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="radiation.html">Radiation Transport</a></li>
+<li class="toctree-l2"><a class="reference internal" href="gravity.html">Gravity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="saha.html">Saha Ionization Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="engines.html">Engines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mixing.html">Mixing</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="numerical_methods.html">Numerical Methods</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="hydro_numerics.html">Discontinuous Galerkin Lagrangian Hydrodynamics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="radiation_numerics.html">Radiation Discretization</a></li>
+<li class="toctree-l2"><a class="reference internal" href="nonlinear_solver.html">Nonlinear Solver</a></li>
+<li class="toctree-l2 current active has-children"><a class="reference internal" href="limiters.html">Limiters</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="slope_limiters.html">Slope Limiters</a></li>
+<li class="toctree-l3 current active"><a class="current reference internal" href="#">Bound-Enforcing Limiters</a></li>
+</ul>
+</details></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="problem_setup.html">Problem Setup</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="progenitor.html">Progenitor Problem Generator</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="output.html">Output</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="history.html">History Output</a></li>
+<li class="toctree-l2"><a class="reference internal" href="diagnostics.html">Diagnostics</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="developer_guide.html">Developer Guide</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="contributing.html">Contributing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="sphinx-doc.html">How to Use Sphinx for Writing Docs</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="reference.html">Reference</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="schema_reference.html">Input Deck Reference</a></li>
+</ul>
+</details></li>
+</ul>
+
+    </div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+
+<div class="sbt-scroll-pixel-helper"></div>
+
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item"><button class="sidebar-toggle primary-toggle btn btn-sm" title="Toggle primary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <span class="fa-solid fa-bars"></span>
+</button></div>
+      
+    </div>
+  
+  
+    <div class="header-article-items__end">
+      
+        <div class="header-article-item">
+
+<div class="article-header-buttons">
+
+
+
+
+
+<div class="dropdown dropdown-download-buttons">
+  <button class="btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Download this page">
+    <i class="fas fa-download"></i>
+  </button>
+  <ul class="dropdown-menu">
+      
+      
+      
+      <li><a href="../_sources/src/bound_enforcing_limiters.rst" target="_blank"
+   class="btn btn-sm btn-download-source-button dropdown-item"
+   title="Download source file"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-file"></i>
+  </span>
+<span class="btn__text-container">.rst</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li>
+<button onclick="window.print()"
+  class="btn btn-sm btn-download-pdf-button dropdown-item"
+  title="Print to PDF"
+  data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-file-pdf"></i>
+  </span>
+<span class="btn__text-container">.pdf</span>
+</button>
+</li>
+      
+  </ul>
+</div>
+
+
+
+
+<button onclick="toggleFullScreen()"
+  class="btn btn-sm btn-fullscreen-button pst-navbar-icon"
+  title="Fullscreen mode"
+  data-bs-placement="bottom" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-expand"></i>
+  </span>
+
+</button>
+
+
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div>
+
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+<button class="sidebar-toggle secondary-toggle btn btn-sm pst-navbar-icon" title="Toggle secondary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <span class="fa-solid fa-list"></span>
+</button>
+</div></div>
+      
+    </div>
+  
+</div>
+</div>
+              
+              
+
+<div id="jb-print-docs-body" class="onlyprint">
+    <h1>Bound-Enforcing Limiters</h1>
+    <!-- Table of contents -->
+    <div id="print-main-content">
+        <div id="jb-print-toc">
+            
+            <div>
+                <h2> Contents </h2>
+            </div>
+            <nav aria-label="Page">
+                <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#overview">Overview</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#which-average">Which average</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#where-constraints-are-evaluated">Where constraints are evaluated</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#fluid-limiters">Fluid limiters</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#internal-energy-at-the-faces">Internal energy at the faces</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#radiation-limiters">Radiation limiters</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#the-causality-limiter">The causality limiter</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#configuration">Configuration</a></li>
+</ul>
+            </nav>
+        </div>
+    </div>
+</div>
+
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="bound-enforcing-limiters">
+<h1>Bound-Enforcing Limiters<a class="headerlink" href="#bound-enforcing-limiters" title="Link to this heading">#</a></h1>
+<section id="overview">
+<h2>Overview<a class="headerlink" href="#overview" title="Link to this heading">#</a></h2>
+<p>A discontinuous Galerkin polynomial can be perfectly well behaved in the mean
+and still take unphysical values somewhere inside its cell. A realizable cell
+average does not imply positive density at every node, and a realizable
+average radiation state does not imply a realizable one at every evaluation
+point.</p>
+<p>Bound-enforcing limiters remove that possibility. Each physics package
+declares a set of realizability constraints, an admissible set
+<span class="math notranslate nohighlight">\(\mathcal{G}\)</span> of states that are physically meaningful, and the limiter’s
+job is to guarantee that the cell polynomial lies in <span class="math notranslate nohighlight">\(\mathcal{G}\)</span> at
+every evaluation point, not merely on average. The sets
+<span class="math notranslate nohighlight">\(\mathcal{G}\)</span> defined below are all convex, which is what makes a single
+rescaling parameter per cell sufficient.</p>
+<p>Following Zhang and Shu, each limiter rescales a cell’s polynomial toward its
+own cell average,</p>
+<div class="math notranslate nohighlight" id="equation-src-bound-enforcing-limiters-0">
+<span class="eqno">(1)<a class="headerlink" href="#equation-src-bound-enforcing-limiters-0" title="Link to this equation">#</a></span>\[U_{\rm new}(x) = \bar U + \theta \left( U(x) - \bar U \right),
+\qquad \theta \in [0, 1],\]</div>
+<p>with a single <span class="math notranslate nohighlight">\(\theta\)</span> per cell chosen so that every evaluation point
+lies in <span class="math notranslate nohighlight">\(\mathcal{G}\)</span>. Convexity is what makes this work: if
+<span class="math notranslate nohighlight">\(\bar U \in \mathcal{G}\)</span>, then every point on the segment between
+<span class="math notranslate nohighlight">\(\bar U\)</span> and an admissible rescaling of <span class="math notranslate nohighlight">\(U(x)\)</span> is in
+<span class="math notranslate nohighlight">\(\mathcal{G}\)</span> too. It also means the limiter can do nothing when
+<span class="math notranslate nohighlight">\(\bar U \notin \mathcal{G}\)</span> – rescaling only reaches states between the
+polynomial and its average, so if the average is inadmissible, so is
+everything reachable.</p>
+<p>The essential property is that <span class="math notranslate nohighlight">\(\theta = 1\)</span> leaves the polynomial alone
+and <span class="math notranslate nohighlight">\(\theta = 0\)</span> collapses it to its average, and the cell average is
+unchanged either way. The limiter therefore alters the representation inside
+a cell without altering the conserved state.</p>
+</section>
+<section id="which-average">
+<h2>Which average<a class="headerlink" href="#which-average" title="Link to this heading">#</a></h2>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>The average must be the <strong>mass-weighted</strong> one,</p>
+<div class="math notranslate nohighlight" id="equation-src-bound-enforcing-limiters-1">
+<span class="eqno">(2)<a class="headerlink" href="#equation-src-bound-enforcing-limiters-1" title="Link to this equation">#</a></span>\[\bar U_i = \frac{\sum_q w_q\,(\partial m/\partial\eta)_{i,q}\,U_{i,q}}
+                {\sum_q w_q\,(\partial m/\partial\eta)_{i,q}} ,\]</div>
+<p>because that is the quantity the DG mass matrix conserves. Rescaling toward
+a volume-weighted average instead preserves the wrong invariant, and the
+limiter silently becomes non-conservative.</p>
+</div>
+</section>
+<section id="where-constraints-are-evaluated">
+<h2>Where constraints are evaluated<a class="headerlink" href="#where-constraints-are-evaluated" title="Link to this heading">#</a></h2>
+<p>The fluid limiters evaluate their constraints at every collocation node
+and at both faces. Checking nodes alone is not sufficient: the
+reconstruction can undershoot at a face while every node is admissible.</p>
+<p>The radiation limiters instead bound the cell’s Bernstein control
+coefficients. Writing the cell polynomial of degree <span class="math notranslate nohighlight">\(k\)</span> as</p>
+<div class="math notranslate nohighlight" id="equation-src-bound-enforcing-limiters-2">
+<span class="eqno">(3)<a class="headerlink" href="#equation-src-bound-enforcing-limiters-2" title="Link to this equation">#</a></span>\[p(\eta) = \sum_{j=0}^{k} c_j\,B^k_j(s), \qquad s = \eta + \tfrac12,
+\qquad B^k_j(s) = \binom{k}{j}s^j(1-s)^{k-j},\]</div>
+<p>the basis is non-negative and sums to one, so <span class="math notranslate nohighlight">\(p\)</span> lies in the convex
+hull of the <span class="math notranslate nohighlight">\(c_j\)</span>. A bound satisfied by every control coefficient is
+therefore satisfied by the polynomial <strong>everywhere in the cell</strong>, not only at
+the sampled points.</p>
+<p>At <span class="math notranslate nohighlight">\(k = 1\)</span> the control coefficients <em>are</em> the two face traces, so this
+is identical to the sampled test. At <span class="math notranslate nohighlight">\(k \ge 2\)</span> it is strictly stronger:
+a quadratic can be positive at both faces and at all three Gauss-Legendre
+nodes and still dip negative between them. It is also the criterion the
+implicit solver’s control-point Newton coordinates require, so a limited
+state is guaranteed representable there.</p>
+<p>The rescaling itself is unchanged. A constant polynomial has all control
+coefficients equal to that constant, so</p>
+<div class="math notranslate nohighlight" id="equation-src-bound-enforcing-limiters-3">
+<span class="eqno">(4)<a class="headerlink" href="#equation-src-bound-enforcing-limiters-3" title="Link to this equation">#</a></span>\[c_j(\theta) = \bar U + \theta\,(c_j - \bar U)\]</div>
+<p>corresponds exactly to <span class="math notranslate nohighlight">\(p_\theta = \bar U + \theta\,(p - \bar U)\)</span>:
+only the sampled set changes, not the family of candidate states, the
+analytic <span class="math notranslate nohighlight">\(\theta\)</span>, or the conserved cell average.</p>
+</section>
+<section id="fluid-limiters">
+<h2>Fluid limiters<a class="headerlink" href="#fluid-limiters" title="Link to this heading">#</a></h2>
+<p>The fluid admissible set is</p>
+<div class="math notranslate nohighlight" id="equation-src-bound-enforcing-limiters-4">
+<span class="eqno">(5)<a class="headerlink" href="#equation-src-bound-enforcing-limiters-4" title="Link to this equation">#</a></span>\[\mathcal{G}_{\rm fluid} = \left\{\,(\tau, e) \;:\;
+  \tau &gt; 0 \;\; \text{and} \;\; e \ge e_{\min}(\rho) \,\right\},\]</div>
+<p>where <span class="math notranslate nohighlight">\(\tau = 1/\rho\)</span> is the specific volume and <span class="math notranslate nohighlight">\(e\)</span> the specific
+internal energy. Positive <span class="math notranslate nohighlight">\(\tau\)</span> keeps the density finite and positive.
+The EOS supplies <span class="math notranslate nohighlight">\(e_{\min}\)</span>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">apply_bound_enforcing_limiter</span></code> enforces these in order, specific volume
+first, because the energy floor depends on the density.</p>
+<section id="internal-energy-at-the-faces">
+<h3>Internal energy at the faces<a class="headerlink" href="#internal-energy-at-the-faces" title="Link to this heading">#</a></h3>
+<p>The internal energy at a face is the one the equation of state uses there:
+the extrapolation of the nodal internal energy,
+<span class="math notranslate nohighlight">\(e_f = \sum_p \ell_p(\pm\tfrac12)\,(E_p - \tfrac12 u_p^2)\)</span>
+(<a class="reference internal" href="hydro_numerics.html"><span class="doc">Discontinuous Galerkin Lagrangian Hydrodynamics</span></a>). Under the rescaling, the internal energy at a point
+<span class="math notranslate nohighlight">\(x\)</span> is exactly quadratic in <span class="math notranslate nohighlight">\(\theta\)</span>:</p>
+<div class="math notranslate nohighlight" id="equation-src-bound-enforcing-limiters-5">
+<span class="eqno">(6)<a class="headerlink" href="#equation-src-bound-enforcing-limiters-5" title="Link to this equation">#</a></span>\[e_x(\theta) = \bar e
++ \theta \sum_p \ell_p(x)\left(\Delta E_p - \bar u\,\Delta u_p\right)
+- \frac{\theta^2}{2} \sum_p \ell_p(x)\,\Delta u_p^2,\]</div>
+<p>with <span class="math notranslate nohighlight">\(\Delta X_p = X_p - \bar X\)</span> and
+<span class="math notranslate nohighlight">\(\bar e = \bar E - \tfrac12 \bar u^2\)</span>. At a node,
+<span class="math notranslate nohighlight">\(\ell_p(x) = \delta_{xp}\)</span>, the <span class="math notranslate nohighlight">\(\theta^2\)</span> coefficient is not
+positive, and <span class="math notranslate nohighlight">\(e_x\)</span> is concave. At a face with <span class="math notranslate nohighlight">\(k \ge 1\)</span>, some
+<span class="math notranslate nohighlight">\(\ell_p(\pm\tfrac12)\)</span> are negative, and the coefficient can be positive.
+The convexity argument above applies to one state, and the face energy
+combines several nodal states with weights of both signs, so it does not
+apply here. A convex <span class="math notranslate nohighlight">\(e_x\)</span> can satisfy the bound at <span class="math notranslate nohighlight">\(\theta = 0\)</span>
+and <span class="math notranslate nohighlight">\(\theta = 1\)</span> and violate it between them.</p>
+<p>The cell takes the smallest <span class="math notranslate nohighlight">\(\theta\)</span> of all its points, so each point
+must be admissible on the whole interval <span class="math notranslate nohighlight">\([0, \theta_x]\)</span>. The limiter
+therefore takes <span class="math notranslate nohighlight">\(\theta_x\)</span> just below the first root of
+<span class="math notranslate nohighlight">\(e_x(\theta) - e_{\min}\)</span> in <span class="math notranslate nohighlight">\((0, 1]\)</span>. For a convex parabola it
+checks the vertex as well as <span class="math notranslate nohighlight">\(\theta = 1\)</span>. The bound <span class="math notranslate nohighlight">\(e_{\min}\)</span> is
+interpolated linearly between its values at the average and at the point.</p>
+</section>
+</section>
+<section id="radiation-limiters">
+<h2>Radiation limiters<a class="headerlink" href="#radiation-limiters" title="Link to this heading">#</a></h2>
+<p>The M1 admissible set is the causality cone,</p>
+<div class="math notranslate nohighlight" id="equation-src-bound-enforcing-limiters-6">
+<span class="eqno">(7)<a class="headerlink" href="#equation-src-bound-enforcing-limiters-6" title="Link to this equation">#</a></span>\[\mathcal{G}_{\rm rad} = \left\{\,(E, F) \;:\;
+  E &gt; 0 \;\; \text{and} \;\; |F| &lt; c\,E \,\right\},\]</div>
+<p>that is, a positive radiation energy carrying a flux no larger than free
+streaming. Equivalently the flux factor <span class="math notranslate nohighlight">\(f = |F| / cE\)</span> satisfies
+<span class="math notranslate nohighlight">\(f &lt; 1\)</span>. Outside this set the M1 closure has no valid Eddington factor,
+so the transport operator is undefined rather than merely inaccurate.</p>
+<p><code class="docutils literal notranslate"><span class="pre">apply_bound_enforcing_limiter_rad</span></code> enforces the two conditions in order:</p>
+<ol class="arabic simple">
+<li><p><strong>Energy positivity</strong>, <span class="math notranslate nohighlight">\(E \ge \varepsilon\)</span>. The admissible
+<span class="math notranslate nohighlight">\(\theta\)</span> follows directly from the smallest control coefficient.</p></li>
+<li><p><strong>Causality</strong>, <span class="math notranslate nohighlight">\(|F| &lt; c E\)</span>.</p></li>
+</ol>
+<section id="the-causality-limiter">
+<h3>The causality limiter<a class="headerlink" href="#the-causality-limiter" title="Link to this heading">#</a></h3>
+<p>Let <span class="math notranslate nohighlight">\(s = \operatorname{sgn}(F_q)\)</span> at a violating evaluation point.
+Requiring <span class="math notranslate nohighlight">\(s F(\theta) \le \tau_f\, c\, E(\theta)\)</span> along the rescaling
+line gives</p>
+<div class="math notranslate nohighlight" id="equation-src-bound-enforcing-limiters-7">
+<span class="eqno">(8)<a class="headerlink" href="#equation-src-bound-enforcing-limiters-7" title="Link to this equation">#</a></span>\[\theta \;\le\;
+\frac{\tau_f\,c\,\bar E - s\,\bar F}
+     {\left(s F_q - \tau_f\,c\,E_q\right)
+      - \left(s \bar F - \tau_f\,c\,\bar E\right)} ,\]</div>
+<p>and the cell takes the smallest such <span class="math notranslate nohighlight">\(\theta\)</span> over all evaluation points.
+The denominator is the violation at the point minus the (non-positive) slack
+at the average, so it is strictly positive whenever the point violates and the
+average does not.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>The default bound uses <span class="math notranslate nohighlight">\(\tau_f = 1 - 10^{-6}\)</span>, so a limited cell lands
+strictly <em>inside</em> the cone rather than on it. The
+<code class="docutils literal notranslate"><span class="pre">flux_factor_max</span></code> setting controls this value.</p>
+<p>The implicit radiation solver does not impose the cone during an implicit
+solve (see <a class="reference internal" href="nonlinear_solver.html"><span class="doc">Nonlinear Solver</span></a>). It starts each implicit solve from a
+state strictly inside the cone, and this limiter restores the cone after
+the solve.</p>
+</div>
+<p>Convex rescaling can only reach states between the polynomial and the
+average, so it cannot repair an inadmissible average. The two cases are
+treated differently:</p>
+<ul class="simple">
+<li><p>If <span class="math notranslate nohighlight">\(\bar E \le 0\)</span>, the limiter leaves the cell unchanged.</p></li>
+<li><p>If <span class="math notranslate nohighlight">\(\bar E &gt; 0\)</span> but <span class="math notranslate nohighlight">\(|\bar F| \ge \tau_f c \bar E\)</span>, the limiter
+first scales <span class="math notranslate nohighlight">\(F\)</span> at every node so that the average lies on
+<span class="math notranslate nohighlight">\(|\bar F| = \tau_f c \bar E\)</span>, and then applies the rescaling above.
+An implicit stage at an unresolved front can return such an average. This
+step is not Zhang–Shu: it keeps <span class="math notranslate nohighlight">\(E\)</span>, and thus the energy, but it
+changes the cell-average radiation momentum <span class="math notranslate nohighlight">\(F/c^2\)</span>.</p></li>
+</ul>
+</section>
+</section>
+<section id="configuration">
+<h2>Configuration<a class="headerlink" href="#configuration" title="Link to this heading">#</a></h2>
+<p>Bound-enforcing limiters use the <code class="docutils literal notranslate"><span class="pre">config.limiter.bound</span></code> table. They remain
+separate from slope limiters. A slope-limiter decision does not activate a
+bound limiter, and a bound violation does not activate the troubled-cell
+indicator.</p>
+<div class="highlight-lua notranslate"><div class="highlight"><pre><span></span><span class="nv">config</span><span class="p">.</span><span class="py">limiter</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nv">bound</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nv">fluid</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="nv">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">specific_volume_floor</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.0e-30</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">specific_internal_energy_margin</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">    </span><span class="nv">radiation</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="nv">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">specific_energy_floor</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.0e-13</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">flux_factor_max</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.0</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mf">1.0e-6</span><span class="p">,</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">  </span><span class="p">},</span>
+<span class="p">}</span>
+</pre></div>
+</div>
+<p>The fluid enable flag controls the specific-volume and internal-energy
+limiters. The radiation enable flag controls radiation-energy positivity and
+the flux-factor bound. Radiation bounds are ignored when radiation physics is
+disabled.</p>
+</section>
+</section>
+
+
+                </article>
+              
+
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="slope_limiters.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Slope Limiters</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="problem_setup.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Problem Setup</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item"><div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> Contents
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#overview">Overview</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#which-average">Which average</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#where-constraints-are-evaluated">Where constraints are evaluated</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#fluid-limiters">Fluid limiters</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#internal-energy-at-the-faces">Internal energy at the faces</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#radiation-limiters">Radiation limiters</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#the-causality-limiter">The causality limiter</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#configuration">Configuration</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+<div class="bd-footer-content__inner container">
+  
+  <div class="footer-item">
+    
+<p class="component-author">
+By Brandon L. Barker
+</p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+
+  <p class="copyright">
+    
+      © Copyright 2024-2026, Brandon L. Barker.
+      <br/>
+    
+  </p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+</div>
+          </footer>
+        
+
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9"></script>
+
+  <footer class="bd-footer">
+  </footer>
+  </body>
+</html>

@@ -1,0 +1,797 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Radiation Discretization &#8212; Athelas v0.10.0 documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/sphinx-book-theme.css?v=4418a689" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=a0fb6060" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=90905a2f556bf617f1a9"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9" />
+
+    <script src="../_static/documentation_options.js?v=63349871"></script>
+    <script src="../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=f281be69"></script>
+    <script src="../_static/scripts/sphinx-book-theme.js?v=fab101a9"></script>
+    <script async="async" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'src/radiation_numerics';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="canonical" href="https://athelas-astro.github.io/athelas/src/radiation_numerics.html" />
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Nonlinear Solver" href="nonlinear_solver.html" />
+    <link rel="prev" title="Discontinuous Galerkin Lagrangian Hydrodynamics" href="hydro_numerics.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">Athelas v0.10.0 documentation</p>
+  
+</a></div>
+        <div class="sidebar-primary-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        <div class="sidebar-primary-item"><nav class="bd-links bd-docs-nav" aria-label="Main">
+    <div class="bd-toc-item navbar-nav active">
+        <ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="introduction.html">Introduction</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="getting_started.html">Getting Started</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="building.html">Building</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html">Configuration</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="physics.html">Physics</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="hydro.html">Lagrangian Hydrodynamics Equations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="radiation.html">Radiation Transport</a></li>
+<li class="toctree-l2"><a class="reference internal" href="gravity.html">Gravity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="saha.html">Saha Ionization Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="engines.html">Engines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mixing.html">Mixing</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="numerical_methods.html">Numerical Methods</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="hydro_numerics.html">Discontinuous Galerkin Lagrangian Hydrodynamics</a></li>
+<li class="toctree-l2 current active"><a class="current reference internal" href="#">Radiation Discretization</a></li>
+<li class="toctree-l2"><a class="reference internal" href="nonlinear_solver.html">Nonlinear Solver</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="limiters.html">Limiters</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="slope_limiters.html">Slope Limiters</a></li>
+<li class="toctree-l3"><a class="reference internal" href="bound_enforcing_limiters.html">Bound-Enforcing Limiters</a></li>
+</ul>
+</details></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="problem_setup.html">Problem Setup</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="progenitor.html">Progenitor Problem Generator</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="output.html">Output</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="history.html">History Output</a></li>
+<li class="toctree-l2"><a class="reference internal" href="diagnostics.html">Diagnostics</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="developer_guide.html">Developer Guide</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="contributing.html">Contributing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="sphinx-doc.html">How to Use Sphinx for Writing Docs</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="reference.html">Reference</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="schema_reference.html">Input Deck Reference</a></li>
+</ul>
+</details></li>
+</ul>
+
+    </div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+
+<div class="sbt-scroll-pixel-helper"></div>
+
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item"><button class="sidebar-toggle primary-toggle btn btn-sm" title="Toggle primary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <span class="fa-solid fa-bars"></span>
+</button></div>
+      
+    </div>
+  
+  
+    <div class="header-article-items__end">
+      
+        <div class="header-article-item">
+
+<div class="article-header-buttons">
+
+
+
+
+
+<div class="dropdown dropdown-download-buttons">
+  <button class="btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Download this page">
+    <i class="fas fa-download"></i>
+  </button>
+  <ul class="dropdown-menu">
+      
+      
+      
+      <li><a href="../_sources/src/radiation_numerics.rst" target="_blank"
+   class="btn btn-sm btn-download-source-button dropdown-item"
+   title="Download source file"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-file"></i>
+  </span>
+<span class="btn__text-container">.rst</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li>
+<button onclick="window.print()"
+  class="btn btn-sm btn-download-pdf-button dropdown-item"
+  title="Print to PDF"
+  data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-file-pdf"></i>
+  </span>
+<span class="btn__text-container">.pdf</span>
+</button>
+</li>
+      
+  </ul>
+</div>
+
+
+
+
+<button onclick="toggleFullScreen()"
+  class="btn btn-sm btn-fullscreen-button pst-navbar-icon"
+  title="Fullscreen mode"
+  data-bs-placement="bottom" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-expand"></i>
+  </span>
+
+</button>
+
+
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div>
+
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+<button class="sidebar-toggle secondary-toggle btn btn-sm pst-navbar-icon" title="Toggle secondary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <span class="fa-solid fa-list"></span>
+</button>
+</div></div>
+      
+    </div>
+  
+</div>
+</div>
+              
+              
+
+<div id="jb-print-docs-body" class="onlyprint">
+    <h1>Radiation Discretization</h1>
+    <!-- Table of contents -->
+    <div id="print-main-content">
+        <div id="jb-print-toc">
+            
+            <div>
+                <h2> Contents </h2>
+            </div>
+            <nav aria-label="Page">
+                <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-dg-form-of-the-m1-model">The DG form of the M1 model</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-numerical-flux">The numerical flux</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-thick-limit">The thick limit</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-m1-sipg-model">The M1-SIPG model</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-m1-sipg-energy-equation">The M1-SIPG energy equation</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-sipg-operator">The SIPG operator</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#thick-flux-limiter">Thick flux limiter</a></li>
+</ul>
+            </nav>
+        </div>
+    </div>
+</div>
+
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="radiation-discretization">
+<h1>Radiation Discretization<a class="headerlink" href="#radiation-discretization" title="Link to this heading">#</a></h1>
+<p>Recall that the radiation moment equations (<a class="reference internal" href="radiation.html"><span class="doc">Radiation Transport</span></a>) evolve the
+specific moments <span class="math notranslate nohighlight">\(\mathbf{U}_r = (\tau E_r, \tau F_r)^T\)</span>. In the
+reference form of <a class="reference internal" href="hydro_numerics.html"><span class="doc">Discontinuous Galerkin Lagrangian Hydrodynamics</span></a>, with <span class="math notranslate nohighlight">\(A = r^\nu\)</span> and the mass
+measure <span class="math notranslate nohighlight">\(\mu\)</span>, they read</p>
+<div class="math notranslate nohighlight" id="equation-rad-eta">
+<span class="eqno">(1)<a class="headerlink" href="#equation-rad-eta" title="Link to this equation">#</a></span>\[\begin{split}\mu\,\partial_t \mathbf{U}_r + \partial_\eta \left( A\,\mathcal{F} \right)
+= \mu\,S^\nu_r - \mu\,S^G_r,
+\qquad
+\mathcal{F} = \begin{pmatrix} F_r - u E_r \\ c^2 P_r - u F_r \end{pmatrix},\end{split}\]</div>
+<p>with the volumetric lab-frame moments <span class="math notranslate nohighlight">\(E_r\)</span>, <span class="math notranslate nohighlight">\(F_r\)</span>, and
+<span class="math notranslate nohighlight">\(P_r\)</span>, the geometric source <span class="math notranslate nohighlight">\(S^\nu_r = (0, S^\nu_F)^T\)</span>, and the
+radiation-matter source <span class="math notranslate nohighlight">\(S^G_r = (S^G_E, c^2 S^G_u)^T\)</span>.</p>
+<p>We use the DG method of <a class="reference internal" href="hydro_numerics.html"><span class="doc">Discontinuous Galerkin Lagrangian Hydrodynamics</span></a>, with the same elements,
+Lagrange basis, Gauss-Legendre nodes, and diagonal mass matrix. This page
+first gives the DG form of the M1 model and shows why that form fails in the
+optically thick limit. It then gives the M1-SIPG model that <code class="docutils literal notranslate"><span class="pre">Athelas</span></code> uses
+in production, and its discretization.</p>
+<section id="the-dg-form-of-the-m1-model">
+<h2>The DG form of the M1 model<a class="headerlink" href="#the-dg-form-of-the-m1-model" title="Link to this heading">#</a></h2>
+<p>The radiation moves with the mesh, so the fluxes are evaluated relative to
+the mesh velocity <span class="math notranslate nohighlight">\(u^*\)</span>:</p>
+<div class="math notranslate nohighlight" id="equation-rad-mesh-flux">
+<span class="eqno">(2)<a class="headerlink" href="#equation-rad-mesh-flux" title="Link to this equation">#</a></span>\[\begin{split}\mathcal{F}^* = \begin{pmatrix} F_r - u^* E_r \\ c^2 P_r - u^* F_r
+\end{pmatrix}.\end{split}\]</div>
+<p>At a face, <span class="math notranslate nohighlight">\(u^*\)</span> is the contact velocity of the hydrodynamic Riemann
+solver, the velocity with which the face moves (<a class="reference internal" href="hydro_numerics.html"><span class="doc">Discontinuous Galerkin Lagrangian Hydrodynamics</span></a>). At a
+node, <span class="math notranslate nohighlight">\(u^*\)</span> is the nodal fluid velocity, because the nodes sit at fixed
+mass and move with the fluid.</p>
+<p>The geometric source takes the same shape as for the hydrodynamics,</p>
+<div class="math notranslate nohighlight" id="equation-rad-geom-eta">
+<span class="eqno">(3)<a class="headerlink" href="#equation-rad-geom-eta" title="Link to this equation">#</a></span>\[\mu\,S^\nu_F = \frac{\nu c^2 P_r^\perp\,\mu\tau}{r}
+= c^2 P_r^\perp\,\partial_\eta A.\]</div>
+<p>The weak form and its reduction to nodal equations follow
+<a class="reference internal" href="hydro_numerics.html"><span class="doc">Discontinuous Galerkin Lagrangian Hydrodynamics</span></a> term by term. On the element <span class="math notranslate nohighlight">\(\mathcal{K}_i\)</span>, the
+nodal values evolve as</p>
+<div class="math notranslate nohighlight" id="equation-rad-semi-discrete">
+<span class="eqno">(4)<a class="headerlink" href="#equation-rad-semi-discrete" title="Link to this equation">#</a></span>\[\begin{split}\begin{aligned}
+\frac{d\mathbf{U}_{r,p}}{dt}
+= \frac{1}{\omega_p\,\mu_p} \Bigg[\,
+  &amp;\sum_{q=1}^{k+1} \omega_q\,A_q\,\mathcal{F}^*_q\,
+    \partial_\eta \ell_p(\eta_q) \\
+  &amp;- A_{i+1/2}\,\widehat{\mathcal{F}}_{i+1/2}\,
+     \ell_p\!\left(\tfrac{1}{2}\right)
+  + A_{i-1/2}\,\widehat{\mathcal{F}}_{i-1/2}\,
+     \ell_p\!\left(-\tfrac{1}{2}\right) \\
+  &amp;+ \begin{pmatrix} 0 \\
+     c^2 P^\perp_{r,p}\,\langle \partial_\eta A, \ell_p \rangle_\mathcal{K}
+     \end{pmatrix}
+  \Bigg]
+- S^G_{r,p}.
+\end{aligned}\end{split}\]</div>
+<p>The geometric source uses the weak operator of Equation <a class="reference internal" href="hydro_numerics.html#equation-geom-weak">(24)</a> of
+<a class="reference internal" href="hydro_numerics.html"><span class="doc">Discontinuous Galerkin Lagrangian Hydrodynamics</span></a>. For a uniform isotropic field,
+<span class="math notranslate nohighlight">\(P_r = P_r^\perp = E_r/3\)</span>, and the source cancels the volume and face
+terms of <span class="math notranslate nohighlight">\(c^2 P_r\)</span> exactly, as for a uniform gas pressure. The
+radiation-matter source is evaluated at the nodes. In the implicit
+discretization it is part of the same nonlinear solve as the transport
+(<a class="reference internal" href="nonlinear_solver.html"><span class="doc">Nonlinear Solver</span></a>).</p>
+</section>
+<section id="the-numerical-flux">
+<h2>The numerical flux<a class="headerlink" href="#the-numerical-flux" title="Link to this heading">#</a></h2>
+<p>We use a local Lax-Friedrichs (LLF) flux on the volumetric face
+values <span class="math notranslate nohighlight">\(U = (E_r, F_r)\)</span>:</p>
+<div class="math notranslate nohighlight" id="equation-rad-llf">
+<span class="eqno">(5)<a class="headerlink" href="#equation-rad-llf" title="Link to this equation">#</a></span>\[\widehat{\mathcal{F}} = \{\mathcal{F}^*\} + \frac{\alpha}{2}\,[\![U]\!],
+\qquad
+\{X\} = \frac{X_L + X_R}{2},
+\qquad
+[\![X]\!] = X_L - X_R.\]</div>
+<p>The speed <span class="math notranslate nohighlight">\(\alpha\)</span> is the largest <span class="math notranslate nohighlight">\(|\lambda - u^*|\)</span> of the two
+face states. The eigenvalues of the M1 flux Jacobian have a closed form for
+the Levermore closure. With the signed reduced flux <span class="math notranslate nohighlight">\(r = F_r/(cE_r)\)</span>
+and <span class="math notranslate nohighlight">\(s = \sqrt{4 - 3r^2}\)</span>,</p>
+<div class="math notranslate nohighlight" id="equation-rad-eigenvalues">
+<span class="eqno">(6)<a class="headerlink" href="#equation-rad-eigenvalues" title="Link to this equation">#</a></span>\[\lambda_\pm = c\,\frac{r \pm \frac{2}{\sqrt3}(s - 1)}{s}.\]</div>
+<p>This form has no cancellation as <span class="math notranslate nohighlight">\(|r| \to 1\)</span>, where the two
+eigenvalues meet at <span class="math notranslate nohighlight">\(c\,\mathrm{sgn}(r)\)</span>.</p>
+</section>
+<section id="the-thick-limit">
+<h2>The thick limit<a class="headerlink" href="#the-thick-limit" title="Link to this heading">#</a></h2>
+<p>Where <span class="math notranslate nohighlight">\(\sigma = \kappa_R\rho\)</span> is large, the stiff momentum source
+drives the flux to <span class="math notranslate nohighlight">\(F_r \to u(E_r + P_r) - D\,\partial_r E_r\)</span>, with
+<span class="math notranslate nohighlight">\(D = c/(3\sigma)\)</span> (<a class="reference internal" href="radiation.html"><span class="doc">Radiation Transport</span></a>). The energy equation then becomes
+a diffusion equation. In a supernova envelope the mean free path is many
+orders of magnitude smaller than any practical element, so the scheme must
+give the correct diffusion on a mesh that does not resolve the mean free
+path. A scheme with this property is <em>asymptotic preserving</em> (AP)
+(Jin <a class="reference external" href="https://doi.org/10.1137/S1064827598334599">1999</a>). The measure of resolution is the element optical depth</p>
+<div class="math notranslate nohighlight" id="equation-rad-tau-h">
+<span class="eqno">(7)<a class="headerlink" href="#equation-rad-tau-h" title="Link to this equation">#</a></span>\[\tau_h = \frac{\sigma\,h}{k+1},\]</div>
+<p>with <span class="math notranslate nohighlight">\(h\)</span> the element width.</p>
+<p>The DG form of the M1 model is not AP. The stiff relaxation gives the
+correct diffusive flux, but the jump term of the LLF energy flux,
+<span class="math notranslate nohighlight">\(\frac{\alpha}{2}[\![E_r]\!]\)</span>, adds dissipation at the radiation wave
+speed, and <span class="math notranslate nohighlight">\(\alpha \to c/\sqrt3\)</span> in the thick limit. At <span class="math notranslate nohighlight">\(k = 0\)</span>
+the jump is <span class="math notranslate nohighlight">\(O(h\,\partial_r E_r)\)</span>, so the jump term is a numerical
+diffusivity <span class="math notranslate nohighlight">\(\alpha h/2\)</span>, with</p>
+<div class="math notranslate nohighlight" id="equation-rad-numerical-diffusion">
+<span class="eqno">(8)<a class="headerlink" href="#equation-rad-numerical-diffusion" title="Link to this equation">#</a></span>\[\frac{D_\mathrm{num}}{D} = \frac{\sqrt3}{2}\,\tau_h.\]</div>
+<p>On an unresolved mesh the numerical diffusion is larger than the physical
+diffusion. At <span class="math notranslate nohighlight">\(k \ge 1\)</span> the jump is smaller for a smooth solution, but
+the jump term still acts with the speed <span class="math notranslate nohighlight">\(c\)</span>, which is larger than the
+diffusive scale <span class="math notranslate nohighlight">\(D/h\)</span> by a factor of order <span class="math notranslate nohighlight">\(\tau_h\)</span>. The scheme
+approximates diffusion well only where the mean free path is resolved.</p>
+<p>The explicit discretization can scale <span class="math notranslate nohighlight">\(\alpha\)</span> by
+<span class="math notranslate nohighlight">\(1/(1 + C\tau_f)\)</span> (<code class="docutils literal notranslate"><span class="pre">radiation.llf_damping_coefficient</span></code>), with
+<span class="math notranslate nohighlight">\(\tau_f\)</span> the face average of the element optical depths
+<span class="math notranslate nohighlight">\(\sigma h\)</span>. This removes the excess diffusion but also removes the
+damping of the grid-scale mode, and no value of <span class="math notranslate nohighlight">\(C\)</span> does both well.
+The M1-SIPG model (below) separates the two roles: the diffusion limit gets an
+operator whose dissipation scales with <span class="math notranslate nohighlight">\(D\)</span>, and the M1 dissipation
+remains where the radiation is not diffusive.</p>
+</section>
+<section id="the-m1-sipg-model">
+<h2>The M1-SIPG model<a class="headerlink" href="#the-m1-sipg-model" title="Link to this heading">#</a></h2>
+<p>Inspired by issues retaining the asymptotic limit, <code class="docutils literal notranslate"><span class="pre">Athelas</span></code> implements
+a modification of the M1 fluxes: blend the M1 transport fluxes with an
+asymptotic diffusion flux in the thick limit. This leads to the
+scheme outlined below.</p>
+<p>The <code class="docutils literal notranslate"><span class="pre">m1_sipg</span></code> model keeps the M1 flux equation unchanged. The stiff
+relaxation in that equation still gives the correct flux and the correct
+momentum exchange with the gas. Only the energy equation changes.</p>
+<p>We split the energy flux relative to the mesh into an equilibrium part and
+the comoving flux,</p>
+<div class="math notranslate nohighlight" id="equation-rad-flux-split">
+<span class="eqno">(9)<a class="headerlink" href="#equation-rad-flux-split" title="Link to this equation">#</a></span>\[G_\mathrm{eq} = (u - u^*)E_r + P_r u,
+\qquad
+F_0 = F_r - (E_r + P_r)u.\]</div>
+<p><span class="math notranslate nohighlight">\(G_\mathrm{eq}\)</span> is the advection and pressure work of radiation that is
+trapped in the gas. <span class="math notranslate nohighlight">\(F_0\)</span> is the part that the stiff relaxation turns
+into diffusion, <span class="math notranslate nohighlight">\(F_0 \to -D\,\partial_r E_r\)</span>. With a thick weight
+<span class="math notranslate nohighlight">\(\theta \in [0, 1]\)</span> and the reduced diffusivity
+<span class="math notranslate nohighlight">\(D_\theta = \theta D\)</span>, the M1-SIPG energy flux is</p>
+<div class="math notranslate nohighlight" id="equation-rad-hybrid-flux">
+<span class="eqno">(10)<a class="headerlink" href="#equation-rad-hybrid-flux" title="Link to this equation">#</a></span>\[G = G_\mathrm{eq} + (1 - \theta)F_0 - D_\theta\,\partial_r E_r.\]</div>
+<p>At <span class="math notranslate nohighlight">\(\theta = 0\)</span> this is the M1 flux. At <span class="math notranslate nohighlight">\(\theta = 1\)</span> the energy
+transport is <span class="math notranslate nohighlight">\(G_\mathrm{eq}\)</span> plus diffusion. Where the relaxation
+holds, <span class="math notranslate nohighlight">\((1-\theta)F_0 - \theta D\,\partial_r E_r = -D\,\partial_r E_r\)</span>
+for every <span class="math notranslate nohighlight">\(\theta\)</span>, so the diffusion is not counted twice.</p>
+<p>The thick weight of the element <span class="math notranslate nohighlight">\(\mathcal{K}_i\)</span> comes from its optical
+depth <span class="math notranslate nohighlight">\(\tau_h\)</span> (Equation <a class="reference internal" href="#equation-rad-tau-h">(7)</a>), with <span class="math notranslate nohighlight">\(\sigma\)</span> the
+quadrature-weighted harmonic mean of <span class="math notranslate nohighlight">\(\kappa_R\rho\)</span> over the nodes:</p>
+<div class="math notranslate nohighlight" id="equation-rad-theta">
+<span class="eqno">(11)<a class="headerlink" href="#equation-rad-theta" title="Link to this equation">#</a></span>\[\theta_i = \frac{\tau_h^m}{1 + \tau_h^m}, \qquad m \ge 2\]</div>
+<p>(<code class="docutils literal notranslate"><span class="pre">radiation.sipg.thick_exponent</span></code>, usually 2). The weight goes to 0 in
+transparent elements and to 1 in opaque elements. The exponent
+<span class="math notranslate nohighlight">\(m \ge 2\)</span> makes <span class="math notranslate nohighlight">\(D_\theta\)</span> go to zero as <span class="math notranslate nohighlight">\(\sigma \to 0\)</span>,
+because <span class="math notranslate nohighlight">\(\theta \sim \tau_h^m\)</span> and <span class="math notranslate nohighlight">\(D \sim 1/\sigma\)</span>. The face
+weight <span class="math notranslate nohighlight">\(\theta_{i+1/2}\)</span> uses the harmonic mean of the two elements’
+<span class="math notranslate nohighlight">\(\tau_h\)</span>, so one thin neighbor is enough to make the face M1.</p>
+</section>
+<section id="the-m1-sipg-energy-equation">
+<h2>The M1-SIPG energy equation<a class="headerlink" href="#the-m1-sipg-energy-equation" title="Link to this heading">#</a></h2>
+<p>On the element <span class="math notranslate nohighlight">\(\mathcal{K}_i\)</span>, the energy equation of the M1-SIPG
+model is</p>
+<div class="math notranslate nohighlight" id="equation-rad-hybrid-semi-discrete">
+<span class="eqno">(12)<a class="headerlink" href="#equation-rad-hybrid-semi-discrete" title="Link to this equation">#</a></span>\[\begin{split}\begin{aligned}
+\frac{d(\tau E_r)_p}{dt}
+= \frac{1}{\omega_p\,\mu_p} \Bigg[\,
+  &amp;\sum_{q=1}^{k+1} \omega_q\,A_q\,
+    \left[G_\mathrm{eq} + (1 - \theta_i)F_0\right]_q\,
+    \partial_\eta \ell_p(\eta_q) \\
+  &amp;- A_{i+1/2}\,\widehat{G}_{i+1/2}\,\ell_p\!\left(\tfrac{1}{2}\right)
+  + A_{i-1/2}\,\widehat{G}_{i-1/2}\,\ell_p\!\left(-\tfrac{1}{2}\right)
+  - a_h(E_r, \ell_p)
+  \Bigg]
+- S^G_{E,p}.
+\end{aligned}\end{split}\]</div>
+<p>It has the form of the energy row of Equation <a class="reference internal" href="#equation-rad-semi-discrete">(4)</a>, with
+two changes. The volume and face fluxes carry only
+<span class="math notranslate nohighlight">\(G_\mathrm{eq} + (1-\theta)F_0\)</span>, and the diffusion enters through the
+SIPG bilinear form <span class="math notranslate nohighlight">\(a_h\)</span> of the next section. The face flux is</p>
+<div class="math notranslate nohighlight" id="equation-rad-hybrid-face-flux">
+<span class="eqno">(13)<a class="headerlink" href="#equation-rad-hybrid-face-flux" title="Link to this equation">#</a></span>\[\widehat{G} = \{G_\mathrm{eq}\} + (1 - \theta_{i+1/2})\{F_0\}
++ \frac{1}{2}\left[(1 - \theta_{i+1/2})\,\alpha
++ \theta_{i+1/2}\,a_\mathrm{eq}\right][\![E_r]\!].\]</div>
+<p>Each branch has its own dissipation. The M1 branch uses the LLF speed
+<span class="math notranslate nohighlight">\(\alpha\)</span>. The equilibrium branch uses the characteristic speed of
+<span class="math notranslate nohighlight">\(G_\mathrm{eq}\)</span> at <span class="math notranslate nohighlight">\(\chi = 1/3\)</span>,</p>
+<div class="math notranslate nohighlight" id="equation-rad-a-eq">
+<span class="eqno">(14)<a class="headerlink" href="#equation-rad-a-eq" title="Link to this equation">#</a></span>\[a_\mathrm{eq} = \min\left(\alpha,\;
+\left|(u_f - u^*) + u_f/3\right|\right),
+\qquad u_f = \frac{u_L + u_R}{2}.\]</div>
+<p>The <span class="math notranslate nohighlight">\(u_f/3\)</span> part is needed: without it, <span class="math notranslate nohighlight">\(k = 1\)</span> converges at
+first order on a moving, thick mesh. It makes
+the <span class="math notranslate nohighlight">\(k = 0\)</span> dissipation depend on the frame.</p>
+</section>
+<section id="the-sipg-operator">
+<h2>The SIPG operator<a class="headerlink" href="#the-sipg-operator" title="Link to this heading">#</a></h2>
+<p>The term <span class="math notranslate nohighlight">\(a_h(E_r, \ell_p)\)</span> is the symmetric interior penalty Galerkin
+(SIPG) discretization of the diffusion term
+<span class="math notranslate nohighlight">\(-\partial_r(A\,D_\theta\,\partial_r E_r)\)</span>. With the physical gradient
+<span class="math notranslate nohighlight">\(\partial_r = J^{-1}\partial_\eta\)</span> and <span class="math notranslate nohighlight">\(J = \mu\tau/A\)</span>
+(<a class="reference internal" href="hydro_numerics.html"><span class="doc">Discontinuous Galerkin Lagrangian Hydrodynamics</span></a>),</p>
+<div class="math notranslate nohighlight" id="equation-rad-sipg">
+<span class="eqno">(15)<a class="headerlink" href="#equation-rad-sipg" title="Link to this equation">#</a></span>\[\begin{split}\begin{aligned}
+a_h(E, \phi) = {}&amp;\sum_i
+  \langle A\,D_\theta\,J^{-1}\,\partial_\eta E,\;
+  \partial_\eta \phi \rangle_{\mathcal{K}_i} \\
+&amp;- \sum_{i+1/2} A_{i+1/2}\Big(
+  \{D_\theta\,\partial_r E\}\,[\![\phi]\!]
+  + \{D_\theta\,\partial_r \phi\}\,[\![E]\!]
+  - \gamma_{i+1/2}\,[\![E]\!]\,[\![\phi]\!]\Big).
+\end{aligned}\end{split}\]</div>
+<p>The first sum is over the elements, with the quadrature of the other volume
+terms. The second sum is over the interior faces. Its three terms are the
+consistency, the symmetry, and the penalty terms. <span class="math notranslate nohighlight">\(E\)</span> is the
+volumetric energy, built at each node as <span class="math notranslate nohighlight">\((\tau E_r)_q/\tau_q\)</span> and then
+interpolated, so a uniform <span class="math notranslate nohighlight">\(E_r\)</span> has zero gradient and zero jump, and
+<span class="math notranslate nohighlight">\(a_h\)</span> is exactly zero on it. The form is symmetric in <span class="math notranslate nohighlight">\(E\)</span> and
+<span class="math notranslate nohighlight">\(\phi\)</span>. Because <span class="math notranslate nohighlight">\(\sum_p \ell_p = 1\)</span>,
+<span class="math notranslate nohighlight">\(\sum_p a_h(E, \ell_p) = 0\)</span>: the diffusion changes the cell average of
+the energy only through the face fluxes, and conserves the total. There are
+no face terms at the physical boundaries. This is the homogeneous Neumann
+closure for the diffusion part, and the boundary conditions of the M1 part
+supply the boundary transport.</p>
+<p>In the volume, <span class="math notranslate nohighlight">\(D_{\theta,q} = \theta_i D_q\)</span>, with <span class="math notranslate nohighlight">\(D\)</span> at each
+node. On each side of a face, <span class="math notranslate nohighlight">\(D_{\theta,L} = \theta_{i+1/2} D_L\)</span> and
+<span class="math notranslate nohighlight">\(D_{\theta,R} = \theta_{i+1/2} D_R\)</span>, with <span class="math notranslate nohighlight">\(D\)</span> at that side’s face
+value. The face average is weighted by resistance,</p>
+<div class="math notranslate nohighlight" id="equation-rad-face-average">
+<span class="eqno">(16)<a class="headerlink" href="#equation-rad-face-average" title="Link to this equation">#</a></span>\[\{D_\theta\,\partial_r E\}
+= w_L\,D_{\theta,L}\,(\partial_r E)_L + w_R\,D_{\theta,R}\,(\partial_r E)_R,
+\qquad
+w_L = \frac{\delta_R}{\delta_L + \delta_R},
+\quad
+w_R = \frac{\delta_L}{\delta_L + \delta_R},\]</div>
+<p>with <span class="math notranslate nohighlight">\(\delta = D_\theta/h\)</span>. The side with the smaller conductance per
+length thus controls the average. The penalty is</p>
+<div class="math notranslate nohighlight" id="equation-rad-penalty">
+<span class="eqno">(17)<a class="headerlink" href="#equation-rad-penalty" title="Link to this equation">#</a></span>\[\gamma_{i+1/2} = C_\mathrm{pen}\,(k+1)^2\,
+\frac{2\,D_{\theta,L}\,D_{\theta,R}}{h_L D_{\theta,R} + h_R D_{\theta,L}},\]</div>
+<p>the series conductance of the two half elements, scaled by
+<span class="math notranslate nohighlight">\(C_\mathrm{pen}\)</span> (<code class="docutils literal notranslate"><span class="pre">radiation.sipg.penalty</span></code>, usually 1) and the usual
+<span class="math notranslate nohighlight">\((k+1)^2\)</span>. At <span class="math notranslate nohighlight">\(k \ge 1\)</span> the penalty controls only the jumps.</p>
+<p>The coefficients depend only on the density and the frozen Rosseland mean.
+For frozen coefficients, <span class="math notranslate nohighlight">\(a_h\)</span> is linear in <span class="math notranslate nohighlight">\(E_r\)</span>.</p>
+<div class="admonition-remark admonition">
+<p class="admonition-title">Remark</p>
+<p>At <span class="math notranslate nohighlight">\(k = 0\)</span> the basis is constant, so
+<span class="math notranslate nohighlight">\(\partial_\eta \ell_1 = 0\)</span>, and the volume, consistency, and symmetry
+terms of Equation <a class="reference internal" href="#equation-rad-sipg">(15)</a> vanish. Only the penalty remains, and
+with <span class="math notranslate nohighlight">\(C_\mathrm{pen} = 1\)</span> the diffusive flux through the face
+<span class="math notranslate nohighlight">\(i+1/2\)</span> is</p>
+<div class="math notranslate nohighlight" id="equation-src-radiation-numerics-0">
+<span class="eqno">(18)<a class="headerlink" href="#equation-src-radiation-numerics-0" title="Link to this equation">#</a></span>\[A_{i+1/2}\,
+\frac{2\,D_{\theta,L}\,D_{\theta,R}}{h_L D_{\theta,R} + h_R D_{\theta,L}}
+\left(E_{r,i} - E_{r,i+1}\right).\]</div>
+<p>This is the two-point finite volume diffusion flux, with the harmonic
+face conductance. In planar geometry it gives the exact steady flux for a
+piecewise constant diffusivity on a nonuniform mesh. The SIPG operator is
+thus a high-order extension of the standard finite volume radiation
+diffusion stencil. It also explains the choice of the series conductance
+in the penalty: a penalty of the usual form
+<span class="math notranslate nohighlight">\(\max(D_{\theta,L}/h_L, D_{\theta,R}/h_R)\)</span> would set the wrong
+diffusivity at <span class="math notranslate nohighlight">\(k = 0\)</span>.</p>
+</div>
+</section>
+<section id="thick-flux-limiter">
+<h2>Thick flux limiter<a class="headerlink" href="#thick-flux-limiter" title="Link to this heading">#</a></h2>
+<p>The M1-SIPG model recovers Fick’s law in the stiff limit. Across an
+unresolved front, Fick’s law exceeds free streaming. The limiter
+(<code class="docutils literal notranslate"><span class="pre">radiation.sipg.flux_limiter</span></code>, usually on, <code class="docutils literal notranslate"><span class="pre">m1_sipg</span></code> only) adds the
+opacity <span class="math notranslate nohighlight">\(\theta\,|\partial_r E_r|/(3\rho E_r)\)</span> to <span class="math notranslate nohighlight">\(\kappa_R\)</span> in
+the radiation-matter source. At <span class="math notranslate nohighlight">\(\theta = 1\)</span> this gives the Wilson form</p>
+<div class="math notranslate nohighlight" id="equation-rad-wilson">
+<span class="eqno">(19)<a class="headerlink" href="#equation-rad-wilson" title="Link to this equation">#</a></span>\[F_r = -\frac{c\,\partial_r E_r}{3\kappa_R\rho + |\partial_r E_r|/E_r},
+\qquad |F_r| \le cE_r.\]</div>
+<p>The gradient is the larger one-sided jump of the cell-mean radiation energy.
+The limiter is evaluated once per implicit solve and held fixed. The SIPG
+coefficients and <span class="math notranslate nohighlight">\(\theta\)</span> keep the true Rosseland mean, so the energy
+transport sees the limiter only through the M1 part <span class="math notranslate nohighlight">\((1-\theta)F_0\)</span>.</p>
+</section>
+</section>
+
+
+                </article>
+              
+
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="hydro_numerics.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Discontinuous Galerkin Lagrangian Hydrodynamics</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="nonlinear_solver.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Nonlinear Solver</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item"><div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> Contents
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-dg-form-of-the-m1-model">The DG form of the M1 model</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-numerical-flux">The numerical flux</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-thick-limit">The thick limit</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-m1-sipg-model">The M1-SIPG model</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-m1-sipg-energy-equation">The M1-SIPG energy equation</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-sipg-operator">The SIPG operator</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#thick-flux-limiter">Thick flux limiter</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+<div class="bd-footer-content__inner container">
+  
+  <div class="footer-item">
+    
+<p class="component-author">
+By Brandon L. Barker
+</p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+
+  <p class="copyright">
+    
+      © Copyright 2024-2026, Brandon L. Barker.
+      <br/>
+    
+  </p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+</div>
+          </footer>
+        
+
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9"></script>
+
+  <footer class="bd-footer">
+  </footer>
+  </body>
+</html>

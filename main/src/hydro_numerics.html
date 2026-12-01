@@ -1,0 +1,878 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Discontinuous Galerkin Lagrangian Hydrodynamics &#8212; Athelas v0.10.0 documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/sphinx-book-theme.css?v=4418a689" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=a0fb6060" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=90905a2f556bf617f1a9"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9" />
+
+    <script src="../_static/documentation_options.js?v=63349871"></script>
+    <script src="../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=f281be69"></script>
+    <script src="../_static/scripts/sphinx-book-theme.js?v=fab101a9"></script>
+    <script async="async" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'src/hydro_numerics';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="canonical" href="https://athelas-astro.github.io/athelas/src/hydro_numerics.html" />
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Radiation Discretization" href="radiation_numerics.html" />
+    <link rel="prev" title="Numerical Methods" href="numerical_methods.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">Athelas v0.10.0 documentation</p>
+  
+</a></div>
+        <div class="sidebar-primary-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        <div class="sidebar-primary-item"><nav class="bd-links bd-docs-nav" aria-label="Main">
+    <div class="bd-toc-item navbar-nav active">
+        <ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="introduction.html">Introduction</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="getting_started.html">Getting Started</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="building.html">Building</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html">Configuration</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="physics.html">Physics</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="hydro.html">Lagrangian Hydrodynamics Equations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="radiation.html">Radiation Transport</a></li>
+<li class="toctree-l2"><a class="reference internal" href="gravity.html">Gravity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="saha.html">Saha Ionization Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="engines.html">Engines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mixing.html">Mixing</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="numerical_methods.html">Numerical Methods</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2 current active"><a class="current reference internal" href="#">Discontinuous Galerkin Lagrangian Hydrodynamics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="radiation_numerics.html">Radiation Discretization</a></li>
+<li class="toctree-l2"><a class="reference internal" href="nonlinear_solver.html">Nonlinear Solver</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="limiters.html">Limiters</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="slope_limiters.html">Slope Limiters</a></li>
+<li class="toctree-l3"><a class="reference internal" href="bound_enforcing_limiters.html">Bound-Enforcing Limiters</a></li>
+</ul>
+</details></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="problem_setup.html">Problem Setup</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="progenitor.html">Progenitor Problem Generator</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="output.html">Output</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="history.html">History Output</a></li>
+<li class="toctree-l2"><a class="reference internal" href="diagnostics.html">Diagnostics</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="developer_guide.html">Developer Guide</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="contributing.html">Contributing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="sphinx-doc.html">How to Use Sphinx for Writing Docs</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="reference.html">Reference</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="schema_reference.html">Input Deck Reference</a></li>
+</ul>
+</details></li>
+</ul>
+
+    </div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+
+<div class="sbt-scroll-pixel-helper"></div>
+
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item"><button class="sidebar-toggle primary-toggle btn btn-sm" title="Toggle primary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <span class="fa-solid fa-bars"></span>
+</button></div>
+      
+    </div>
+  
+  
+    <div class="header-article-items__end">
+      
+        <div class="header-article-item">
+
+<div class="article-header-buttons">
+
+
+
+
+
+<div class="dropdown dropdown-download-buttons">
+  <button class="btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Download this page">
+    <i class="fas fa-download"></i>
+  </button>
+  <ul class="dropdown-menu">
+      
+      
+      
+      <li><a href="../_sources/src/hydro_numerics.rst" target="_blank"
+   class="btn btn-sm btn-download-source-button dropdown-item"
+   title="Download source file"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-file"></i>
+  </span>
+<span class="btn__text-container">.rst</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li>
+<button onclick="window.print()"
+  class="btn btn-sm btn-download-pdf-button dropdown-item"
+  title="Print to PDF"
+  data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-file-pdf"></i>
+  </span>
+<span class="btn__text-container">.pdf</span>
+</button>
+</li>
+      
+  </ul>
+</div>
+
+
+
+
+<button onclick="toggleFullScreen()"
+  class="btn btn-sm btn-fullscreen-button pst-navbar-icon"
+  title="Fullscreen mode"
+  data-bs-placement="bottom" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-expand"></i>
+  </span>
+
+</button>
+
+
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div>
+
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+<button class="sidebar-toggle secondary-toggle btn btn-sm pst-navbar-icon" title="Toggle secondary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <span class="fa-solid fa-list"></span>
+</button>
+</div></div>
+      
+    </div>
+  
+</div>
+</div>
+              
+              
+
+<div id="jb-print-docs-body" class="onlyprint">
+    <h1>Discontinuous Galerkin Lagrangian Hydrodynamics</h1>
+    <!-- Table of contents -->
+    <div id="print-main-content">
+        <div id="jb-print-toc">
+            
+            <div>
+                <h2> Contents </h2>
+            </div>
+            <nav aria-label="Page">
+                <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-mass-measure">The mass measure</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-reference-form">The reference form</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-weak-form">The weak form</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-numerical-flux">The numerical flux</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-time-step">The time step</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#mesh-motion-and-the-geometric-conservation-law">Mesh motion and the geometric conservation law</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-geometric-source">The geometric source</a></li>
+</ul>
+            </nav>
+        </div>
+    </div>
+</div>
+
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="discontinuous-galerkin-lagrangian-hydrodynamics">
+<h1>Discontinuous Galerkin Lagrangian Hydrodynamics<a class="headerlink" href="#discontinuous-galerkin-lagrangian-hydrodynamics" title="Link to this heading">#</a></h1>
+<p>Recall that the one-dimensional Lagrangian equations of compressible
+hydrodynamics can be written as</p>
+<div class="math notranslate nohighlight" id="equation-leuler">
+<span class="eqno">(1)<a class="headerlink" href="#equation-leuler" title="Link to this equation">#</a></span>\[\partial_t \mathbf{U} + \partial_m \left( r^\nu F(\mathbf{U}) \right)
+= S^\nu + S^\Phi + S^G + S^H.\]</div>
+<p>In the above, <span class="math notranslate nohighlight">\(r^\nu\)</span> is the coordinate metric term,
+<span class="math notranslate nohighlight">\(\mathbf{U} = (\tau, u, E)^T\)</span>, source terms
+<span class="math notranslate nohighlight">\(S^\nu\)</span>, <span class="math notranslate nohighlight">\(S^\Phi\)</span>, <span class="math notranslate nohighlight">\(S^G\)</span>, <span class="math notranslate nohighlight">\(S^H\)</span>, and
+flux vector <span class="math notranslate nohighlight">\(F(\mathbf{U}) = \left( -u, P, P u \right)^T\)</span>.</p>
+<p>In <code class="docutils literal notranslate"><span class="pre">Athelas</span></code> we employ a Runge Kutta discontinuous Galerkin (RKDG) method to
+solve Equation <a class="reference internal" href="#equation-leuler">(1)</a>. To begin, let the computational domain
+<span class="math notranslate nohighlight">\(\mathcal{D}\)</span> be divided into a union of elements
+<span class="math notranslate nohighlight">\(\mathcal{K}_i=[m_{i-1/2}, m_{i+1/2}]\)</span>. There are a number of good
+resources on RKDG methods: <a class="reference external" href="https://doi.org/10.1023/A:1012873910884">Cockburn &amp; Shu 2001</a> is a good start.</p>
+<p>We define, on each element, a local approximation space <span class="math notranslate nohighlight">\(\mathbb{V}^k\)</span>
+consisting of functions <span class="math notranslate nohighlight">\(\psi\)</span> of degree <span class="math notranslate nohighlight">\(k\)</span>. These functions are
+element-local and may be discontinuous across interfaces. In <code class="docutils literal notranslate"><span class="pre">Athelas</span></code> we use
+the Lagrange interpolating polynomials</p>
+<div class="math notranslate nohighlight" id="equation-lagrange">
+<span class="eqno">(2)<a class="headerlink" href="#equation-lagrange" title="Link to this equation">#</a></span>\[\begin{split}\ell_p(\eta)
+= \prod_{\substack{q=1\\q\neq p}}^{k+1} \frac{\eta - \eta_q}{\eta_p - \eta_q}\end{split}\]</div>
+<p>with <span class="math notranslate nohighlight">\(\eta \in [-\frac{1}{2}, \frac{1}{2}]\)</span> denoting the element
+local reference coordinates.
+Note that the Lagrange polynomials have the quality
+<span class="math notranslate nohighlight">\(\ell_p(\eta_q) = \delta_{pq}\)</span> for Kronecker delta <span class="math notranslate nohighlight">\(\delta_{pq}\)</span>.</p>
+<p>The nodes <span class="math notranslate nohighlight">\(\eta_q\)</span> are the <span class="math notranslate nohighlight">\(k+1\)</span> Gauss-Legendre points on
+<span class="math notranslate nohighlight">\([-\frac{1}{2}, \frac{1}{2}]\)</span>, with weights <span class="math notranslate nohighlight">\(\omega_q\)</span> that sum to
+one. The same points are the quadrature nodes of every element integral, so
+the solution and the quadrature are collocated. Gauss-Legendre quadrature on
+<span class="math notranslate nohighlight">\(k+1\)</span> points is exact for polynomials of degree <span class="math notranslate nohighlight">\(2k+1\)</span>. The nodes
+are interior to the element, so the face values are found by evaluation of
+<span class="math notranslate nohighlight">\(\ell_q\)</span> at <span class="math notranslate nohighlight">\(\eta = \pm\frac{1}{2}\)</span>.</p>
+<section id="the-mass-measure">
+<h2>The mass measure<a class="headerlink" href="#the-mass-measure" title="Link to this heading">#</a></h2>
+<p>Before we proceed, we seek a relationship between the geometry of an element
+<span class="math notranslate nohighlight">\((r^\nu)\)</span>, the coordinates <span class="math notranslate nohighlight">\((r, m, \eta)\)</span>, and the density
+<span class="math notranslate nohighlight">\(\rho\)</span>.</p>
+<p>Let <span class="math notranslate nohighlight">\(A = r^\nu\)</span> and let <span class="math notranslate nohighlight">\(J = \partial_\eta r\)</span> be the Jacobian of
+the map from the reference coordinate to the radius. Because
+<span class="math notranslate nohighlight">\(dm = \rho\,r^\nu\,dr\)</span>, the mass per unit <span class="math notranslate nohighlight">\(\eta\)</span> is</p>
+<div class="math notranslate nohighlight" id="equation-mass-measure">
+<span class="eqno">(3)<a class="headerlink" href="#equation-mass-measure" title="Link to this equation">#</a></span>\[\mu(\eta) = \partial_\eta m = \rho\,A\,J.\]</div>
+<p>Each point of fixed <span class="math notranslate nohighlight">\(\eta\)</span> moves with the fluid and keeps its mass, so
+<span class="math notranslate nohighlight">\(\partial_t \mu = 0\)</span>.
+With <span class="math notranslate nohighlight">\(\tau = 1/\rho\)</span>, Equation
+<a class="reference internal" href="#equation-mass-measure">(3)</a> gives the identity</p>
+<div class="math notranslate nohighlight" id="equation-mu-tau">
+<span class="eqno">(4)<a class="headerlink" href="#equation-mu-tau" title="Link to this equation">#</a></span>\[A\,J = \mu\,\tau.\]</div>
+<p>The left side is the current volume per unit <span class="math notranslate nohighlight">\(\eta\)</span>. The right side
+holds only the fixed measure and the evolved specific volume, so the
+identity gives the element Jacobians, volumes, and radial coordinates from
+the solution. The element volume is
+<span class="math notranslate nohighlight">\(\int_{-1/2}^{1/2} \mu\,\tau\,d\eta\)</span>, and the node radii follow from the
+partial integrals of <span class="math notranslate nohighlight">\(\mu\tau\)</span>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">Athelas</span></code> uses this identity to keep the mesh consistent with the evolved
+specific volume (<a class="reference internal" href="#hydro-gcl"><span class="std std-ref">Mesh motion and the geometric conservation law</span></a>).</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>These considerations are unique to Lagrangian DG – Eulerian methods,
+which do not need to update a mesh, are simpler in this regard.</p>
+</div>
+</section>
+<section id="the-reference-form">
+<h2>The reference form<a class="headerlink" href="#the-reference-form" title="Link to this heading">#</a></h2>
+<p>Before we write down the DG method, notice that, with
+<span class="math notranslate nohighlight">\(\partial_m = \mu^{-1}\partial_\eta\)</span>, we may write Equation
+<a class="reference internal" href="#equation-leuler">(1)</a> as</p>
+<div class="math notranslate nohighlight" id="equation-leuler-eta">
+<span class="eqno">(5)<a class="headerlink" href="#equation-leuler-eta" title="Link to this equation">#</a></span>\[\mu\,\partial_t \mathbf{U} + \partial_\eta \left( A\,F(\mathbf{U}) \right)
+= \mu S,\]</div>
+<p>where <span class="math notranslate nohighlight">\(\mu\)</span> is the reference mass measure of Equation
+<a class="reference internal" href="#equation-mass-measure">(3)</a> and <span class="math notranslate nohighlight">\(S = S^\nu + S^\Phi + S^G + S^H\)</span>. This is the
+form of the equations that we will primarily use.</p>
+</section>
+<section id="the-weak-form">
+<h2>The weak form<a class="headerlink" href="#the-weak-form" title="Link to this heading">#</a></h2>
+<p>We are now equipped to write down the DG method.
+We first approximate the solution to <span class="math notranslate nohighlight">\(\mathbf{U}\)</span> on each
+element as <span class="math notranslate nohighlight">\(\mathbf{U}_h\)</span> given by a basis expansion of functions in
+<span class="math notranslate nohighlight">\(\mathbb{V}^k\)</span>:</p>
+<div class="math notranslate nohighlight" id="equation-u-h">
+<span class="eqno">(6)<a class="headerlink" href="#equation-u-h" title="Link to this equation">#</a></span>\[\mathbf{U}_h(\eta, t) = \sum_{q=1}^{k + 1}\mathbf{U}_{q}(t) \ell_{q}(\eta).\]</div>
+<p>On an element <span class="math notranslate nohighlight">\(\mathcal{K}\)</span>, let</p>
+<div class="math notranslate nohighlight" id="equation-inner-product">
+<span class="eqno">(7)<a class="headerlink" href="#equation-inner-product" title="Link to this equation">#</a></span>\[\langle f, g \rangle_\mathcal{K} = \int_{-1/2}^{1/2} f\,g\,d\eta\]</div>
+<p>denote the inner product in the reference coordinate.</p>
+<p>We are now ready to state the DG formulation used in <code class="docutils literal notranslate"><span class="pre">Athelas</span></code>. We seek
+<span class="math notranslate nohighlight">\(\mathbf{U}_h \in \mathbb{V}^k\)</span> such that, for every element
+<span class="math notranslate nohighlight">\(\mathcal{K}\)</span> and every <span class="math notranslate nohighlight">\(\psi \in \mathbb{V}^k\)</span>,</p>
+<div class="math notranslate nohighlight" id="equation-weak-form">
+<span class="eqno">(8)<a class="headerlink" href="#equation-weak-form" title="Link to this equation">#</a></span>\[\langle \mu\,\partial_t \mathbf{U}_h, \psi \rangle_\mathcal{K}
+- \langle A\,F(\mathbf{U}_h), \partial_\eta \psi \rangle_\mathcal{K}
++ \Big[ A\,\widehat{F}\,\psi \Big]_{-1/2}^{1/2}
+= \langle \mu\,S, \psi \rangle_\mathcal{K}.\]</div>
+<p>Equation <a class="reference internal" href="#equation-weak-form">(8)</a> follows from multiplication of Equation
+<a class="reference internal" href="#equation-leuler-eta">(5)</a> by <span class="math notranslate nohighlight">\(\psi\)</span>, integration over the element, and
+integration by parts of the flux term. The solution is discontinuous at the
+faces, so the face term uses a numerical flux,
+<span class="math notranslate nohighlight">\(\widehat{F} = (-u^*, P^*, P^* u^*)^T\)</span>, with the contact velocity
+<span class="math notranslate nohighlight">\(u^*\)</span> and pressure <span class="math notranslate nohighlight">\(P^*\)</span> from a Riemann solver for the Lagrangian
+equations.</p>
+<p>The test functions <span class="math notranslate nohighlight">\(\psi\)</span> come from the same space <span class="math notranslate nohighlight">\(\mathbb{V}^k\)</span>
+as the solution <span class="math notranslate nohighlight">\(\mathbf{U}_h\)</span>. A method with this property is a
+<em>Galerkin</em> method. A method whose test space is different from the solution
+space is a <em>Petrov-Galerkin</em> method.</p>
+<p>We proceed by identifying the test functions <span class="math notranslate nohighlight">\(\psi\)</span> with our
+DG basis functions <span class="math notranslate nohighlight">\(\ell_p\)</span>. We evaluate each inner product with
+the Gauss-Legendre quadrature on the nodes <span class="math notranslate nohighlight">\(\eta_q\)</span>. Because the
+solution and the quadrature are collocated, the Kronecker delta property
+of the Lagrange basis collapses many of the integrals in
+Equation <a class="reference internal" href="#equation-weak-form">(8)</a>. For example, with the expansion <a class="reference internal" href="#equation-u-h">(6)</a>, the time
+derivative term becomes</p>
+<div class="math notranslate nohighlight" id="equation-mass-term">
+<span class="eqno">(9)<a class="headerlink" href="#equation-mass-term" title="Link to this equation">#</a></span>\[\begin{split}\begin{aligned}
+\langle \mu\,\partial_t \mathbf{U}_h, \ell_p \rangle_\mathcal{K}
+&amp;= \int_{-1/2}^{1/2} \mu(\eta)
+   \sum_{j=1}^{k+1} \frac{d\mathbf{U}_j}{dt}\,\ell_j(\eta)\,\ell_p(\eta)\,
+   d\eta \\
+&amp;\approx \sum_{q=1}^{k+1} \omega_q\,\mu_q
+   \sum_{j=1}^{k+1} \frac{d\mathbf{U}_j}{dt}\,
+   \ell_j(\eta_q)\,\ell_p(\eta_q) \\
+&amp;= \sum_{q=1}^{k+1} \omega_q\,\mu_q\,\frac{d\mathbf{U}_q}{dt}\,
+   \delta_{pq} \\
+&amp;= \omega_p\,\mu_p\,\frac{d\mathbf{U}_p}{dt}.
+\end{aligned}\end{split}\]</div>
+<p>The second line is the quadrature, with <span class="math notranslate nohighlight">\(\mu_q = \mu(\eta_q)\)</span>. The
+third line uses <span class="math notranslate nohighlight">\(\ell_j(\eta_q) = \delta_{jq}\)</span> and
+<span class="math notranslate nohighlight">\(\ell_p(\eta_q) = \delta_{pq}\)</span>. This is the time derivative of the
+<span class="math notranslate nohighlight">\(p\)</span>-th component of the basis expansion. For a nodal basis, as we have
+adopted with our basis <span class="math notranslate nohighlight">\(\ell_p\)</span>, this corresponds to the solution at
+a element local quadrature point!</p>
+<p>The product <span class="math notranslate nohighlight">\(\ell_j\ell_p\)</span> has
+degree <span class="math notranslate nohighlight">\(2k\)</span>, so the quadrature is exact where <span class="math notranslate nohighlight">\(\mu\)</span> is constant
+or linear in the element. The mass matrix</p>
+<div class="math notranslate nohighlight" id="equation-mass-matrix">
+<span class="eqno">(10)<a class="headerlink" href="#equation-mass-matrix" title="Link to this equation">#</a></span>\[M_{pj} = \langle \mu\,\ell_j, \ell_p \rangle_\mathcal{K}
+\approx \omega_p\,\mu_p\,\delta_{pj}\]</div>
+<p>is thus diagonal, and it is fixed in time because <span class="math notranslate nohighlight">\(\mu\)</span> is fixed.</p>
+<p>Doing the same for the rest of the terms in Equation <a class="reference internal" href="#equation-weak-form">(8)</a>,
+noting that the volume integral containing the flux does not collapse,
+we reach a set of evolution equations for the nodal values on the element
+<span class="math notranslate nohighlight">\(\mathcal{K}_i\)</span>:</p>
+<div class="math notranslate nohighlight" id="equation-semi-discrete">
+<span class="eqno">(11)<a class="headerlink" href="#equation-semi-discrete" title="Link to this equation">#</a></span>\[\begin{split}\begin{aligned}
+\frac{d\mathbf{U}_p}{dt}
+= \frac{1}{\omega_p\,\mu_p} \Bigg[\,
+  &amp;\sum_{q=1}^{k+1} \omega_q\,A_q\,F(\mathbf{U}_q)\,
+    \partial_\eta \ell_p(\eta_q) \\
+  &amp;- A_{i+1/2}\,\widehat{F}_{i+1/2}\,\ell_p\!\left(\tfrac{1}{2}\right)
+  + A_{i-1/2}\,\widehat{F}_{i-1/2}\,\ell_p\!\left(-\tfrac{1}{2}\right)
+  \Bigg]
++ S_p.
+\end{aligned}\end{split}\]</div>
+<p>The first term is the volume integral of the flux.
+The flux is evaluated at the nodes, <span class="math notranslate nohighlight">\(F(\mathbf{U}_q)\)</span>.
+This term describes <em>intra-cell fluxes</em>.
+The second and third terms are the face fluxes, with
+<span class="math notranslate nohighlight">\(A_{i\pm1/2} = r_{i\pm1/2}^\nu\)</span> and the numerical flux
+<span class="math notranslate nohighlight">\(\widehat{F}_{i\pm1/2}\)</span> of each face. These terms, familiar from finite
+volume methods, describe <em>inter-cell fluxes</em>.
+The Gauss-Legendre nodes are interior, so <span class="math notranslate nohighlight">\(\ell_p(\pm\frac{1}{2})\)</span>
+is not zero and every node receives a part of each face flux.
+The sources are, in principle, evaluated nodally, but some exceptions exist.
+The geometric source uses the weak form of <a class="reference internal" href="#hydro-geometric-source"><span class="std std-ref">The geometric source</span></a>. The gravitational
+source applies the same weak pressure operator to a gravitational pressure,
+so that a hydrostatic state is in exact balance (<a class="reference internal" href="gravity.html"><span class="doc">Gravity</span></a>).</p>
+<div class="admonition-remark admonition">
+<p class="admonition-title">Remark</p>
+<p>The semi-discrete form above has a close relation to finite volume
+methods. For <span class="math notranslate nohighlight">\(k = 0\)</span> there is one node, at <span class="math notranslate nohighlight">\(\eta = 0\)</span>, with
+<span class="math notranslate nohighlight">\(\omega_1 = 1\)</span> and <span class="math notranslate nohighlight">\(\ell_1 = 1\)</span>. Then
+<span class="math notranslate nohighlight">\(\partial_\eta \ell_1 = 0\)</span>, <span class="math notranslate nohighlight">\(\omega_1\mu_1 = \Delta m_i\)</span> is the
+mass of the element, and Equation <a class="reference internal" href="#equation-semi-discrete">(11)</a> becomes</p>
+<div class="math notranslate nohighlight" id="equation-src-hydro-numerics-0">
+<span class="eqno">(12)<a class="headerlink" href="#equation-src-hydro-numerics-0" title="Link to this equation">#</a></span>\[\frac{d\mathbf{U}_i}{dt}
+= -\frac{(A\widehat{F})_{i+1/2} - (A\widehat{F})_{i-1/2}}{\Delta m_i}
++ S_i,\]</div>
+<p>the first-order Godunov scheme in mass coordinates. Whereas higher-order
+finite volume methods reconstructs a polynomial from the neighboring cells,
+DG methods evolve the high-order representation of each element directly.</p>
+<p>For every <span class="math notranslate nohighlight">\(k\)</span>, the cell average follows a finite volume style
+conservation law. Multiply Equation <a class="reference internal" href="#equation-semi-discrete">(11)</a> by
+<span class="math notranslate nohighlight">\(\omega_p\mu_p\)</span> and sum over <span class="math notranslate nohighlight">\(p\)</span>. Because
+<span class="math notranslate nohighlight">\(\sum_p \ell_p = 1\)</span>, the volume term sums to zero and each face term
+sums to the face flux:</p>
+<div class="math notranslate nohighlight" id="equation-cell-average">
+<span class="eqno">(13)<a class="headerlink" href="#equation-cell-average" title="Link to this equation">#</a></span>\[\Delta m_i\,\frac{d\overline{\mathbf{U}}_i}{dt}
+= -(A\widehat{F})_{i+1/2} + (A\widehat{F})_{i-1/2}
++ \sum_{p=1}^{k+1} \omega_p\,\mu_p\,S_p,\]</div>
+<p>with <span class="math notranslate nohighlight">\(\overline{\mathbf{U}}_i\)</span> the mass-weighted average of
+<span class="math notranslate nohighlight">\(\mathbf{U}_h\)</span> on the element.</p>
+<p>The intra-cell flux (volume term) has no
+finite volume equivalent. It moves the solution between the nodes of an
+element, and so evolves its slope and higher modes, but it does not change
+the element total. Only the inter-cell (face) fluxes move a conserved
+quantity between elements.</p>
+<p><strong>The cell average is a conserved quantity.</strong> Each face flux leaves one
+element and enters its neighbor with the opposite sign, so in the sum of
+Equation <a class="reference internal" href="#equation-cell-average">(13)</a> over all elements the interior faces cancel.
+Without sources, the total over the domain changes only through the
+fluxes at the two physical boundaries. The DG method is thus conservative
+of the cell average in the same sense as a finite volume method.</p>
+</div>
+</section>
+<section id="the-numerical-flux">
+<h2>The numerical flux<a class="headerlink" href="#the-numerical-flux" title="Link to this heading">#</a></h2>
+<p>At each interior face, the traces of the two elements define a Riemann
+problem. The specific volume and the velocity at the face come from
+evaluation of the expansion <a class="reference internal" href="#equation-u-h">(6)</a> at <span class="math notranslate nohighlight">\(\eta = \pm\frac{1}{2}\)</span>, and
+the pressure and the sound speed <span class="math notranslate nohighlight">\(c_s\)</span> come from the equation of state.
+The internal energy at the face is the extrapolation of the nodal internal
+energy, <span class="math notranslate nohighlight">\(e_f = \sum_p \ell_p(\pm\frac{1}{2})\,(E_p - \frac{1}{2}u_p^2)\)</span>,
+and not <span class="math notranslate nohighlight">\(E - \frac{1}{2}u^2\)</span> of the face values. Where the kinetic
+energy dominates, the latter is a small difference of two extrapolated values
+and loses accuracy.
+<code class="docutils literal notranslate"><span class="pre">Athelas</span></code> solves the Riemann problem with an acoustic Godunov solver. With
+the Lagrangian impedance <span class="math notranslate nohighlight">\(z\)</span> on each side, the contact velocity and
+pressure are</p>
+<div class="math notranslate nohighlight" id="equation-riemann">
+<span class="eqno">(14)<a class="headerlink" href="#equation-riemann" title="Link to this equation">#</a></span>\[\begin{split}\begin{aligned}
+u^* &amp;= \frac{P_L - P_R + z_L u_L + z_R u_R}{z_L + z_R}, \\[6pt]
+P^* &amp;= \frac{z_R P_L + z_L P_R + z_L z_R\,(u_L - u_R)}{z_L + z_R}.
+\end{aligned}\end{split}\]</div>
+<p>The acoustic impedance is <span class="math notranslate nohighlight">\(z = \rho c_s\)</span>. Across a strong shock or a
+strong compression, the acoustic impedance can give a negative intermediate
+specific volume. <code class="docutils literal notranslate"><span class="pre">Athelas</span></code> therefore uses the impedance</p>
+<div class="math notranslate nohighlight" id="equation-impedance">
+<span class="eqno">(15)<a class="headerlink" href="#equation-impedance" title="Link to this equation">#</a></span>\[z = \max\left(\rho c_s,\; \sqrt{\rho\,[P]_+},\; -\rho\,[u]\right),\]</div>
+<p>with <span class="math notranslate nohighlight">\([P]\)</span> the pressure on the opposite side minus the pressure on
+this side, <span class="math notranslate nohighlight">\([u] = u_R - u_L\)</span>, and <span class="math notranslate nohighlight">\([x]_+ = \max(x, 0)\)</span>
+(Chan et al. <a class="reference external" href="https://doi.org/10.1016/j.compfluid.2021.105056">2021</a>, method 1). In smooth flow <span class="math notranslate nohighlight">\(z = \rho c_s\)</span>,
+and the solver is the acoustic solver.
+For a uniform state, <span class="math notranslate nohighlight">\(u^* = u\)</span> and <span class="math notranslate nohighlight">\(P^* = P\)</span>.</p>
+<p>All three components of the numerical flux,
+<span class="math notranslate nohighlight">\(\widehat{F} = (-u^*, P^*, P^* u^*)^T\)</span>, use the same <span class="math notranslate nohighlight">\(u^*\)</span> and
+<span class="math notranslate nohighlight">\(P^*\)</span>. The flux <span class="math notranslate nohighlight">\(-A u^*\)</span> of the specific volume is the rate at
+which the face sweeps volume. The energy flux <span class="math notranslate nohighlight">\(P^* u^*\)</span> is the work done
+at the face. The face itself moves with <span class="math notranslate nohighlight">\(u^*\)</span>
+(<a class="reference internal" href="#hydro-gcl"><span class="std std-ref">Mesh motion and the geometric conservation law</span></a>). The radiation uses the same <span class="math notranslate nohighlight">\(u^*\)</span> as its mesh
+velocity at the faces (<a class="reference internal" href="radiation_numerics.html"><span class="doc">Radiation Discretization</span></a>).</p>
+</section>
+<section id="the-time-step">
+<span id="hydro-timestep"></span><h2>The time step<a class="headerlink" href="#the-time-step" title="Link to this heading">#</a></h2>
+<p>The time step must keep the cell average of each element admissible
+and ensure stability of the explicit solution.
+The hydrodynamics time step is</p>
+<div class="math notranslate nohighlight" id="equation-hydro-dt">
+<span class="eqno">(16)<a class="headerlink" href="#equation-hydro-dt" title="Link to this equation">#</a></span>\[\Delta t = \frac{\mathrm{CFL}}{2k + 1}\,
+\min_i \frac{\Delta r_i}{S_i},\]</div>
+<p>with <span class="math notranslate nohighlight">\(k\)</span> the polynomial degree, <span class="math notranslate nohighlight">\(\Delta r_i\)</span> the width of
+element <span class="math notranslate nohighlight">\(i\)</span>, and <span class="math notranslate nohighlight">\(S_i\)</span> its signal speed. The factor
+<span class="math notranslate nohighlight">\(1/(2k+1)\)</span> is the stability limit of the DG method.</p>
+<p>The signal speed is the largest of three speeds:</p>
+<ul class="simple">
+<li><p>the sound speed <span class="math notranslate nohighlight">\(c_s\)</span> at the nodes and at the two faces of
+the element;</p></li>
+<li><p>at each face, the Eulerian wave speed <span class="math notranslate nohighlight">\(\tau z\)</span> on the side of
+element <span class="math notranslate nohighlight">\(i\)</span>, with the impedance <span class="math notranslate nohighlight">\(z\)</span> of Equation
+<a class="reference internal" href="#equation-impedance">(15)</a> from the trace of element <span class="math notranslate nohighlight">\(i\)</span>.</p></li>
+</ul>
+<p>With Equation <a class="reference internal" href="#equation-impedance">(15)</a>,</p>
+<div class="math notranslate nohighlight" id="equation-src-hydro-numerics-1">
+<span class="eqno">(17)<a class="headerlink" href="#equation-src-hydro-numerics-1" title="Link to this equation">#</a></span>\[\tau z = \max\left(c_s,\; \sqrt{\tau\,[P]_+},\; -[u]\right).\]</div>
+<p>Each term bounds one failure of the update:</p>
+<ul class="simple">
+<li><p><strong>Acoustic,</strong> <span class="math notranslate nohighlight">\(c_s\)</span>. A sound wave does not cross the element in
+one step. In smooth flow this term sets the step.</p></li>
+<li><p><strong>Compression,</strong> <span class="math notranslate nohighlight">\(-[u]\)</span>. The specific volume changes by the
+velocity difference of the faces,
+<span class="math notranslate nohighlight">\(\Delta\tau = \Delta t\,(u^*_{i+1/2} - u^*_{i-1/2})/\Delta m_i\)</span>.
+If the faces approach at <span class="math notranslate nohighlight">\(|[u]|\)</span>, the bound
+<span class="math notranslate nohighlight">\(\Delta t &lt; \Delta r / |[u]|\)</span> keeps the faces from crossing in one
+step.</p></li>
+<li><p><strong>Pressure,</strong> <span class="math notranslate nohighlight">\(\sqrt{\tau\,[P]_+}\)</span>. A pressure jump accelerates the
+element. The bound keeps the face displacement from this acceleration
+smaller than <span class="math notranslate nohighlight">\(\Delta r\)</span> in one step. The term is non-zero only on
+the side with the lower pressure.</p></li>
+</ul>
+<p>At a strong shock into cold gas, <span class="math notranslate nohighlight">\(c_s\)</span> of the cold side is small,
+but <span class="math notranslate nohighlight">\(|[u]|\)</span> and <span class="math notranslate nohighlight">\([P]\)</span> are large. The acoustic term alone then
+gives a step that can invert the cold element.</p>
+<p>With radiation, the sound speed includes the trapped radiation,</p>
+<div class="math notranslate nohighlight" id="equation-src-hydro-numerics-2">
+<span class="eqno">(18)<a class="headerlink" href="#equation-src-hydro-numerics-2" title="Link to this equation">#</a></span>\[c_{\mathrm{eff}}^2 = c_s^2 + \frac{4}{9}\,e_r,\]</div>
+<p>with <span class="math notranslate nohighlight">\(e_r\)</span> the specific radiation energy, at the nodes and faces.
+Above we have assumed fully trapped radiation with an adiabatic indec for
+radiation of 4/3.</p>
+</section>
+<section id="mesh-motion-and-the-geometric-conservation-law">
+<span id="hydro-gcl"></span><h2>Mesh motion and the geometric conservation law<a class="headerlink" href="#mesh-motion-and-the-geometric-conservation-law" title="Link to this heading">#</a></h2>
+<p>On a moving mesh, the volume of each element must agree with its evolved
+specific volume. This requirement is the geometric conservation law (GCL).
+With the volume coordinate <span class="math notranslate nohighlight">\(X\)</span>, with <span class="math notranslate nohighlight">\(dX = A\,dr\)</span> (<span class="math notranslate nohighlight">\(X = r\)</span>
+in planar and <span class="math notranslate nohighlight">\(X = r^3/3\)</span> in spherical geometry), the volume of
+element <span class="math notranslate nohighlight">\(\mathcal{K}_i\)</span> is <span class="math notranslate nohighlight">\(V_i = X_{i+1/2} - X_{i-1/2}\)</span>. The faces
+move with the fluid, <span class="math notranslate nohighlight">\(\partial_t r_{i\pm1/2} = u^*_{i\pm1/2}\)</span>, so
+<span class="math notranslate nohighlight">\(\partial_t X_{i\pm1/2} = A_{i\pm1/2}\,u^*_{i\pm1/2}\)</span> and</p>
+<div class="math notranslate nohighlight" id="equation-gcl-mesh">
+<span class="eqno">(19)<a class="headerlink" href="#equation-gcl-mesh" title="Link to this equation">#</a></span>\[\frac{dV_i}{dt} = (A u^*)_{i+1/2} - (A u^*)_{i-1/2}.\]</div>
+<p>The specific volume component of Equation <a class="reference internal" href="#equation-cell-average">(13)</a> has the flux
+<span class="math notranslate nohighlight">\(-u\)</span> and no source:</p>
+<div class="math notranslate nohighlight" id="equation-gcl-tau">
+<span class="eqno">(20)<a class="headerlink" href="#equation-gcl-tau" title="Link to this equation">#</a></span>\[\Delta m_i\,\frac{d\overline{\tau}_i}{dt}
+= (A u^*)_{i+1/2} - (A u^*)_{i-1/2}.\]</div>
+<p>The element volume is <span class="math notranslate nohighlight">\(V_i = \int_{-1/2}^{1/2}\mu\,\tau\,d\eta =
+\Delta m_i\,\overline{\tau}_i\)</span>, so Equations <a class="reference internal" href="#equation-gcl-mesh">(19)</a> and
+<a class="reference internal" href="#equation-gcl-tau">(20)</a> give the same change of volume. The discrete specific volume
+equation and the motion of the faces agree because one <span class="math notranslate nohighlight">\(u^*\)</span> is both
+the flux of <span class="math notranslate nohighlight">\(\tau\)</span> and the velocity of the face.</p>
+<p><code class="docutils literal notranslate"><span class="pre">Athelas</span></code> satisfies the GCL by construction. It does not integrate the
+face positions separately. It advances only the inner boundary face with
+<span class="math notranslate nohighlight">\(u^*\)</span>. All other faces and nodes come from the cumulative integral</p>
+<div class="math notranslate nohighlight" id="equation-mesh-from-tau">
+<span class="eqno">(21)<a class="headerlink" href="#equation-mesh-from-tau" title="Link to this equation">#</a></span>\[X(\eta) = X_\mathrm{inner} + \int \mu\,\tau\,d\eta,\]</div>
+<p>which follows from Equation <a class="reference internal" href="#equation-mu-tau">(4)</a>, and from inversion of
+<span class="math notranslate nohighlight">\(X(r)\)</span>. The mesh thus cannot drift away from the evolved specific
+volume, also not through the errors of the time integrator.</p>
+</section>
+<section id="the-geometric-source">
+<span id="hydro-geometric-source"></span><h2>The geometric source<a class="headerlink" href="#the-geometric-source" title="Link to this heading">#</a></h2>
+<p>The geometric source of the momentum equation is <span class="math notranslate nohighlight">\(S^\nu_u = \nu P
+\tau/r\)</span> (<a class="reference internal" href="hydro.html"><span class="doc">Lagrangian Hydrodynamics Equations</span></a>). In the reference form it has a simpler shape. Because
+<span class="math notranslate nohighlight">\(\partial_\eta A = \nu r^{\nu-1}\partial_\eta r = \nu A J/r\)</span>, Equation
+<a class="reference internal" href="#equation-mu-tau">(4)</a> gives</p>
+<div class="math notranslate nohighlight" id="equation-geom-eta">
+<span class="eqno">(22)<a class="headerlink" href="#equation-geom-eta" title="Link to this equation">#</a></span>\[\mu\,S^\nu_u = \frac{\nu P\,\mu\tau}{r} = \frac{\nu P\,A J}{r}
+= P\,\partial_\eta A.\]</div>
+<p>The momentum equation is then</p>
+<div class="math notranslate nohighlight" id="equation-momentum-eta">
+<span class="eqno">(23)<a class="headerlink" href="#equation-momentum-eta" title="Link to this equation">#</a></span>\[\mu\,\partial_t u + \partial_\eta (A P) - P\,\partial_\eta A = \cdots,\]</div>
+<p>and the flux and the source together leave the force <span class="math notranslate nohighlight">\(A\,\partial_\eta
+P\)</span>. A uniform pressure gives no force.</p>
+<p>The discrete form must keep this balance. In the weak form the source is
+<span class="math notranslate nohighlight">\(\left&lt; P\,\partial_\eta A, \ell_p \right&gt;_\mathcal{K}\)</span>. <code class="docutils literal notranslate"><span class="pre">Athelas</span></code>
+takes the nodal pressure <span class="math notranslate nohighlight">\(P_p\)</span> out of the integral and integrates the
+remainder by parts:</p>
+<div class="math notranslate nohighlight" id="equation-geom-weak">
+<span class="eqno">(24)<a class="headerlink" href="#equation-geom-weak" title="Link to this equation">#</a></span>\[\left&lt; P\,\partial_\eta A, \ell_p \right&gt;_\mathcal{K}
+\approx P_p \left&lt; \partial_\eta A, \ell_p \right&gt;_\mathcal{K}
+= P_p \left( \Big[ A\,\ell_p \Big]_{-1/2}^{1/2}
+- \left&lt; A, \partial_\eta \ell_p \right&gt;_\mathcal{K} \right).\]</div>
+<p>The right side needs <span class="math notranslate nohighlight">\(A\)</span> only at the nodes and the faces.</p>
+<p>For a uniform pressure at rest, <span class="math notranslate nohighlight">\(P^* = P\)</span>. The flux terms of Equation
+<a class="reference internal" href="#equation-weak-form">(8)</a> for the momentum, moved to the right side, are</p>
+<div class="math notranslate nohighlight" id="equation-src-hydro-numerics-3">
+<span class="eqno">(25)<a class="headerlink" href="#equation-src-hydro-numerics-3" title="Link to this equation">#</a></span>\[\left&lt; A P, \partial_\eta \ell_p \right&gt;_\mathcal{K}
+- \Big[ A\,P\,\ell_p \Big]_{-1/2}^{1/2}
+= -P \left( \Big[ A\,\ell_p \Big]_{-1/2}^{1/2}
+- \left&lt; A, \partial_\eta \ell_p \right&gt;_\mathcal{K} \right).\]</div>
+<p>This is the negative of Equation <a class="reference internal" href="#equation-geom-weak">(24)</a>. Both use the same
+quadrature, so the two cancel exactly, for any degree and any placement of
+the nodes. A uniform pressure at rest thus stays at rest in spherical
+geometry.</p>
+</section>
+</section>
+
+
+                </article>
+              
+
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="numerical_methods.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Numerical Methods</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="radiation_numerics.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Radiation Discretization</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item"><div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> Contents
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-mass-measure">The mass measure</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-reference-form">The reference form</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-weak-form">The weak form</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-numerical-flux">The numerical flux</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-time-step">The time step</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#mesh-motion-and-the-geometric-conservation-law">Mesh motion and the geometric conservation law</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-geometric-source">The geometric source</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+<div class="bd-footer-content__inner container">
+  
+  <div class="footer-item">
+    
+<p class="component-author">
+By Brandon L. Barker
+</p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+
+  <p class="copyright">
+    
+      © Copyright 2024-2026, Brandon L. Barker.
+      <br/>
+    
+  </p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+</div>
+          </footer>
+        
+
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9"></script>
+
+  <footer class="bd-footer">
+  </footer>
+  </body>
+</html>

@@ -1,0 +1,710 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Saha Ionization Model &#8212; Athelas v0.10.0 documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/sphinx-book-theme.css?v=4418a689" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=a0fb6060" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=90905a2f556bf617f1a9"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9" />
+
+    <script src="../_static/documentation_options.js?v=63349871"></script>
+    <script src="../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=f281be69"></script>
+    <script src="../_static/scripts/sphinx-book-theme.js?v=fab101a9"></script>
+    <script async="async" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'src/saha';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="canonical" href="https://athelas-astro.github.io/athelas/src/saha.html" />
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Engines" href="engines.html" />
+    <link rel="prev" title="Gravity" href="gravity.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">Athelas v0.10.0 documentation</p>
+  
+</a></div>
+        <div class="sidebar-primary-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        <div class="sidebar-primary-item"><nav class="bd-links bd-docs-nav" aria-label="Main">
+    <div class="bd-toc-item navbar-nav active">
+        <ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="introduction.html">Introduction</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="getting_started.html">Getting Started</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="building.html">Building</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html">Configuration</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="physics.html">Physics</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="hydro.html">Lagrangian Hydrodynamics Equations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="radiation.html">Radiation Transport</a></li>
+<li class="toctree-l2"><a class="reference internal" href="gravity.html">Gravity</a></li>
+<li class="toctree-l2 current active"><a class="current reference internal" href="#">Saha Ionization Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="engines.html">Engines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mixing.html">Mixing</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="numerical_methods.html">Numerical Methods</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="hydro_numerics.html">Discontinuous Galerkin Lagrangian Hydrodynamics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="radiation_numerics.html">Radiation Discretization</a></li>
+<li class="toctree-l2"><a class="reference internal" href="nonlinear_solver.html">Nonlinear Solver</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="limiters.html">Limiters</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="slope_limiters.html">Slope Limiters</a></li>
+<li class="toctree-l3"><a class="reference internal" href="bound_enforcing_limiters.html">Bound-Enforcing Limiters</a></li>
+</ul>
+</details></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="problem_setup.html">Problem Setup</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="progenitor.html">Progenitor Problem Generator</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="output.html">Output</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="history.html">History Output</a></li>
+<li class="toctree-l2"><a class="reference internal" href="diagnostics.html">Diagnostics</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="developer_guide.html">Developer Guide</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="contributing.html">Contributing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="sphinx-doc.html">How to Use Sphinx for Writing Docs</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="reference.html">Reference</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="schema_reference.html">Input Deck Reference</a></li>
+</ul>
+</details></li>
+</ul>
+
+    </div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+
+<div class="sbt-scroll-pixel-helper"></div>
+
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item"><button class="sidebar-toggle primary-toggle btn btn-sm" title="Toggle primary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <span class="fa-solid fa-bars"></span>
+</button></div>
+      
+    </div>
+  
+  
+    <div class="header-article-items__end">
+      
+        <div class="header-article-item">
+
+<div class="article-header-buttons">
+
+
+
+
+
+<div class="dropdown dropdown-download-buttons">
+  <button class="btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Download this page">
+    <i class="fas fa-download"></i>
+  </button>
+  <ul class="dropdown-menu">
+      
+      
+      
+      <li><a href="../_sources/src/saha.rst" target="_blank"
+   class="btn btn-sm btn-download-source-button dropdown-item"
+   title="Download source file"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-file"></i>
+  </span>
+<span class="btn__text-container">.rst</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li>
+<button onclick="window.print()"
+  class="btn btn-sm btn-download-pdf-button dropdown-item"
+  title="Print to PDF"
+  data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-file-pdf"></i>
+  </span>
+<span class="btn__text-container">.pdf</span>
+</button>
+</li>
+      
+  </ul>
+</div>
+
+
+
+
+<button onclick="toggleFullScreen()"
+  class="btn btn-sm btn-fullscreen-button pst-navbar-icon"
+  title="Fullscreen mode"
+  data-bs-placement="bottom" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-expand"></i>
+  </span>
+
+</button>
+
+
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div>
+
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+<button class="sidebar-toggle secondary-toggle btn btn-sm pst-navbar-icon" title="Toggle secondary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <span class="fa-solid fa-list"></span>
+</button>
+</div></div>
+      
+    </div>
+  
+</div>
+</div>
+              
+              
+
+<div id="jb-print-docs-body" class="onlyprint">
+    <h1>Saha Ionization Model</h1>
+    <!-- Table of contents -->
+    <div id="print-main-content">
+        <div id="jb-print-toc">
+            
+            <div>
+                <h2> Contents </h2>
+            </div>
+            <nav aria-label="Page">
+                <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#equations">Equations</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#numerical-method">Numerical Method</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#heavy-species-mean-charge">Heavy-Species Mean Charge</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#ionization-energy-reference">Ionization Energy Reference</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#thermodynamic-derivatives">Thermodynamic Derivatives</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#atomic-data">Atomic Data</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#configuration">Configuration</a></li>
+</ul>
+            </nav>
+        </div>
+    </div>
+</div>
+
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="saha-ionization-model">
+<h1>Saha Ionization Model<a class="headerlink" href="#saha-ionization-model" title="Link to this heading">#</a></h1>
+<p><code class="docutils literal notranslate"><span class="pre">Athelas</span></code> models ionization equilibrium with the non-degenerate
+Saha-Boltzmann equations. The model calculates the ionization fractions and
+mean charge of each selected atomic species. The ionization state changes the
+electron pressure and the gas internal energy. Therefore, Athelas solves the
+ionization state during each temperature inversion.</p>
+<section id="equations">
+<h2>Equations<a class="headerlink" href="#equations" title="Link to this heading">#</a></h2>
+<p>The Saha-Boltzmann equation for ionization state <span class="math notranslate nohighlight">\(s\)</span> is</p>
+<div class="math notranslate nohighlight" id="equation-saha">
+<span class="eqno">(1)<a class="headerlink" href="#equation-saha" title="Link to this equation">#</a></span>\[\frac{n_{k,s+1}n_e}{n_{k,s}} = K_{k,s}(T)
+= \frac{2g_{k,s+1}}{g_{k,s}}
+\left(\frac{2\pi m_e k_B T}{h^2}\right)^{3/2}
+\exp\left(-\frac{\chi_{k,s}}{k_B T}\right).\]</div>
+<p>Here, <span class="math notranslate nohighlight">\(n_{k,s}\)</span> is the number density of species <span class="math notranslate nohighlight">\(k\)</span> in charge
+state <span class="math notranslate nohighlight">\(s\)</span>. The value <span class="math notranslate nohighlight">\(n_e\)</span> is the total electron number density.
+The value <span class="math notranslate nohighlight">\(\chi_{k,s}\)</span> is the energy required to change the ion from
+state <span class="math notranslate nohighlight">\(s\)</span> to state <span class="math notranslate nohighlight">\(s+1\)</span>.</p>
+<p>Define <span class="math notranslate nohighlight">\(y_{k,s}=n_{k,s}/n_k\)</span>, where <span class="math notranslate nohighlight">\(n_k\)</span> is the number density of
+nuclei. Conservation of nuclei gives</p>
+<div class="math notranslate nohighlight" id="equation-src-saha-0">
+<span class="eqno">(2)<a class="headerlink" href="#equation-src-saha-0" title="Link to this equation">#</a></span>\[\sum_{s=0}^{Z_k}y_{k,s}=1.\]</div>
+<p>The Saha recurrence and mean charge are</p>
+<div class="math notranslate nohighlight" id="equation-src-saha-1">
+<span class="eqno">(3)<a class="headerlink" href="#equation-src-saha-1" title="Link to this equation">#</a></span>\[\frac{y_{k,s+1}}{y_{k,s}} = \frac{K_{k,s}(T)}{n_e},
+\qquad
+\bar Z_k = \sum_{s=0}^{Z_k}s\,y_{k,s}.\]</div>
+<p>All detailed Saha species use the same electron density. Charge neutrality
+gives</p>
+<div class="math notranslate nohighlight" id="equation-charge-neutrality">
+<span class="eqno">(4)<a class="headerlink" href="#equation-charge-neutrality" title="Link to this equation">#</a></span>\[n_e = n_{e,\mathrm{mean}} + \sum_k n_k\bar Z_k(T,n_e).\]</div>
+<p>The first term is the electron density from species that use the mean-charge
+model.</p>
+</section>
+<section id="numerical-method">
+<h2>Numerical Method<a class="headerlink" href="#numerical-method" title="Link to this heading">#</a></h2>
+<p>Athelas evaluates each ionization ladder in logarithmic space. For one
+element, define the unnormalized log weights</p>
+<div class="math notranslate nohighlight" id="equation-src-saha-2">
+<span class="eqno">(5)<a class="headerlink" href="#equation-src-saha-2" title="Link to this equation">#</a></span>\[\ell_{k,0} = 0,
+\qquad
+\ell_{k,s} = \sum_{j=0}^{s-1}
+\left[\ln K_{k,j}(T)-\ln n_e\right].\]</div>
+<p>The code uses log-sum-exp to normalize the weights:</p>
+<div class="math notranslate nohighlight" id="equation-src-saha-3">
+<span class="eqno">(6)<a class="headerlink" href="#equation-src-saha-3" title="Link to this equation">#</a></span>\[y_{k,s} = \exp\left[
+\ell_{k,s}-\operatorname{LSE}
+(\ell_{k,0},\ldots,\ell_{k,Z_k})\right].\]</div>
+<p>This form prevents overflow for high-charge species. A bracketed scalar solve
+finds <span class="math notranslate nohighlight">\(x=\ln n_e\)</span> from</p>
+<div class="math notranslate nohighlight" id="equation-src-saha-4">
+<span class="eqno">(7)<a class="headerlink" href="#equation-src-saha-4" title="Link to this equation">#</a></span>\[G(x) = e^x - n_{e,\mathrm{mean}}
+- \sum_k n_k\bar Z_k(T,e^x) = 0.\]</div>
+<p>This residual is monotone. The neutral and fully ionized limits give a
+physical bracket. Isotopes with the same atomic number share one electronic
+ladder.</p>
+<p>The electron-density solve is part of a bracketed temperature inversion. Each
+temperature trial updates the ionization state and the EOS terms. The outer
+residual uses either specific internal energy or pressure, as required by the
+caller.</p>
+</section>
+<section id="heavy-species-mean-charge">
+<h2>Heavy-Species Mean Charge<a class="headerlink" href="#heavy-species-mean-charge" title="Link to this heading">#</a></h2>
+<p>Species outside the detailed Saha set use the <a class="reference external" href="https://doi.org/10.1016/S0065-2199(08)60145-1">More</a> fit to the
+finite-temperature Thomas-Fermi model. The fit supplies a continuous mean
+charge as a function of temperature, density, nuclear charge, and atomic mass.
+It includes pressure ionization. It approaches full ionization at high
+temperature.</p>
+<p>The model represents a continuous charge between integer states with two
+adjacent diagnostic fractions. These fractions preserve the mean charge. They
+are not a statistical charge distribution.</p>
+<p>The fit is an average-atom closure. It does not represent shell structure or a
+detailed distribution of charge states. Use detailed Saha species when those
+features are important and the non-degenerate Saha assumptions are valid.</p>
+</section>
+<section id="ionization-energy-reference">
+<h2>Ionization Energy Reference<a class="headerlink" href="#ionization-energy-reference" title="Link to this heading">#</a></h2>
+<p>All atomic species use the neutral atom as the ionization-energy reference.
+For a mean charge between integer states, Athelas linearly interpolates the
+next ionization potential. This construction is continuous. The same mean
+charge supplies the free-electron density and the ionization energy.</p>
+<p>The nuclear electron fraction from the composition remains available for
+nuclear bookkeeping. The Paczynski electron pressure and degeneracy terms use
+the free-electron fraction from the ionization model. The ion number density,
+free-electron fraction, and ionization energy all use the same atomic-mass
+reference, <span class="math notranslate nohighlight">\(N_A/A\)</span>.</p>
+</section>
+<section id="thermodynamic-derivatives">
+<h2>Thermodynamic Derivatives<a class="headerlink" href="#thermodynamic-derivatives" title="Link to this heading">#</a></h2>
+<p>The Paczynski heat capacity <span class="math notranslate nohighlight">\(c_v\)</span>, <span class="math notranslate nohighlight">\((\partial p/\partial T)_\rho\)</span>,
+and <span class="math notranslate nohighlight">\((\partial p/\partial\rho)_T\)</span> include the response of the
+ionization state. Three sums, <span class="math notranslate nohighlight">\(\sigma_1\)</span>, <span class="math notranslate nohighlight">\(\sigma_2\)</span>, and
+<span class="math notranslate nohighlight">\(\sigma_3\)</span>, supply this response.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>The response enters through the nondegenerate electron pressure and the
+ionization energy. The derivatives treat the degenerate electron pressure,
+which depends on the free electron fraction, at a fixed free electron
+fraction. The omitted terms are small: where the ionization state changes,
+the electrons are nondegenerate, and where the electrons are degenerate,
+the gas is heavily ionized.</p>
+</div>
+<p>Let <span class="math notranslate nohighlight">\(\Phi_{k,s}\)</span> be the cumulative ionization energy of charge state
+<span class="math notranslate nohighlight">\(s\)</span>:</p>
+<div class="math notranslate nohighlight" id="equation-src-saha-5">
+<span class="eqno">(8)<a class="headerlink" href="#equation-src-saha-5" title="Link to this equation">#</a></span>\[\Phi_{k,0} = 0,
+\qquad
+\Phi_{k,s} = \sum_{j=0}^{s-1}\chi_{k,j}.\]</div>
+<p>Let <span class="math notranslate nohighlight">\(\nu_k = \bar A X_k / A_k\)</span> be the number fraction of species
+<span class="math notranslate nohighlight">\(k\)</span>. Then</p>
+<div class="math notranslate nohighlight" id="equation-saha-sigmas">
+<span class="eqno">(9)<a class="headerlink" href="#equation-saha-sigmas" title="Link to this equation">#</a></span>\[\sigma_1 = \sum_k \nu_k \operatorname{Var}_k(s),
+\qquad
+\sigma_2 = \sum_k \nu_k \operatorname{Cov}_k(s, \Phi),
+\qquad
+\sigma_3 = \sum_k \nu_k \operatorname{Var}_k(\Phi),\]</div>
+<p>with the moments taken over the populations <span class="math notranslate nohighlight">\(y_{k,s}\)</span>. For example,
+<span class="math notranslate nohighlight">\(\operatorname{Cov}_k(s,\Phi) = \sum_s y_{k,s}(s-\bar Z_k)
+(\Phi_{k,s}-\bar\Phi_k)\)</span>.</p>
+<p>These sums are the exact linear response of the Saha populations. The log
+weight of state <span class="math notranslate nohighlight">\(s\)</span> is</p>
+<div class="math notranslate nohighlight" id="equation-src-saha-6">
+<span class="eqno">(10)<a class="headerlink" href="#equation-src-saha-6" title="Link to this equation">#</a></span>\[\ln y_{k,s} = \tfrac{3}{2}s\ln T - \frac{\Phi_{k,s}}{k_B T} - s\ln n_e
++ \text{const},\]</div>
+<p>so</p>
+<div class="math notranslate nohighlight" id="equation-src-saha-7">
+<span class="eqno">(11)<a class="headerlink" href="#equation-src-saha-7" title="Link to this equation">#</a></span>\[\frac{\partial\bar Z_k}{\partial\ln T}\bigg|_{n_e}
+= \tfrac{3}{2}\operatorname{Var}_k(s)
+  + \frac{\operatorname{Cov}_k(s,\Phi)}{k_B T},
+\qquad
+\frac{\partial\bar Z_k}{\partial\ln n_e}\bigg|_T
+= -\operatorname{Var}_k(s).\]</div>
+<p>The derivatives of the ionization energy <span class="math notranslate nohighlight">\(\bar\Phi_k\)</span> are the same,
+with <span class="math notranslate nohighlight">\(s\)</span> replaced by <span class="math notranslate nohighlight">\(\Phi\)</span> in the first argument of each moment.
+The charge-neutrality constraint couples all species through <span class="math notranslate nohighlight">\(n_e\)</span>.
+This gives the <span class="math notranslate nohighlight">\(\sigma_1 + \bar y\)</span> denominators in the Paczynski
+expressions.</p>
+<p>For one active transition between states <span class="math notranslate nohighlight">\(r\)</span> and <span class="math notranslate nohighlight">\(r+1\)</span>, with
+upper fraction <span class="math notranslate nohighlight">\(y\)</span>, the sums reduce to the standard Paczynski form:
+<span class="math notranslate nohighlight">\(\nu y(1-y)\)</span>, <span class="math notranslate nohighlight">\(\nu\chi_r y(1-y)\)</span>, and <span class="math notranslate nohighlight">\(\nu\chi_r^2 y(1-y)\)</span>.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>Atomic level <span class="math notranslate nohighlight">\(j\)</span> holds <span class="math notranslate nohighlight">\(\chi_{k,j}\)</span> for the transition
+<span class="math notranslate nohighlight">\(j\to j+1\)</span>. State <span class="math notranslate nohighlight">\(s\)</span> is reached through level <span class="math notranslate nohighlight">\(s-1\)</span>, so
+<span class="math notranslate nohighlight">\(\Phi_{k,s}\)</span> is the prefix sum through level <span class="math notranslate nohighlight">\(s-1\)</span>. The code
+computes central moments about <span class="math notranslate nohighlight">\(\bar Z_k\)</span> and <span class="math notranslate nohighlight">\(\bar\Phi_k\)</span>. This
+keeps the variance of a nearly single-state species free of cancellation.</p>
+</div>
+<p>Species that use the mean-charge model do not contribute to the sums. Their
+mean charge follows the fit, but the derivatives omit its response.</p>
+</section>
+<section id="atomic-data">
+<h2>Atomic Data<a class="headerlink" href="#atomic-data" title="Link to this heading">#</a></h2>
+<p>Athelas reads ionization potentials and statistical weights from data files.
+The repository supplies data based on the NIST database:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">data/atomic_data_ionization.dat</span></code></p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">data/atomic_data_degeneracy_factors.dat</span></code></p></li>
+</ul>
+<p>The current model uses ground-state statistical weights. It does not include
+temperature-dependent partition functions.</p>
+</section>
+<section id="configuration">
+<h2>Configuration<a class="headerlink" href="#configuration" title="Link to this heading">#</a></h2>
+<p>Enable ionization in the <code class="docutils literal notranslate"><span class="pre">physics</span></code> table. Set the atomic data paths and the
+detailed Saha species in the <code class="docutils literal notranslate"><span class="pre">ionization</span></code> table:</p>
+<div class="highlight-lua notranslate"><div class="highlight"><pre><span></span><span class="nv">config</span><span class="p">.</span><span class="py">physics</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="c1">-- ...</span>
+<span class="w">  </span><span class="nv">ionization</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="p">}</span>
+
+<span class="nv">config</span><span class="p">.</span><span class="py">ionization</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nv">fn_ionization</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"../data/atomic_data_ionization.dat"</span><span class="p">,</span>
+<span class="w">  </span><span class="nv">fn_degeneracy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"../data/atomic_data_degeneracy_factors.dat"</span><span class="p">,</span>
+<span class="w">  </span><span class="nv">saha_species</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="w"> </span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">3</span><span class="w"> </span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="mi">2</span><span class="p">,</span><span class="w"> </span><span class="mi">4</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">},</span>
+<span class="p">}</span>
+</pre></div>
+</div>
+<p>Each selector is a <code class="docutils literal notranslate"><span class="pre">{Z,</span> <span class="pre">A}</span></code> pair. It must match exactly one composition
+species. The example selects H1, He3, and He4. Athelas applies the detailed
+Saha model to these species. All remaining atomic species use the More
+finite-temperature Thomas-Fermi mean-charge model.</p>
+<p>The mean-charge model supplies one continuous charge <code class="docutils literal notranslate"><span class="pre">Zbar</span></code>. Athelas uses
+this charge for the free-electron density and the Paczynski degeneracy terms.
+It also interpolates the atomic ionization potentials between adjacent integer
+charge states. Thus, the same charge defines the ionization-energy reservoir.</p>
+</section>
+</section>
+
+
+                </article>
+              
+
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="gravity.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Gravity</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="engines.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Engines</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item"><div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> Contents
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#equations">Equations</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#numerical-method">Numerical Method</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#heavy-species-mean-charge">Heavy-Species Mean Charge</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#ionization-energy-reference">Ionization Energy Reference</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#thermodynamic-derivatives">Thermodynamic Derivatives</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#atomic-data">Atomic Data</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#configuration">Configuration</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+<div class="bd-footer-content__inner container">
+  
+  <div class="footer-item">
+    
+<p class="component-author">
+By Brandon L. Barker
+</p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+
+  <p class="copyright">
+    
+      © Copyright 2024-2026, Brandon L. Barker.
+      <br/>
+    
+  </p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+</div>
+          </footer>
+        
+
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9"></script>
+
+  <footer class="bd-footer">
+  </footer>
+  </body>
+</html>
