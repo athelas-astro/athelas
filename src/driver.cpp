@@ -340,9 +340,9 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
   const auto nx = pin_->param()->get<int>("mesh.nx");
   const int nnodes = pin_->param()->get<int>("basis.nnodes");
 
-  // For nodal DG, evolved is (ix, node, var)
-  const auto cfl =
-      compute_cfl(pin_->param()->get<double>("problem.cfl"), nnodes);
+  // The deck Courant number. Each package scales it by the stability factor
+  // of its own discretization (timestepper/cfl.hpp).
+  const auto cfl = pin_->param()->get<double>("problem.cfl");
   const bool rad_active = pin->param()->get<bool>("physics.radiation.enabled");
   const bool rad_implicit =
       rad_active && pin->param()->get<bool>("radiation.implicit");

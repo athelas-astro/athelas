@@ -31,7 +31,7 @@ schema.problem = {
   cfl = {
     type = "double",
     required = true,
-    doc = "CFL double for timestep control. Must be > 0.",
+    doc = "Courant number for timestep control. Must be > 0. Each package scales it by the stability factor of its own discretization: 1 / (2p + 1) for the explicit DG hydro and explicit radiation packages (capped at 0.95). The gravity package uses it unscaled.",
   },
   params = {
     required = true,

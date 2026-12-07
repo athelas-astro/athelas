@@ -13,6 +13,7 @@
 #include "kokkos_types.hpp"
 #include "loop_layout.hpp"
 #include "pgen/problem_in.hpp"
+#include "timestepper/cfl.hpp"
 #include <limits>
 
 namespace athelas::fluid {
@@ -23,7 +24,8 @@ using eos::EOS;
 HydroPackage::HydroPackage(const ProblemIn *pin, int n_stages, int order,
                            BoundaryConditions *bcs, double cfl, int nx,
                            bool active)
-    : active_(active), nx_(nx), cfl_(cfl), bcs_(bcs),
+    : active_(active), nx_(nx), cfl_(dg_hyperbolic_cfl(cfl, order)),
+      bcs_(bcs),
       dFlux_num_("hydro::dFlux_num_", nx + 2 + 1, 3),
       u_f_l_("hydro::u_f_l_", nx + 2, 3), u_f_r_("hydro::u_f_r_", nx + 2, 3),
       delta_("hydro :: delta", n_stages, nx_ + 2, order, 3) {}
