@@ -193,8 +193,8 @@ void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
 
   if (rad_enabled) {
     section("Radiation");
-    const auto disc = p->get<std::string>("radiation.discretization");
-    row("discretization", disc);
+    row("transport",
+        p->get<bool>("radiation.implicit") ? "implicit" : "explicit");
     row("transport model", p->get<std::string>("radiation.model"));
     row("BC (inner)", p->get<std::string>("radiation.bc.i"));
     row("BC (outer)", p->get<std::string>("radiation.bc.o"));
@@ -216,7 +216,7 @@ void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
       row("opacity", opac_type);
     }
     row("opacity floor", p->get<std::string>("opacity.floors.type"));
-    if (disc == "implicit") {
+    if (p->get<bool>("radiation.implicit")) {
       row("step control",
           std::format(
               "dE/E <= {}, dE_mode <= {}, df <= {}",

@@ -124,7 +124,7 @@ config.limiter = {
 }
 
 config.radiation = {
-  discretization = "implicit",
+  implicit = true,
   model = "m1_sipg",
   timestep = {
     max_fractional_change_e = 0.05,

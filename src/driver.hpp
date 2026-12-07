@@ -43,7 +43,7 @@ class Driver {
         history_(std::make_unique<HistoryOutput>(
             pin->param()->get<std::string>("output.hist_fn"),
             pin->param()->get<std::string>("output.dir"),
-            pin->param()->get<bool>("output.history_enabled"))) {
+            pin->param()->get<bool>("output.history_enabled"), restart_)) {
     initialize(pin.get());
   }
 
