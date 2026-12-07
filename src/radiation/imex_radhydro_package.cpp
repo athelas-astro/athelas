@@ -17,6 +17,7 @@
 #include "loop_layout.hpp"
 #include "pgen/problem_in.hpp"
 #include "radiation/rad_utilities.hpp"
+#include "timestepper/cfl.hpp"
 
 namespace athelas::radiation {
 using basis::NodalBasis, basis::basis_eval;
@@ -236,7 +237,7 @@ void radiation_source_rate(const StageData &stage_data,
 RadHydroPackage::RadHydroPackage(const ProblemIn *pin, int n_stages, int nq,
                                  BoundaryConditions *bcs, double cfl, int nx,
                                  bool active)
-    : active_(active), cfl_(cfl),
+    : active_(active), cfl_(dg_hyperbolic_cfl(cfl, nq)),
       llf_damping_coefficient_(
           pin->param()->get<double>("radiation.llf_damping_coefficient")),
       bcs_(bcs), dFlux_num_("hydro::dFlux_num_", nx + 2 + 1, 5),

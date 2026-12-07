@@ -998,7 +998,7 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - double
      - —
      - No
-     - CFL double for timestep control. Must be > 0.
+     - Courant number for timestep control. Must be > 0. Each package scales it by the stability factor of its own discretization: 1 / (2p + 1) for the explicit DG hydro and explicit radiation packages (capped at 0.95). The gravity package uses it unscaled.
    * - ``name``
      - string
      - —
