@@ -83,12 +83,11 @@ void HistoryOutput::write(const MeshState &mesh_state, const Mesh &mesh,
     header_written_ = true;
   } else if (!existing_header_.empty()) {
     if (existing_header_ != header()) {
-      throw_athelas_error(
-          "History file " + output_dir_ + "/" + filename_ +
-          " has different columns than this run. "
-          "Restart with the same configuration, or "
-          "move the file away.\n  file: " + existing_header_ +
-          "\n  run:  " + header());
+      throw_athelas_error("History file " + output_dir_ + "/" + filename_ +
+                          " has different columns than this run. "
+                          "Restart with the same configuration, or "
+                          "move the file away.\n  file: " +
+                          existing_header_ + "\n  run:  " + header());
     }
     existing_header_.clear();
   }

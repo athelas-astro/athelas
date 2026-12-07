@@ -193,8 +193,8 @@ void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
 
   if (rad_enabled) {
     section("Radiation");
-    row("transport", p->get<bool>("radiation.implicit") ? "implicit"
-                                                        : "explicit");
+    row("transport",
+        p->get<bool>("radiation.implicit") ? "implicit" : "explicit");
     row("transport model", p->get<std::string>("radiation.model"));
     row("BC (inner)", p->get<std::string>("radiation.bc.i"));
     row("BC (outer)", p->get<std::string>("radiation.bc.o"));

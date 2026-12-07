@@ -418,11 +418,10 @@ ProblemIn::ProblemIn(
     // terms in the implicit radiation package. Explicit transport does not
     // assemble these terms. Reject this combination instead of silently
     // reverting to the pure M1 operator.
-    athelas_requires(
-        model != "m1_sipg" || rad_implicit,
-        "[radiation] block: radiation.model = 'm1_sipg' requires "
-        "radiation.implicit = true; explicit radiation transport "
-        "does not assemble the SIPG operator.");
+    athelas_requires(model != "m1_sipg" || rad_implicit,
+                     "[radiation] block: radiation.model = 'm1_sipg' requires "
+                     "radiation.implicit = true; explicit radiation transport "
+                     "does not assemble the SIPG operator.");
     params_->add("radiation.model", model);
 
     // llf_damping_coefficient sets beta = 1 / (1 + C tau); C = 0 recovers
