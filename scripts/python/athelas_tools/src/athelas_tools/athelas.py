@@ -114,7 +114,9 @@ class History:
     radius reaches or exceeds the photosphere radius, or where the shock cell
     index reaches the photosphere cell index. The cell test matters when the
     photosphere is in the outermost cell: the shock then leaves the grid
-    without its radius passing the photosphere radius. Only rows with a finite
+    without its radius passing the photosphere radius, and the shock search
+    reports a surface shock at most in the second-to-last cell, so there the
+    test accepts the cell next to the photosphere. Only rows with a finite
     shock radius and a valid, finite photosphere radius are considered.
     Returns ``None`` if the required tracker columns are absent or breakout
     never occurs in the run.
@@ -147,7 +149,12 @@ class History:
     if all(col in self.columns for col in cells):
       shock_cell = self.data[:, self.columns[shock_cell_index]][valid]
       photosphere_cell = self.data[:, self.columns["Photosphere Cell Index"]]
-      above |= shock_cell >= photosphere_cell[valid]
+      # A surface shock is reported at most in the second-to-last cell, so
+      # with the photosphere in the outermost cell (the largest photosphere
+      # cell of the run) the shock reaches it in the cell next to it.
+      ph = photosphere_cell[valid]
+      outermost = ph == np.nanmax(ph)
+      above |= shock_cell >= np.where(outermost, ph - 1, ph)
     if not np.any(above):
       return None
 

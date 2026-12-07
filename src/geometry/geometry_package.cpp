@@ -17,8 +17,7 @@ GeometryPackage::GeometryPackage(const ProblemIn *pin, const int n_stages,
   const int nx = pin->param()->get<int>("mesh.nx");
   const bool rad_active = pin->param()->get<bool>("physics.radiation.enabled");
   radiation_explicit_ =
-      rad_active &&
-      pin->param()->get<std::string>("radiation.discretization") == "explicit";
+      rad_active && !pin->param()->get<bool>("radiation.implicit");
   int nvars_geom = 1; // sources velocity
   if (radiation_explicit_) {
     nvars_geom++;

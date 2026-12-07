@@ -403,14 +403,8 @@ ProblemIn::ProblemIn(
           "option from [radiation] block.");
     }
 
-    const std::string discretization_type =
-        rad_block->get<std::string>("discretization");
-    if (discretization_type != "implicit" &&
-        discretization_type != "explicit") {
-      throw_athelas_error(
-          "radiation.discretization must be 'explicit' or 'implicit'.");
-    }
-    params_->add("radiation.discretization", discretization_type);
+    const bool rad_implicit = rad_block->get<bool>("implicit");
+    params_->add("radiation.implicit", rad_implicit);
 
     // Radiation transport model. "m1" (the default) uses the pure M1
     // operator; explicit transport can still damp the LLF jump term through
@@ -425,9 +419,9 @@ ProblemIn::ProblemIn(
     // assemble these terms. Reject this combination instead of silently
     // reverting to the pure M1 operator.
     athelas_requires(
-        model != "m1_sipg" || discretization_type == "implicit",
+        model != "m1_sipg" || rad_implicit,
         "[radiation] block: radiation.model = 'm1_sipg' requires "
-        "radiation.discretization = 'implicit'; explicit radiation transport "
+        "radiation.implicit = true; explicit radiation transport "
         "does not assemble the SIPG operator.");
     params_->add("radiation.model", model);
 
@@ -443,8 +437,8 @@ ProblemIn::ProblemIn(
     // would also double count the thick-limit diffusion. Reject a nonzero
     // coefficient rather than silently ignoring it.
     athelas_requires(
-        discretization_type != "implicit" || llf_damping_coefficient == 0.0,
-        "[radiation] block: radiation.discretization = 'implicit' requires "
+        !rad_implicit || llf_damping_coefficient == 0.0,
+        "[radiation] block: radiation.implicit = true requires "
         "llf_damping_coefficient = 0; LLF damping is only implemented for "
         "explicit transport. Use radiation.model = 'm1_sipg' for the "
         "implicit diffusion limit.");
@@ -478,7 +472,7 @@ ProblemIn::ProblemIn(
     }
 
     // implicit radiation timestep controls
-    if (discretization_type == "implicit") {
+    if (rad_implicit) {
       sol::table timestep = radiation["timestep"];
       const double max_frac_change_e =
           timestep.get<double>("max_fractional_change_e");
@@ -628,8 +622,7 @@ ProblemIn::ProblemIn(
       throw_athelas_error(
           "Periodic radiation boundaries must be set on both sides.");
     }
-    if (discretization_type == "implicit" &&
-        rad_i_type == bc::BcType::Periodic) {
+    if (rad_implicit && rad_i_type == bc::BcType::Periodic) {
       throw_athelas_error(
           "Implicit radiation does not support periodic boundaries.");
     }

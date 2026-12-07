@@ -1023,11 +1023,11 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - Default
      - Required
      - Description
-   * - ``discretization``
-     - string
+   * - ``implicit``
+     - bool
      - —
      - No
-     - Spatial discretization of the transport term. Options: 'implicit' or 'explicit'.
+     - Time treatment of the radiation transport. true: implicit, in the implicit radiation solve (needs an IMEX integrator). false: explicit.
    * - ``llf_damping_coefficient``
      - double
      - ``0.0``
@@ -1037,7 +1037,7 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - string
      - ``m1``
      - No
-     - Radiation transport model. 'm1' uses the pure M1 operator. 'm1_sipg' (the hybrid M1-SIPG model) requires radiation.discretization = 'implicit'; it fades the M1 nonequilibrium energy flux by the thick weight theta and supplies the diffusion limit with a complete SIPG operator.
+     - Radiation transport model. 'm1' uses the pure M1 operator. 'm1_sipg' (the hybrid M1-SIPG model) requires radiation.implicit = true; it fades the M1 nonequilibrium energy flux by the thick weight theta and supplies the diffusion limit with a complete SIPG operator.
 
 
 ``newton``

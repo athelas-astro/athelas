@@ -61,7 +61,7 @@ config.limiter = {
 }
 
 config.radiation = {
-  discretization = "explicit",
+  implicit = false,
 }
 
 config.eos = {

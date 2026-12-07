@@ -344,9 +344,8 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
   const auto cfl =
       compute_cfl(pin_->param()->get<double>("problem.cfl"), nnodes);
   const bool rad_active = pin->param()->get<bool>("physics.radiation.enabled");
-  const auto radiation_discretization =
-      rad_active ? pin->param()->get<std::string>("radiation.discretization")
-                 : std::string{};
+  const bool rad_implicit =
+      rad_active && pin->param()->get<bool>("radiation.implicit");
   const bool comps_active =
       pin->param()->get<bool>("physics.composition.enabled");
   const bool ni_heating_active =
@@ -418,7 +417,7 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
   mesh_state_.register_field("dtau_dt", DataPolicy::OneCopy,
                              "Specific-volume RHS", nx + 2, nnodes);
 
-  if (rad_active && radiation_discretization == "implicit") {
+  if (rad_implicit) {
     mesh_state_.register_field(
         "radiation_timestep_history", DataPolicy::OneCopy,
         "Previous accepted radiation state for timestep control",
@@ -542,13 +541,13 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
   // NOTE: Hydro/RadHydro should be registered first
   const bool pkg_active = true;
   if (rad_active) {
-    if (radiation_discretization == "implicit") {
+    if (rad_implicit) {
       manager_->add_package(
           HydroPackage{pin, n_stages, nnodes, bcs_.get(), cfl, nx, pkg_active});
       manager_->add_package(ImplicitRadiationMomentsPackage{
           pin, n_stages, nnodes, bcs_.get(), nx, pkg_active});
     }
-    if (radiation_discretization == "explicit") {
+    if (!rad_implicit) {
       manager_->add_package(RadHydroPackage{pin, n_stages, nnodes, bcs_.get(),
                                             cfl, nx, pkg_active});
     }

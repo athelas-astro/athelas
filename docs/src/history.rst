@@ -40,6 +40,12 @@ The relevant controls are:
 The output directory is controlled by the normal command-line ``-o`` option or
 the corresponding parsed ``output.dir`` parameter.
 
+A new run (``-i``) replaces an existing history file of the same name. A
+restart (``-r``) appends to the existing file. Before the first appended row,
+the restart checks that the file's header names the same columns as the
+restarted run, and stops with an error if it does not (for example, when the
+restart enables different physics).
+
 Built-In Quantities
 -------------------
 

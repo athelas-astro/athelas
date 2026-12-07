@@ -65,7 +65,7 @@ config.limiter = {
 }
 
 config.radiation = {
-  discretization = "implicit",
+  implicit = true,
   timestep = {
     max_fractional_change_e = 0.01,
     max_change_f = 0.01,

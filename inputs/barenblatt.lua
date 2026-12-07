@@ -90,7 +90,7 @@ config.limiter = {
 }
 
 config.radiation = {
-  discretization = "implicit",
+  implicit = true,
   model = "m1_sipg",
   sipg = {
     penalty = 1.0,

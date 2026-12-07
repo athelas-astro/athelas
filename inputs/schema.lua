@@ -345,16 +345,16 @@ schema.limiter = {
 -- radiation
 -- -------------------------
 schema.radiation = {
-  discretization = {
-    type = "string",
+  implicit = {
+    type = "bool",
     required = { when = "physics.radiation", is_true = true },
-    doc = "Spatial discretization of the transport term. Options: 'implicit' or 'explicit'.",
+    doc = "Time treatment of the radiation transport. true: implicit, in the implicit radiation solve (needs an IMEX integrator). false: explicit.",
   },
   model = {
     type = "string",
     default = "m1",
     options = { "m1", "m1_sipg" },
-    doc = "Radiation transport model. 'm1' uses the pure M1 operator. 'm1_sipg' (the hybrid M1-SIPG model) requires radiation.discretization = 'implicit'; it fades the M1 nonequilibrium energy flux by the thick weight theta and supplies the diffusion limit with a complete SIPG operator.",
+    doc = "Radiation transport model. 'm1' uses the pure M1 operator. 'm1_sipg' (the hybrid M1-SIPG model) requires radiation.implicit = true; it fades the M1 nonequilibrium energy flux by the thick weight theta and supplies the diffusion limit with a complete SIPG operator.",
   },
   llf_damping_coefficient = {
     type = "double",
@@ -381,7 +381,7 @@ schema.radiation = {
   timestep = {
     max_fractional_change_e = {
       type = "double",
-      required = { when = "radiation.discretization", equals = "implicit" },
+      required = { when = "radiation.implicit", is_true = true },
       doc = "Maximum allowed fractional change in cell-average radiation energy. Timestep control for implicit transport.",
     },
     max_fractional_change_e_mode = {
@@ -396,7 +396,7 @@ schema.radiation = {
     },
     max_change_f = {
       type = "double",
-      required = { when = "radiation.discretization", equals = "implicit" },
+      required = { when = "radiation.implicit", is_true = true },
       doc = "Maximum allowed absolute change in radiation reduced flux. Timestep control for implicit transport.",
     },
   },

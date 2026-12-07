@@ -78,7 +78,7 @@ config.radiation = {
     thick_exponent = 2,
     flux_limiter = true,
   },
-  discretization = "implicit",
+  implicit = true,
   timestep = {
     max_fractional_change_e = 0.025,
     max_change_f = 0.1,
