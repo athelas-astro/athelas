@@ -52,9 +52,22 @@ struct TransportFaceScratch {
   AthelasArray2D<double> flux_num; // numerical fluxes at faces
   // Numerical flux derivatives per face: A_left = dF_hat/dU_L (left state) and
   // A_right = dF_hat/dU_R (right state). Rows and columns are in
-  // detail::newton_var order: rows (Er, Fr), columns (Er, Fr, v).
+  // detail::newton_var order: rows (Er, Fr), columns (Er, Fr, v, specific
+  // total fluid energy). The energy column holds the derivative with respect
+  // to the specific internal energy of the trace (the frame velocity).
   AthelasArray3D<double> A_left;
   AthelasArray3D<double> A_right;
+};
+
+// The lagged data of the frame velocity of the Newton iterate, per face
+// (refresh_frame_velocity). Index i is the face between cells i - 1 (left)
+// and i (right). Only the interior faces are set.
+struct LaggedContactData {
+  AthelasArray1D<double> z_left;
+  AthelasArray1D<double> z_right;
+  AthelasArray1D<double> sound_speed;
+  AthelasArray1D<double> pressure_left;
+  AthelasArray1D<double> pressure_right;
 };
 
 // Coefficients of the hybrid M1-SIPG radiation-energy operator. Only
@@ -140,10 +153,6 @@ struct SolveScratch {
   SolveScratch(int nx, int nq, bool flux_limiter, bool ionization);
 
   AthelasArray3D<double> state, trial;
-
-  // Mesh velocity at the volume nodes, (cell, node). Frozen in each inner
-  // solve and refreshed with the face velocity (refresh_frame_velocity).
-  AthelasArray2D<double> node_velocity;
 
   // Per node/control: q, h, Pi, H. Pi and H remain nodal.
   AthelasArray3D<double> coordinates, trial_coordinates;
@@ -350,29 +359,36 @@ class ImplicitRadiationMomentsPackage : public implicit::ImplicitSystem {
   void p0_residual_rows(const StageContext &ctx, AthelasArray2D<double> out,
                         AthelasArray3D<double> state) const;
   void p0_jacobian_rows(const StageContext &ctx) const;
+
   // Solve the coupled temperature/Saha state at a decoded trial state and
   // freeze its EOS lambda for the inner residual.
   auto solve_trial_ionization(StageContext &ctx, AthelasArray3D<double> state)
       -> bool;
+
   // Set the frame (face and node) velocity of the stage from the velocity of
   // scratch_.state. Return true when it changed.
   auto refresh_frame_velocity(const StageData &stage) -> bool;
+
   // Freeze the constitutive data and transport coefficients at U (evolved
   // column order); scratch_.state and scratch_.temperature hold U.
   auto freeze_constitutive_at(StageData &stage_data, AthelasArray3D<double> U)
       -> bool;
+
   // Refresh the raw constitutive data at scratch_.state. flux_limiter: also
   // evaluate the thick flux limiter (once per implicit solve).
   bool refresh_raw_constitutive(StageData &stage_data,
                                 bool flux_limiter = false);
   void report_invalid_constitutive(StageData &stage, int invalid) const;
+
   // Freeze the raw constitutive data of the last refresh (a copy).
   void freeze_raw_constitutive();
   SolveScratch scratch_;
+
   // The context of the stage that begin_stage set, and the stage solver's
   // workspace.
   std::optional<StageContext> stage_ctx_;
   implicit::NewtonViews views_;
+
   // Host copy of the state at the line-search base (reports only).
   AthelasArray3D<double>::HostMirror probe_state_;
 
@@ -385,8 +401,11 @@ class ImplicitRadiationMomentsPackage : public implicit::ImplicitSystem {
   // Grouped scratch (see struct definitions above).
   TransportFaceScratch faces_;
   SipgScratch sipg_;
+  LaggedContactData lagged_contact_;
+
   // The implicit rates of initialize_stage_zero_rhs, (cell, row).
   AthelasArray2D<double> stage_zero_rates_;
+
   // The caller's evolved (v, e, E, F) while compute_candidate_saha_state
   // copies a candidate there for the Saha solve.
   AthelasArray3D<double> saha_entry_;

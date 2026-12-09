@@ -7,6 +7,8 @@
 #include "basis/polynomial_basis.hpp"
 #include "bc/boundary_conditions.hpp"
 #include "eos/eos_variant.hpp"
+#include "fluid/fluid_utilities.hpp"
+#include "fluid/thermodynamic_reconstruction.hpp"
 #include "geometry/mesh.hpp"
 #include "kokkos_abstraction.hpp"
 #include "loop_layout.hpp"
@@ -25,6 +27,34 @@ namespace face_var = detail::face_var;
 namespace newton_var = detail::newton_var;
 namespace state_var = detail::state_var;
 using detail::newton_index;
+
+// The equilibrium face speed a_eq is smoothed at this fraction of the face
+// gas sound speed.
+constexpr double equilibrium_speed_smoothing = 1.0e-3;
+
+// The gas pressure at a face trace of the iterate u, and its derivative with
+// respect to the specific internal energy (with_derivative). A trace without
+// a valid gas state (face_gas_state) takes the lagged pressure of the last
+// refresh, with zero derivative: the residual and the Jacobian take the same
+// branch at the same state.
+struct FacePressure {
+  double pressure;
+  double d_pressure_d_sie;
+};
+
+template <typename Phi, typename State, typename Lambda>
+KOKKOS_INLINE_FUNCTION auto
+face_pressure(const eos::EOS &eos, const Phi &phi, const State &u,
+              const Lambda &eos_lambda, const int i, const int q, const int nq,
+              const double lagged_pressure, const bool with_derivative)
+    -> FacePressure {
+  const auto gas = detail::face_gas_state(eos, phi, u, eos_lambda, i, q, nq,
+                                          with_derivative);
+  if (!gas.valid) {
+    return {.pressure = lagged_pressure, .d_pressure_d_sie = 0.0};
+  }
+  return {.pressure = gas.pressure, .d_pressure_d_sie = gas.d_pressure_d_sie};
+}
 
 // The traces on both sides of face i: density, fluid velocity and the
 // volumetric radiation moments.
@@ -322,9 +352,11 @@ void ImplicitRadiationMomentsPackage::evaluate_residual(
   auto mkk = basis.mass_matrix();
   auto dr = mesh.widths();
   auto weights = mesh.weights();
-  auto node_velocity = scratch_.node_velocity;
   auto sqrt_gm = mesh.sqrt_gm();
   const auto rad_bcs = bc::radiation_bc_data(bcs_);
+  // The frame velocity of the iterate (refresh_frame_velocity).
+  auto lagged_contact = lagged_contact_;
+  auto eos_lambda = scratch_.eos_lambda;
 
   // Refresh halo cells so face states have valid stencil data.
   bc::ghost_fill(state, stage_data, bcs_);
@@ -393,7 +425,21 @@ void ImplicitRadiationMomentsPackage::evaluate_residual(
       DEFAULT_FLAT_LOOP_PATTERN, "ImplicitMoments :: residual :: flux_num",
       DevExecSpace(), ib.s, ib.e + 1, KOKKOS_LAMBDA(const int i) {
         const auto face = face_traces(faces, i);
-        const double vstar = interface(i, idx_vstar);
+        const bool iterate_frame = i > ib.s && i < ib.e + 1;
+        double vstar = interface(i, idx_vstar);
+        if (iterate_frame) {
+          const double p_l =
+              face_pressure(eos, phi, state, eos_lambda, i - 1, nq + 1, nq,
+                            lagged_contact.pressure_left(i), false)
+                  .pressure;
+          const double p_r =
+              face_pressure(eos, phi, state, eos_lambda, i, 0, nq,
+                            lagged_contact.pressure_right(i), false)
+                  .pressure;
+          vstar = fluid::contact_velocity(lagged_contact.z_left(i),
+                                          lagged_contact.z_right(i),
+                                          face.v_left, face.v_right, p_l, p_r);
+        }
 
         const auto flux = numerical_flux_rad_with_boundary(
             i, ib.s, ib.e + 1, rad_bcs, face.left, face.right, vstar);
@@ -415,7 +461,10 @@ void ImplicitRadiationMomentsPackage::evaluate_residual(
               hybrid_boundary_energy_flux(face.left, face.v_left, vstar, theta);
         } else {
           faces.flux_num(i, 0) = hybrid_face_energy_flux(
-              face.left, face.right, face.v_left, face.v_right, vstar, theta);
+              face.left, face.right, face.v_left, face.v_right, vstar, theta,
+              iterate_frame
+                  ? equilibrium_speed_smoothing * lagged_contact.sound_speed(i)
+                  : 0.0);
         }
       });
 
@@ -448,10 +497,10 @@ void ImplicitRadiationMomentsPackage::evaluate_residual(
                                sqrt_gm(i, nq + 1) -
                            faces.flux_num(i, 1) * phi(i, 0, q) * sqrt_gm(i, 0));
 
-          // Volume contribution. The mesh velocity at node p is the node
-          // velocity of the stage (refresh_frame_velocity).
+          // Volume contribution. The mesh velocity at a node is the node
+          // velocity of the iterate.
           for (int p = 0; p < nq; ++p) {
-            const double vstar = node_velocity(i, p);
+            const double vstar = state(i, p, state_var::velocity);
             const double rho = 1.0 / evolved(i, p, idx_tau);
             const double e_rad = state(i, p, state_var::rad_energy) * rho;
             const double f_rad = state(i, p, state_var::rad_flux) * rho;
@@ -585,8 +634,9 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
   auto mkk = basis.mass_matrix();
   auto dr = mesh.widths();
   auto weights = mesh.weights();
-  auto node_velocity = scratch_.node_velocity;
   auto sqrt_gm = mesh.sqrt_gm();
+  auto lagged_contact = lagged_contact_;
+  auto eos_lambda = scratch_.eos_lambda;
 
   const auto sources =
       make_source_data(stage_data, dt_aii, scratch_.eos_lambda, frozen);
@@ -620,10 +670,25 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
         const auto face = face_traces(faces, i);
         const double rho_L = face.rho_left;
         const double rho_R = face.rho_right;
-        const double vstar = interface(i, idx_vstar);
+        const bool interior = i > ib.s && i < ib.e + 1;
+        double vstar = interface(i, idx_vstar);
+        FacePressure gas_l{};
+        FacePressure gas_r{};
+        if (interior) {
+          gas_l = face_pressure(eos, phi, work, eos_lambda, i - 1, nq + 1, nq,
+                                lagged_contact.pressure_left(i), true);
+          gas_r = face_pressure(eos, phi, work, eos_lambda, i, 0, nq,
+                                lagged_contact.pressure_right(i), true);
+          vstar = fluid::contact_velocity(
+              lagged_contact.z_left(i), lagged_contact.z_right(i), face.v_left,
+              face.v_right, gas_l.pressure, gas_r.pressure);
+        }
 
         const auto llf_jacobian =
             numerical_flux_llf_rad_jacobian(face.left, face.right, vstar);
+        // d flux / d vstar of the energy and flux rows.
+        double d_energy_dw = llf_jacobian.d_vstar[0];
+        const double d_flux_dw = llf_jacobian.d_vstar[1];
 
         for (int v = rad_energy; v <= rad_flux; ++v) {
           for (int w = rad_energy; w <= rad_flux; ++w) {
@@ -632,6 +697,8 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
           }
           faces.A_left(f, v, momentum) = 0.0;
           faces.A_right(f, v, momentum) = 0.0;
+          faces.A_left(f, v, energy) = 0.0;
+          faces.A_right(f, v, energy) = 0.0;
         }
 
         if (hybrid && i != ib.s && i != ib.e + 1) {
@@ -640,14 +707,43 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
             // Replace the energy row by the hybrid flux derivative.
             const auto energy = hybrid_face_energy_flux_jacobian(
                 face.left, face.right, face.v_left, face.v_right, vstar,
-                theta_f);
+                theta_f,
+                interior ? equilibrium_speed_smoothing *
+                               lagged_contact.sound_speed(i)
+                         : 0.0);
             faces.A_left(f, rad_energy, rad_energy) = energy.left.d_E * rho_L;
             faces.A_left(f, rad_energy, rad_flux) = energy.left.d_F * rho_L;
             faces.A_left(f, rad_energy, momentum) = energy.left.d_v;
             faces.A_right(f, rad_energy, rad_energy) = energy.right.d_E * rho_R;
             faces.A_right(f, rad_energy, rad_flux) = energy.right.d_F * rho_R;
             faces.A_right(f, rad_energy, momentum) = energy.right.d_v;
+            d_energy_dw = energy.d_vstar;
           }
+        }
+
+        // The frame velocity w of the iterate enters both rows: the
+        // central -w {U} and the dissipation speeds. w depends on the
+        // velocity traces and, through the gas pressure, on the face internal
+        // energy sum_p phi_p (E_p - v_p^2 / 2). The energy column holds
+        // d flux / d sie_side (d sie / dE_p = phi_p). The node velocities
+        // enter through d sie / dv_p = -phi_p v_p: face_rows adds
+        // -A(energy) v_p to the velocity column at each node.
+        if (interior) {
+          const double inv_z_sum =
+              1.0 / (lagged_contact.z_left(i) + lagged_contact.z_right(i));
+          const double dw_dv_l = lagged_contact.z_left(i) * inv_z_sum;
+          const double dw_dv_r = lagged_contact.z_right(i) * inv_z_sum;
+          const double dw_de_l = gas_l.d_pressure_d_sie * inv_z_sum;
+          const double dw_de_r = -gas_r.d_pressure_d_sie * inv_z_sum;
+
+          faces.A_left(f, rad_energy, momentum) += d_energy_dw * dw_dv_l;
+          faces.A_right(f, rad_energy, momentum) += d_energy_dw * dw_dv_r;
+          faces.A_left(f, rad_flux, momentum) += d_flux_dw * dw_dv_l;
+          faces.A_right(f, rad_flux, momentum) += d_flux_dw * dw_dv_r;
+          faces.A_left(f, rad_energy, energy) += d_energy_dw * dw_de_l;
+          faces.A_right(f, rad_energy, energy) += d_energy_dw * dw_de_r;
+          faces.A_left(f, rad_flux, energy) += d_flux_dw * dw_de_l;
+          faces.A_right(f, rad_flux, energy) += d_flux_dw * dw_de_r;
         }
       });
 
@@ -722,7 +818,7 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
         const double theta_k = hybrid ? sipg.theta_cell(i) : 0.0;
         for (int q = 0; q < nq; ++q) {
           for (int p = 0; p < nq; ++p) {
-            const double vstar = node_velocity(i, p);
+            const double vstar = work(i, p, state_var::velocity);
             const double rhop = 1.0 / evolved(i, p, idx_tau);
             const double er = work(i, p, state_var::rad_energy);
             const double fr = work(i, p, state_var::rad_flux);
@@ -749,12 +845,21 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
               }
             }
 
-            if (theta_k > 0.0) {
-              const double velocity_derivative =
-                  dt_aii * dphi(i, p + 1, q) * weights(p) * sqrt_gm(i, p + 1) *
-                  energy_flux.d_v;
+            // Velocity column: the equilibrium flux (theta > 0) and the frame
+            // velocity w = v of the iterate, d(-w U)/dw = -U.
+            double d_energy_dv = theta_k > 0.0 ? energy_flux.d_v : 0.0;
+            double d_flux_dv = 0.0;
+            d_energy_dv -= er * rhop;
+            d_flux_dv -= fr * rhop;
+            const double velocity_scale =
+                dt_aii * dphi(i, p + 1, q) * weights(p) * sqrt_gm(i, p + 1);
+            if (d_energy_dv != 0.0) {
               add_transport(diag, blk, q, rad_energy, newton_index(p, momentum),
-                            -velocity_derivative);
+                            -velocity_scale * d_energy_dv);
+            }
+            if (d_flux_dv != 0.0) {
+              add_transport(diag, blk, q, rad_flux, newton_index(p, momentum),
+                            -velocity_scale * d_flux_dv);
             }
           }
         }
@@ -787,12 +892,20 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
               const double ell_p = phi(i, node, p);
               const double ell_p_nbr = phi(nbr, nbr_node, p);
               for (int v = rad_energy; v <= rad_flux; ++v) {
-                for (int w = rad_energy; w <= momentum; ++w) {
+                for (int w = rad_energy; w <= energy; ++w) {
                   const int col = newton_index(p, w);
-                  add_transport(diag, blk, q, v, col,
-                                scale * A_self(f, v, w) * ell_p);
+                  double a_self = A_self(f, v, w);
+                  double a_nbr = A_nbr(f, v, w);
+                  if (w == momentum) {
+                    // The node velocity in the face internal energy.
+                    a_self -=
+                        A_self(f, v, energy) * work(i, p, state_var::velocity);
+                    a_nbr -=
+                        A_nbr(f, v, energy) * work(nbr, p, state_var::velocity);
+                  }
+                  add_transport(diag, blk, q, v, col, scale * a_self * ell_p);
                   add_transport(nbr_matrix, nbr_blk, q, v, col,
-                                scale * A_nbr(f, v, w) * ell_p_nbr);
+                                scale * a_nbr * ell_p_nbr);
                 }
               }
             }

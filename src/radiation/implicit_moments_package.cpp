@@ -35,13 +35,14 @@ ImplicitRadiationMomentsPackage::ImplicitRadiationMomentsPackage(
                                           detail::face_var::nvars),
           .flux_num =
               AthelasArray2D<double>("ImplicitMoments::flux_num", nx + 2, 2),
-          // Rows (E, F); columns (E, F, velocity). The velocity column is
-          // only nonzero in hybrid mode, where the faded comoving flux
-          // F_0 = F - (E + P) v couples the energy row to the fluid velocity.
+          // Rows (E, F); columns (E, F, velocity, fluid energy). The
+          // velocity and energy columns come from the frame velocity of the
+          // iterate and, in hybrid mode, from the faded comoving flux
+          // F_0 = F - (E + P) v.
           .A_left =
-              AthelasArray3D<double>("ImplicitMoments::A_left", nx + 1, 2, 3),
+              AthelasArray3D<double>("ImplicitMoments::A_left", nx + 1, 2, 4),
           .A_right =
-              AthelasArray3D<double>("ImplicitMoments::A_right", nx + 1, 2, 3),
+              AthelasArray3D<double>("ImplicitMoments::A_right", nx + 1, 2, 4),
       },
       sipg_{
           .tau_cell =
@@ -91,6 +92,18 @@ ImplicitRadiationMomentsPackage::ImplicitRadiationMomentsPackage(
       AthelasArray3D<double>("ImplicitMoments::saha_entry", nx + 2, nq, 4);
 
   const auto *p = pin->param();
+  lagged_contact_ = {
+      .z_left = AthelasArray1D<double>("ImplicitMoments::lagged contact z left",
+                                       nx + 3),
+      .z_right = AthelasArray1D<double>(
+          "ImplicitMoments::lagged contact z right", nx + 3),
+      .sound_speed = AthelasArray1D<double>(
+          "ImplicitMoments::lagged contact sound speed", nx + 3),
+      .pressure_left = AthelasArray1D<double>(
+          "ImplicitMoments::lagged contact pressure left", nx + 3),
+      .pressure_right = AthelasArray1D<double>(
+          "ImplicitMoments::lagged contact pressure right", nx + 3),
+  };
   controls_ = {
       .floor = p->get<double>("limiter.bound.radiation.specific_energy_floor"),
       .fmax = p->get<double>("limiter.bound.radiation.flux_factor_max"),

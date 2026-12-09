@@ -41,6 +41,27 @@ solver, the velocity with which the face moves (:doc:`hydro_numerics`). At a
 node, :math:`u^*` is the nodal fluid velocity, because the nodes sit at fixed
 mass and move with the fluid.
 
+The implicit solve evaluates :math:`u^*` at the Newton iterate. At a node it
+is the velocity of the iterate. At an interior face it is the contact
+velocity of the Riemann solver with the traces of the iterate,
+
+.. math::
+   :label: rad_frame_velocity
+
+   u^* = \frac{Z_L u_L + Z_R u_R - (p_R - p_L)}{Z_L + Z_R}.
+
+The gas pressure of a trace comes from the EOS at the trace density and
+specific internal energy. The Lagrangian impedances :math:`Z_L` and
+:math:`Z_R` are lagged: the outer iteration refreshes them
+(:doc:`nonlinear_solver`). Thus the converged stage uses the contact velocity
+of its own solution. A physical face uses the contact velocity of the
+boundary condition at the last refresh.
+
+The specific internal energy of a face trace is extrapolated from the nodes.
+In a Newton iterate it can be below the EOS minimum at a face while every
+node is admissible. Such a trace uses the gas pressure of the last refresh.
+The residual and the Jacobian use the same rule.
+
 The geometric source takes the same shape as for the hydrodynamics,
 
 .. math::
@@ -256,6 +277,14 @@ Each branch has its own dissipation. The M1 branch uses the LLF speed
 The :math:`u_f/3` part is needed: without it, :math:`k = 1` converges at
 first order on a moving, thick mesh. It makes
 the :math:`k = 0` dissipation depend on the frame.
+
+The absolute value has a kink where its argument changes sign. With the mesh
+velocity of the iterate, the argument changes sign where the flow reverses,
+and the kink limits the time order of IMEX integrators above second order. At
+an interior face the solver therefore uses :math:`\sqrt{x^2 + s^2}` in place of
+:math:`|x|`, with :math:`s` equal to :math:`10^{-3}` times the larger gas sound
+speed of the two traces. This adds at most the dissipation
+:math:`s\,[\![E_r]\!]/2`.
 
 The SIPG operator
 -----------------

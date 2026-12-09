@@ -7,8 +7,13 @@
  * implicit_moments_solver_report.cpp and radiation_operator.cpp.
  */
 
+#include <cmath>
+
 #include "basic_types.hpp"
+#include "basis/polynomial_basis.hpp"
 #include "eos/eos.hpp"
+#include "eos/eos_variant.hpp"
+#include "fluid/thermodynamic_reconstruction.hpp"
 #include "interface/state.hpp"
 #include "kokkos_types.hpp"
 
@@ -30,6 +35,76 @@ inline constexpr int rad_energy = 3;
 inline constexpr int rad_flux = 4;
 inline constexpr int nvars = 5;
 } // namespace state_var
+
+/**
+ * @brief Gas state at a face trace of a solver state (face_gas_state).
+ *
+ * d_pressure_d_sie is the derivative at fixed density. It is set only when
+ * requested, and is zero otherwise.
+ */
+struct FaceGasState {
+  bool valid;
+  double pressure;
+  double sound_speed;
+  double d_pressure_d_sie;
+};
+
+/**
+ * @brief The gas state at face q of cell i of the solver state u.
+ *
+ * The trace density and specific internal energy come from the nodes.
+ * The EOS data is eos_lambda(i, q) of the
+ * last constitutive refresh. The face internal energy is extrapolated, so it
+ * can be below the EOS minimum while every node is admissible. The trace is
+ * valid when its internal energy is at or above the EOS minimum and its
+ * pressure and sound speed are positive and finite.
+ */
+template <typename Phi, typename State, typename Lambda>
+KOKKOS_INLINE_FUNCTION auto
+face_gas_state(const eos::EOS &eos, const Phi &phi, const State &u,
+               const Lambda &eos_lambda, const int i, const int q, const int nq,
+               const bool with_derivative) -> FaceGasState {
+  FaceGasState gas{.valid = false,
+                   .pressure = 0.0,
+                   .sound_speed = 0.0,
+                   .d_pressure_d_sie = 0.0};
+  eos::EOSLambda lambda;
+  for (int k = 0; k < eos::EOS_LAMBDA_SIZE; ++k) {
+    lambda.data[k] = eos_lambda(i, q, k);
+  }
+
+  const double rho =
+      1.0 / basis::basis_eval(phi, u, i, state_var::specific_volume, q);
+  const double sie = fluid::specific_internal_energy_at_point(
+      phi, u, i, q, nq, state_var::velocity, state_var::total_energy);
+
+  if (!(sie >= eos::min_sie(eos, rho, lambda.ptr()))) {
+    return gas;
+  }
+
+  const auto pressure = [&](const double e) -> double {
+    const double t =
+        eos::temperature_from_density_sie(eos, rho, e, lambda.ptr());
+    return eos::pressure_from_density_temperature(eos, rho, t, lambda.ptr());
+  };
+
+  const double t =
+      eos::temperature_from_density_sie(eos, rho, sie, lambda.ptr());
+  gas.pressure =
+      eos::pressure_from_density_temperature(eos, rho, t, lambda.ptr());
+  gas.sound_speed = eos::sound_speed_from_density_temperature_pressure(
+      eos, rho, t, gas.pressure, lambda.ptr());
+  gas.valid = gas.pressure > 0.0 && gas.sound_speed > 0.0 &&
+              std::isfinite(gas.pressure) && std::isfinite(gas.sound_speed);
+
+  if (gas.valid && with_derivative) {
+    const double h = 1.0e-7 * std::abs(sie);
+    const double d_p = (pressure(sie + h) - gas.pressure) / h;
+    gas.d_pressure_d_sie = std::isfinite(d_p) ? d_p : 0.0;
+  }
+
+  return gas;
+}
 
 /// The largest number of nodes per cell that the solve supports. It sizes the
 /// per-cell stack arrays of the kernels.
@@ -120,6 +195,7 @@ struct StageContext {
   AthelasArray2D<double> inverse; ///< Nodal values to Bernstein coefficients.
   AthelasArray3D<double> phi;
   AthelasArray2D<double> mass;
+
   /// Evolved-field column of each state_var column.
   Kokkos::Array<int, detail::state_var::nvars> indices;
   double dt_aii = 0.0; ///< a_ii dt of the stage.
