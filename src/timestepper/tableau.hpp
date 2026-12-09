@@ -43,10 +43,10 @@ enum class MethodID {
   EX_SSPRK53,
   IMEX_SSPRK11, // Forward Euler + Backward Euler
   IMEX_SSPRK22_DIRK,
-  IMEX_SSPRK33_DIRK,
   IMEX_ARK32_ESDIRK,
   IMEX_PDARS_ESDIRK, // Chu 2019 PD-ARS
-  IMEX_ARS222 // Ascher, Ruuth & Spiteri 1997 ARS(2,2,2)
+  IMEX_ARS222, // Ascher, Ruuth & Spiteri 1997 ARS(2,2,2)
+  IMEX_ARS443 // Ascher, Ruuth & Spiteri 1997 ARS(4,4,3)
 };
 
 auto string_to_id(const std::string &method_name) -> MethodID;
@@ -64,7 +64,7 @@ struct RKTableau {
   HostArray1D<double> c_i;
 
   // Constructor
-  RKTableau(TableauType t, int num_stages_, int order_,
+  RKTableau(TableauType t, int order_, int num_stages_,
             HostArray2D<double> a_ij_, HostArray1D<double> b_i_,
             AthelasArray1D<double> c_i_)
       : type(t), order(order_), num_stages(num_stages_), a_ij(a_ij_), b_i(b_i_),

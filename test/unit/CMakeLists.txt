@@ -64,6 +64,7 @@ add_executable( unit_tests
   test_newton_coordinates.cpp
   test_sipg_operator.cpp
   test_progenitor_profile.cpp
+  test_tableau.cpp
   )
 
 target_link_libraries( unit_tests

@@ -31,9 +31,9 @@ auto string_to_id(const std::string &method_name) -> MethodID {
       {"imex_ssprk11", MethodID::IMEX_SSPRK11},
       {"imex_ssprk22_dirk", MethodID::IMEX_SSPRK22_DIRK},
       {"imex_ark32_esdirk", MethodID::IMEX_ARK32_ESDIRK},
-      {"imex_ssprk33_dirk", MethodID::IMEX_SSPRK33_DIRK},
       {"imex_pdars_esdirk", MethodID::IMEX_PDARS_ESDIRK},
       {"imex_ars222", MethodID::IMEX_ARS222},
+      {"imex_ars443", MethodID::IMEX_ARS443},
   };
 
   auto it = method_map.find(method_name);
@@ -57,7 +57,7 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
 
     a_ex(0, 0) = 0.0;
     b_ex(0) = 1.0;
-    c_ex(0) = 1.0;
+    c_ex(0) = 0.0;
 
     auto explicit_tableau = RKTableau(TableauType::Explicit, explicit_order,
                                       stages, a_ex, b_ex, c_ex);
@@ -70,8 +70,9 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
     auto implicit_tableau = RKTableau(TableauType::Implicit, implicit_order,
                                       stages, a_im, b_im, c_im);
 
-    return RKIntegrator(method_id, type, explicit_order, implicit_order, stages,
-                        explicit_tableau, implicit_tableau);
+    return {method_id,       type,   explicit_order,
+            implicit_order,  stages, explicit_tableau,
+            implicit_tableau};
   } // end EX_SSPRK11
   case MethodID::EX_SSPRK22: {
     // --- Heun's method SSPRK(2,2) --- //
@@ -100,8 +101,9 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
     auto implicit_tableau = RKTableau(TableauType::Implicit, implicit_order,
                                       stages, a_im, b_im, c_im);
 
-    return RKIntegrator(method_id, type, explicit_order, implicit_order, stages,
-                        explicit_tableau, implicit_tableau);
+    return {method_id,       type,   explicit_order,
+            implicit_order,  stages, explicit_tableau,
+            implicit_tableau};
   } // end EX_SSPRK22
   case MethodID::EX_SSPRK33: {
     // --- classic SSPRK(3,3) --- //
@@ -134,8 +136,9 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
     auto implicit_tableau = RKTableau(TableauType::Implicit, implicit_order,
                                       stages, a_im, b_im, c_im);
 
-    return RKIntegrator(method_id, type, explicit_order, implicit_order, stages,
-                        explicit_tableau, implicit_tableau);
+    return {method_id,       type,   explicit_order,
+            implicit_order,  stages, explicit_tableau,
+            implicit_tableau};
   } // end EX_SSPRK33
   case MethodID::EX_SSPRK54: {
     // --- SSPRK(5,4) of Spiteri and Ruuth 2002 --- //
@@ -182,8 +185,9 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
     auto implicit_tableau = RKTableau(TableauType::Implicit, implicit_order,
                                       stages, a_im, b_im, c_im);
 
-    return RKIntegrator(method_id, type, explicit_order, implicit_order, stages,
-                        explicit_tableau, implicit_tableau);
+    return {method_id,       type,   explicit_order,
+            implicit_order,  stages, explicit_tableau,
+            implicit_tableau};
   } // end EX_SSPRK54
   case MethodID::EX_SSPRK52: {
     // --- SSPRK(5,2) --- //
@@ -230,12 +234,13 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
     auto implicit_tableau = RKTableau(TableauType::Implicit, implicit_order,
                                       stages, a_im, b_im, c_im);
 
-    return RKIntegrator(method_id, type, explicit_order, implicit_order, stages,
-                        explicit_tableau, implicit_tableau);
+    return {method_id,       type,   explicit_order,
+            implicit_order,  stages, explicit_tableau,
+            implicit_tableau};
   } // end EX_SSPRK52
   case MethodID::EX_SSPRK53: {
     // --- SSPRK(5,3) --- //
-    // radius of absolute monotonicity 2.65
+    // Optimal five-stage, third-order SSP method.
     constexpr static MethodType type = MethodType::EX;
     constexpr static int stages = 5;
     constexpr static int explicit_order = 3;
@@ -244,28 +249,36 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
     HostArray1D<double> b_ex("b_i_ex", stages);
     HostArray1D<double> c_ex("c_i_ex", stages);
 
-    a_ex(1, 0) = 0.377;
-    a_ex(2, 0) = 0.377;
-    a_ex(3, 0) = 0.164;
-    a_ex(4, 0) = 0.149;
-    a_ex(2, 1) = 0.377;
-    a_ex(3, 1) = 0.164;
-    a_ex(4, 1) = 0.148;
-    a_ex(3, 2) = 0.164;
-    a_ex(4, 2) = 0.148;
-    a_ex(4, 3) = 0.342;
+    const double sqrt6 = std::sqrt(6.0);
+    const double r = (5.0 + std::cbrt(35.0 + (15.0 * sqrt6)) -
+                      std::cbrt((15.0 * sqrt6) - 35.0)) /
+                     3.0;
+    const double s3 = ((3.0 * r * r) - (5.0 * r) + 9.0) / 39.0;
+    const double s4 = ((-17.0 * r * r) + (120.0 * r) - 82.0) / 128.0;
+    const double s5 = ((50.0 * r * r) - (169.0 * r) + 160.0) / 301.0;
 
-    b_ex(0) = 0.197;
-    b_ex(1) = 0.118;
-    b_ex(2) = 0.117;
-    b_ex(3) = 0.270;
-    b_ex(4) = 0.298;
+    // Butcher form of the Shu-Osher form above.
+    a_ex(1, 0) = 1.0 / r;
+    a_ex(2, 0) = 1.0 / r;
+    a_ex(2, 1) = 1.0 / r;
+    for (int j = 0; j < 3; ++j) {
+      a_ex(3, j) = s3 / r;
+      a_ex(4, j) = s4 * s3 / r;
+    }
+    a_ex(4, 3) = s4 / r;
 
-    c_ex(0) = 0.0;
-    c_ex(1) = 0.377;
-    c_ex(2) = 0.755;
-    c_ex(3) = 0.491;
-    c_ex(4) = 0.788;
+    b_ex(0) = (s5 / r) + ((1.0 - s5) * s4 * s3 / r);
+    b_ex(1) = (1.0 - s5) * s4 * s3 / r;
+    b_ex(2) = (1.0 - s5) * s4 * s3 / r;
+    b_ex(3) = (1.0 - s5) * s4 / r;
+    b_ex(4) = (1.0 - s5) / r;
+
+    for (int i = 0; i < stages; ++i) {
+      c_ex(i) = 0.0;
+      for (int j = 0; j < i; ++j) {
+        c_ex(i) += a_ex(i, j);
+      }
+    }
 
     auto explicit_tableau = RKTableau(TableauType::Explicit, explicit_order,
                                       stages, a_ex, b_ex, c_ex);
@@ -278,9 +291,10 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
     auto implicit_tableau = RKTableau(TableauType::Implicit, implicit_order,
                                       stages, a_im, b_im, c_im);
 
-    return RKIntegrator(method_id, type, explicit_order, implicit_order, stages,
-                        explicit_tableau, implicit_tableau);
-  } // end EX_SSPRK52
+    return {method_id,       type,   explicit_order,
+            implicit_order,  stages, explicit_tableau,
+            implicit_tableau};
+  } // end EX_SSPRK53
   case MethodID::IMEX_SSPRK11: {
     // --- Forward Euler + Backward Euler --- //
     constexpr static MethodType type = MethodType::IMEX;
@@ -293,7 +307,7 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
 
     a_ex(0, 0) = 0.0;
     b_ex(0) = 1.0;
-    c_ex(0) = 1.0;
+    c_ex(0) = 0.0;
 
     auto explicit_tableau = RKTableau(TableauType::Explicit, explicit_order,
                                       stages, a_ex, b_ex, c_ex);
@@ -310,8 +324,9 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
     auto implicit_tableau = RKTableau(TableauType::Implicit, implicit_order,
                                       stages, a_im, b_im, c_im);
 
-    return RKIntegrator(method_id, type, explicit_order, implicit_order, stages,
-                        explicit_tableau, implicit_tableau);
+    return {method_id,       type,   explicit_order,
+            implicit_order,  stages, explicit_tableau,
+            implicit_tableau};
   } // end IMEX_SSPRK11
   case MethodID::IMEX_SSPRK22_DIRK: {
     // --- Heun's method SSPRK(2,2) with Pareschi & Russo DIRK(2,2) --- //
@@ -349,8 +364,9 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
     auto implicit_tableau = RKTableau(TableauType::Implicit, implicit_order,
                                       stages, a_im, b_im, c_im);
 
-    return RKIntegrator(method_id, type, explicit_order, implicit_order, stages,
-                        explicit_tableau, implicit_tableau);
+    return {method_id,       type,   explicit_order,
+            implicit_order,  stages, explicit_tableau,
+            implicit_tableau};
   } // end IMEX_SSPRK22_DIRK
   case MethodID::IMEX_ARK32_ESDIRK: {
     // --- Giraldo et al 2013 ARK32 ESDIRK --- //
@@ -359,9 +375,6 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
     // explicitly. The explicit part is not stiffly accurate (b != last row),
     // so U^n is not an implicit stage solution and is not relaxed: the stiff
     // rate there is O(1 / epsilon). The end-of-step limiters move U^n further.
-    // The supernova fails with it. ARS-type, globally stiffly accurate pairs
-    // (IMEX_ARS222, IMEX_PDARS_ESDIRK) never evaluate the stiff rate at an
-    // unsolved state.
     constexpr static MethodType type = MethodType::IMEX;
     constexpr static int stages = 3;
     constexpr static int explicit_order = 2;
@@ -404,8 +417,9 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
     auto implicit_tableau = RKTableau(TableauType::Implicit, implicit_order,
                                       stages, a_im, b_im, c_im);
 
-    return RKIntegrator(method_id, type, explicit_order, implicit_order, stages,
-                        explicit_tableau, implicit_tableau);
+    return {method_id,       type,   explicit_order,
+            implicit_order,  stages, explicit_tableau,
+            implicit_tableau};
   } // end IMEX_ARK32_ESDIRK
   case MethodID::IMEX_PDARS_ESDIRK: {
     // --- Ran Chu et al 2019 PD-ARS ESDIRK --- //
@@ -452,8 +466,9 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
     auto implicit_tableau = RKTableau(TableauType::Implicit, implicit_order,
                                       stages, a_im, b_im, c_im);
 
-    return RKIntegrator(method_id, type, explicit_order, implicit_order, stages,
-                        explicit_tableau, implicit_tableau);
+    return {method_id,       type,   explicit_order,
+            implicit_order,  stages, explicit_tableau,
+            implicit_tableau};
   } // end IMEX_PDARS_ESDIRK
   case MethodID::IMEX_ARS222: {
     // --- Ascher, Ruuth & Spiteri 1997 ARS(2,2,2) --- //
@@ -501,9 +516,82 @@ auto create_tableau(MethodID method_id) -> RKIntegrator {
     auto implicit_tableau = RKTableau(TableauType::Implicit, implicit_order,
                                       stages, a_im, b_im, c_im);
 
-    return RKIntegrator(method_id, type, explicit_order, implicit_order, stages,
-                        explicit_tableau, implicit_tableau);
+    return {method_id,       type,   explicit_order,
+            implicit_order,  stages, explicit_tableau,
+            implicit_tableau};
   } // end IMEX_ARS222
+  case MethodID::IMEX_ARS443: {
+    // --- Ascher, Ruuth & Spiteri 1997 ARS(4,4,3) --- //
+    // Third order, the same family as ARS(2,2,2): the implicit first column
+    // is zero, both parts are stiffly accurate (b = last row), and the
+    // implicit part is L-stable. c is the same in both tableaux, and the
+    // coupling conditions hold to third order. The explicit part is not
+    // strong-stability preserving.
+    constexpr static MethodType type = MethodType::IMEX;
+    constexpr static int stages = 5;
+    constexpr static int explicit_order = 3;
+    constexpr static int implicit_order = 3;
+    HostArray2D<double> a_ex("a_ij_ex", stages, stages);
+    HostArray1D<double> b_ex("b_i_ex", stages);
+    HostArray1D<double> c_ex("c_i_ex", stages);
+
+    a_ex(1, 0) = 1.0 / 2.0;
+    a_ex(2, 0) = 11.0 / 18.0;
+    a_ex(2, 1) = 1.0 / 18.0;
+    a_ex(3, 0) = 5.0 / 6.0;
+    a_ex(3, 1) = -5.0 / 6.0;
+    a_ex(3, 2) = 1.0 / 2.0;
+    a_ex(4, 0) = 1.0 / 4.0;
+    a_ex(4, 1) = 7.0 / 4.0;
+    a_ex(4, 2) = 3.0 / 4.0;
+    a_ex(4, 3) = -7.0 / 4.0;
+    b_ex(0) = 1.0 / 4.0;
+    b_ex(1) = 7.0 / 4.0;
+    b_ex(2) = 3.0 / 4.0;
+    b_ex(3) = -7.0 / 4.0;
+    b_ex(4) = 0.0;
+    c_ex(0) = 0.0;
+    c_ex(1) = 1.0 / 2.0;
+    c_ex(2) = 2.0 / 3.0;
+    c_ex(3) = 1.0 / 2.0;
+    c_ex(4) = 1.0;
+
+    auto explicit_tableau = RKTableau(TableauType::Explicit, explicit_order,
+                                      stages, a_ex, b_ex, c_ex);
+
+    HostArray2D<double> a_im("a_ij_im", stages, stages);
+    HostArray1D<double> b_im("b_i_im", stages);
+    HostArray1D<double> c_im("c_i_im", stages);
+
+    a_im(1, 1) = 1.0 / 2.0;
+    a_im(2, 1) = 1.0 / 6.0;
+    a_im(2, 2) = 1.0 / 2.0;
+    a_im(3, 1) = -1.0 / 2.0;
+    a_im(3, 2) = 1.0 / 2.0;
+    a_im(3, 3) = 1.0 / 2.0;
+    a_im(4, 1) = 3.0 / 2.0;
+    a_im(4, 2) = -3.0 / 2.0;
+    a_im(4, 3) = 1.0 / 2.0;
+    a_im(4, 4) = 1.0 / 2.0;
+    b_im(0) = 0.0;
+    b_im(1) = 3.0 / 2.0;
+    b_im(2) = -3.0 / 2.0;
+    b_im(3) = 1.0 / 2.0;
+    b_im(4) = 1.0 / 2.0;
+    c_im(0) = 0.0;
+    c_im(1) = 1.0 / 2.0;
+    c_im(2) = 2.0 / 3.0;
+    c_im(3) = 1.0 / 2.0;
+    c_im(4) = 1.0;
+
+    auto implicit_tableau = RKTableau(TableauType::Implicit, implicit_order,
+                                      stages, a_im, b_im, c_im);
+
+    return {method_id,       type,   explicit_order,
+            implicit_order,  stages, explicit_tableau,
+            implicit_tableau};
+  } // end IMEX_ARS443
+
   // TODO(astrobarker) fill out implicit tableaus
   default:
     throw_athelas_error("Unknown tableau!"); // Shouldn't reach

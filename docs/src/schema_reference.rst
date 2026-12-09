@@ -1241,7 +1241,7 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - string
      - —
      - No
-     - Time integration method. E.g. 'IMEX_SSPRK11', 'IMEX_ARK32_ESDIRK'.
+     - Time integration method. Explicit: 'EX_SSPRK11', 'EX_SSPRK22', 'EX_SSPRK33', 'EX_SSPRK52', 'EX_SSPRK53', 'EX_SSPRK54'. IMEX: 'IMEX_SSPRK11', 'IMEX_SSPRK22_DIRK', 'IMEX_ARK32_ESDIRK', 'IMEX_PDARS_ESDIRK', 'IMEX_ARS222', 'IMEX_ARS443'. An implicit package (radiation.implicit = true) needs an IMEX method. See the time integration page of the documentation.
    * - ``max_step_retries``
      - int
      - ``6``
