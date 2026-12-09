@@ -130,6 +130,20 @@ auto positive_lagrangian_signal_speed(const FluidRiemannState &left,
 }
 
 /**
+ * @brief Contact velocity of the Lagrangian Riemann problem,
+ *   v* = (z_L v_L + z_R v_R - (p_R - p_L)) / (z_L + z_R),
+ * with the impedances z of the two sides.
+ */
+KOKKOS_INLINE_FUNCTION
+auto contact_velocity(const double z_left, const double z_right,
+                      const double v_left, const double v_right,
+                      const double p_left, const double p_right) -> double {
+  const double inv_z_sum = 1.0 / (z_left + z_right);
+  return (-(p_right - p_left) + z_right * v_right + z_left * v_left) *
+         inv_z_sum;
+}
+
+/**
  * @brief Positivity preserving Lagrangian Godunov flux.
  *
  * Constructs the common interface velocity v* and pressure p*. The nonlinear
@@ -163,7 +177,7 @@ auto numerical_flux_gudonov_positivity(const FluidRiemannState &left,
   const double z_sum = zL + zR;
   const double inv_z_sum = 1.0 / z_sum;
 
-  const double v_star = (-pRmL + zR * vR + zL * vL) * inv_z_sum;
+  const double v_star = contact_velocity(zL, zR, vL, vR, pL, pR);
   const double p_star = (zR * pL + zL * pR + zL * zR * (vL - vR)) * inv_z_sum;
   return {v_star, p_star};
 }

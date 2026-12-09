@@ -99,6 +99,8 @@ operations:
 
 #. Decode the physical state from the coordinates.
 #. When ionization is enabled, solve the coupled temperature and Saha state.
+   Reject a trial state with a node below the minimum specific internal
+   energy of its Saha state.
 #. Without ionization, invert the EOS for the temperature. With ionization,
    the coupled solve of the previous step gives it.
 #. Evaluate the residual.
@@ -114,6 +116,10 @@ operations:
    ``inner.fraction_to_boundary`` of the distance to the floor.
 #. Do a backtracking Armijo line search from that step, with at most
    ``inner.max_line_search`` halvings.
+
+The Jacobian includes the mesh velocity of the iterate
+(:doc:`radiation_numerics`). At a face it depends on the velocity traces and,
+through the gas pressure, on the specific internal energy of the traces.
 
 The flux cone is not imposed in the solve. The bound-enforcing limiter
 restores it after the implicit solve. Line-search trial states move linearly in the
@@ -146,14 +152,12 @@ the solution.
 If the candidate is not accepted, the solver does a Picard update and a new
 inner solve.
 
-The outer check also refreshes the mesh (frame) velocity of the stage. The
-radiation fluxes are written relative to the moving mesh, so the implicit stage
-needs the mesh velocity of its own solution.
-
-The scaled residual cannot detect a lagged mesh velocity: its effect in one
-step is far below the outer tolerance, but it accumulates to a first-order
-error in time. Thus, when the refresh changes the mesh velocity, the solver
-accepts a candidate only after one sweep that used the refreshed velocity.
+The radiation fluxes are written relative to the moving mesh, so the
+implicit stage needs the mesh velocity of its own solution. The residual
+takes the mesh velocity from the iterate, with lagged Lagrangian
+impedances at the faces (:doc:`radiation_numerics`). The solve starts with
+the impedances at the initial guess, and the outer check refreshes them at
+the candidate.
 
 Scaling and convergence
 -----------------------

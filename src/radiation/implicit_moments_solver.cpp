@@ -271,7 +271,6 @@ SolveScratch::SolveScratch(const int nx, const int nq, const bool flux_limiter,
   for (auto *v : {&state, &trial}) {
     *v = AthelasArray3D<double>("solver state", cells, nq, state_var::nvars);
   }
-  node_velocity = AthelasArray2D<double>("solver node velocity", cells, nq);
   for (auto *v : {&coordinates, &trial_coordinates}) {
     *v = AthelasArray3D<double>("solver coordinates", cells, nq,
                                 newton_var::nvars);
@@ -325,20 +324,14 @@ auto ImplicitRadiationMomentsPackage::initial_guess() -> bool {
   // The coordinate map needs b >= floor and a start inside the flux cone.
   bel::apply_bound_enforcing_limiter_rad(u, bel::LimiterContext::from(stage));
 
-  // The first sweep moves the nodes with the guess velocity. The outer check
-  // refreshes it with the face velocity.
-  auto node_velocity = scratch_.node_velocity;
-  athelas::par_for(
-      DEFAULT_LOOP_PATTERN, "ImplicitMoments :: initial node velocity",
-      DevExecSpace(), ib.s, ib.e, 0, nq - 1, KOKKOS_LAMBDA(int i, int q) {
-        node_velocity(i, q) = u(i, q, state_var::velocity);
-      });
   set_initial_coordinates(ctx);
   set_variable_scales(ctx);
   set_p0_guess(ctx);
   if (!refresh_raw_constitutive(stage, true)) {
     return false;
   }
+  // The frame impedances at the guess.
+  refresh_frame_velocity(stage);
   freeze_raw_constitutive();
   return true;
 }
@@ -797,8 +790,7 @@ void ImplicitRadiationMomentsPackage::residual(const implicit::Iterate iterate,
 // temperature/Saha solve gives the temperature and rejects nodes outside its
 // domain. Without it, invert the EOS at the frozen lambda and check each
 // node. Faces are not checked: the inner residual reads node temperatures
-// only, and the constitutive refresh sets the face states from the nodes
-// (constitutive_point).
+// only, and the constitutive refresh sets the face states from the nodes.
 auto ImplicitRadiationMomentsPackage::decode_state(
     StageContext &ctx, AthelasArray3D<double> coordinates,
     AthelasArray3D<double> state, AthelasArray2D<double> temperature) -> bool {
@@ -833,6 +825,7 @@ auto ImplicitRadiationMomentsPackage::decode_state(
             return;
           }
         }
+
         for (int p = 0; p < nq; ++p) {
           double er = 0.0;
           double fr = 0.0;
@@ -860,6 +853,35 @@ auto ImplicitRadiationMomentsPackage::decode_state(
     if (!solve_trial_ionization(ctx, state)) {
       return false;
     }
+
+    // The Saha solve clamps a node below the temperature floor to the floor
+    // and reports success. Reject a node whose energy is below the minimum
+    // energy at its Saha state, as the fixed EOS check below does.
+    int fails = 0;
+    athelas::par_reduce(
+        DEFAULT_LOOP_PATTERN, "ImplicitMoments :: trial minimum energy",
+        DevExecSpace(), ib.s, ib.e, 1, nq,
+        KOKKOS_LAMBDA(int i, int q, int &bad) {
+          eos::EOSLambda lambda;
+          for (int k = 0; k < eos::EOS_LAMBDA_SIZE; ++k) {
+            lambda.data[k] = lambda_view(i, q, k);
+          }
+          const double rho =
+              1.0 /
+              basis::basis_eval(phi, state, i, state_var::specific_volume, q);
+          const double sie = fluid::specific_internal_energy_at_point(
+              phi, state, i, q, nq, state_var::velocity,
+              state_var::total_energy);
+          if (!(sie >= eos::min_sie(eos, rho, lambda.ptr()))) {
+            ++bad;
+          }
+        },
+        Kokkos::Sum<int>(fails));
+
+    if (fails != 0) {
+      return false;
+    }
+
     detail::temperature_from_lambda(lambda_view, temperature, ib, nq);
     return true;
   }

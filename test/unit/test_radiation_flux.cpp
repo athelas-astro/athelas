@@ -699,3 +699,88 @@ TEST_CASE("Hybrid face energy flux matches its Jacobian",
     }
   }
 }
+
+TEST_CASE("Radiation face fluxes match their face-velocity derivatives",
+          "[radiation][sipg][jacobian]") {
+  using athelas::radiation::equilibrium_wavespeed;
+  using athelas::radiation::equilibrium_wavespeed_with_derivatives;
+  using athelas::radiation::hybrid_face_energy_flux;
+  using athelas::radiation::hybrid_face_energy_flux_jacobian;
+  using athelas::radiation::numerical_flux_llf_rad;
+  using athelas::radiation::numerical_flux_llf_rad_jacobian;
+  using athelas::radiation::RadState;
+  constexpr double c = athelas::constants::c_cgs;
+  constexpr double v_left = 2.0e7;
+  constexpr double v_right = -1.0e7;
+  constexpr double vstar = 5.0e6;
+  // The fluxes are piecewise linear in vstar away from the branch changes of
+  // the speeds, so the step can be large.
+  constexpr double h = 1.0e3;
+
+  SECTION("LLF flux, a unique branch and a left-right tie") {
+    const std::array<std::array<RadState, 2>, 2> states{{
+        {RadState{.E = 2.0, .F = 0.72 * c * 2.0},
+         RadState{.E = 5.0, .F = -0.18 * c * 5.0}},
+        {RadState{.E = 2.0, .F = 0.31 * c * 2.0},
+         RadState{.E = 40.0, .F = 0.31 * c * 40.0}},
+    }};
+    for (const auto &[left, right] : states) {
+      for (const double beta : {1.0, 0.27}) {
+        const auto jacobian =
+            numerical_flux_llf_rad_jacobian(left, right, vstar, beta);
+        const auto plus = numerical_flux_llf_rad(left, right, vstar + h, beta);
+        const auto minus = numerical_flux_llf_rad(left, right, vstar - h, beta);
+        INFO("E_L = " << left.E << ", beta = " << beta);
+        // The difference of the flux row cancels about seven digits of
+        // c^2 P.
+        REQUIRE(jacobian.d_vstar[0] ==
+                Catch::Approx((plus.e - minus.e) / (2.0 * h))
+                    .epsilon(1.0e-6)
+                    .margin(1.0e-10 * right.E));
+        REQUIRE(jacobian.d_vstar[1] ==
+                Catch::Approx((plus.f - minus.f) / (2.0 * h))
+                    .epsilon(1.0e-6)
+                    .margin(1.0e-10 * c * right.E));
+      }
+    }
+  }
+
+  SECTION("equilibrium speed at fixed alpha") {
+    // Material branch, with and without smoothing; cap branch.
+    for (const double smoothing : {0.0, 2.0e6}) {
+      constexpr double alpha = 1.0e10;
+      const auto speed = equilibrium_wavespeed_with_derivatives(
+          alpha, v_left, v_right, vstar, smoothing);
+      const double fd =
+          (equilibrium_wavespeed(alpha, v_left, v_right, vstar + h, smoothing) -
+           equilibrium_wavespeed(alpha, v_left, v_right, vstar - h,
+                                 smoothing)) /
+          (2.0 * h);
+      INFO("smoothing = " << smoothing);
+      REQUIRE(speed.d_speed_dvstar == Catch::Approx(fd).epsilon(1.0e-6));
+    }
+    const auto cap =
+        equilibrium_wavespeed_with_derivatives(1.0e6, v_left, v_right, vstar);
+    REQUIRE(cap.d_speed_dvstar == 0.0);
+  }
+
+  SECTION("hybrid energy flux") {
+    const RadState left{.E = 2.0, .F = 0.3 * c * 2.0};
+    const RadState right{.E = 1.5, .F = -0.2 * c * 1.5};
+    for (const double smoothing : {0.0, 2.0e6}) {
+      for (const double theta : {0.0, 0.4, 1.0}) {
+        const auto jacobian = hybrid_face_energy_flux_jacobian(
+            left, right, v_left, v_right, vstar, theta, smoothing);
+        const double fd =
+            (hybrid_face_energy_flux(left, right, v_left, v_right, vstar + h,
+                                     theta, smoothing) -
+             hybrid_face_energy_flux(left, right, v_left, v_right, vstar - h,
+                                     theta, smoothing)) /
+            (2.0 * h);
+        INFO("theta = " << theta << ", smoothing = " << smoothing);
+        REQUIRE(jacobian.d_vstar ==
+                Catch::Approx(fd).epsilon(1.0e-6).margin(1.0e-10 * left.E));
+      }
+    }
+  }
+}

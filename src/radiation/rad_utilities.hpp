@@ -40,6 +40,8 @@ struct EquilibriumWavespeed {
   double d_speed_dalpha;
   double d_speed_dv_left;
   double d_speed_dv_right;
+  // At fixed alpha. The caller adds d_speed_dalpha d alpha / d vstar.
+  double d_speed_dvstar;
 };
 
 struct RadiationWavespeed {
@@ -48,12 +50,15 @@ struct RadiationWavespeed {
   double d_speed_dF_left;
   double d_speed_dE_right;
   double d_speed_dF_right;
+  double d_speed_dvstar;
 };
 
 struct RadNumericalFluxJacobian {
   // First index: flux component (E, F). Second index: state component (E, F).
   double left[2][2];
   double right[2][2];
+  // Derivative of each flux component with respect to the face velocity.
+  double d_vstar[2];
   RadiationWavespeed wavespeed;
 };
 
@@ -334,11 +339,6 @@ auto closure_chi_prime(const double E, const double F) -> double {
  * stability of this regime does not depend on a_eq alone.
  * TODO(astrobarker): Explore effects of v_f choice (vstar vs max vs avg).
  *
- * On a Lagrangian mesh w ~ v_f, so a_eq -> |v_f| / 3 and it goes to zero at a
- * velocity stagnation point. That is the correct characteristic speed there.
- * The SIPG penalty, which is active wherever theta_f > 0, must then supply the
- * dissipation.
- *
  * The v_f / 3 part depends on the frame: under a uniform boost a P0 cell gets
  * the extra diffusivity a_eq h / 2 (see the warning below and
  * test_rad_dynamic_diffusion_hybrid). The relative speed |v_f - w| alone
@@ -346,58 +346,66 @@ auto closure_chi_prime(const double E, const double F) -> double {
  * order on the radiation smooth-flow test (test_rad_smooth_flow), with errors
  * 3 to 11 times larger.
  *
- * The term acts on the jump [[E]], which is O(h^{p+1}) for a
- * smooth solution, so at p >= 1 its cost is far below the physical diffusion.
- *
  * @warning At p = 0 the jump is O(h). The branch then adds the first-order
  *          diffusivity a_eq h / 2, and D_num / D = (v / c) (tau_K / 2), which
  *          grows with element optical depth.
  *
- * The derivatives are with respect to alpha and to each velocity trace.
+ * With smoothing s > 0 the speed is sqrt(x^2 + s^2) in place of |x|, for x
+ * the characteristic speed above. The kink of |x| at x = 0 is then smooth.
+ * The smoothed speed is at least s, so it adds at most the dissipation
+ * s [[E]] / 2 on the jump.
+ *
+ * The derivatives are with respect to alpha, to each velocity trace, and to
+ * vstar at fixed alpha.
  * sgn(0) = 0 gives the zero subgradient of |x| at a stagnation point.
  * At the min() tie, the two gradients are averaged. The average is a Clarke
  * generalized derivative.
- *
- * @param alpha M1 wavespeed of the face.
- * @param v_left, v_right Fluid-velocity traces on the two sides of the face.
- * @param vstar Face (mesh) velocity w.
  */
 KOKKOS_INLINE_FUNCTION
-auto equilibrium_wavespeed_with_derivatives(const double alpha,
-                                            const double v_left,
-                                            const double v_right,
-                                            const double vstar)
-    -> EquilibriumWavespeed {
+auto equilibrium_wavespeed_with_derivatives(
+    const double alpha, const double v_left, const double v_right,
+    const double vstar, const double smoothing = 0.0) -> EquilibriumWavespeed {
   constexpr double CHI_THICK = 1.0 / 3.0;
   const double v_f = 0.5 * (v_left + v_right);
   const double characteristic = (v_f - vstar) + (v_f * CHI_THICK);
-  const double raw_speed = std::abs(characteristic);
+  const bool smooth = smoothing > 0.0;
+  const double raw_speed = smooth
+                               ? std::sqrt((characteristic * characteristic) +
+                                           (smoothing * smoothing))
+                               : std::abs(characteristic);
   const double speed = std::fmin(alpha, raw_speed);
 
   // Gradients (d/dv, d/dalpha). v_f is the mean of the two traces, so d/dv is
   // the derivative with respect to either trace.
-  const double d_raw_dv =
-      0.5 * (1.0 + CHI_THICK) * math::utils::sgn(characteristic);
+  const double d_raw_dx =
+      smooth ? characteristic / raw_speed : math::utils::sgn(characteristic);
+  const double d_raw_dv = 0.5 * (1.0 + CHI_THICK) * d_raw_dx;
   double d_speed_dv = d_raw_dv;
+  double d_speed_dvstar = -d_raw_dx;
   double d_speed_dalpha = 0.0;
   if (alpha < raw_speed) {
     d_speed_dv = 0.0;
+    d_speed_dvstar = 0.0;
     d_speed_dalpha = 1.0;
   } else if (alpha == raw_speed) {
     d_speed_dv = 0.5 * d_raw_dv;
+    d_speed_dvstar = -0.5 * d_raw_dx;
     d_speed_dalpha = 0.5;
   }
 
   return {.speed = speed,
           .d_speed_dalpha = d_speed_dalpha,
           .d_speed_dv_left = d_speed_dv,
-          .d_speed_dv_right = d_speed_dv};
+          .d_speed_dv_right = d_speed_dv,
+          .d_speed_dvstar = d_speed_dvstar};
 }
 
 KOKKOS_FORCEINLINE_FUNCTION
 auto equilibrium_wavespeed(const double alpha, const double v_left,
-                           const double v_right, const double vstar) -> double {
-  return equilibrium_wavespeed_with_derivatives(alpha, v_left, v_right, vstar)
+                           const double v_right, const double vstar,
+                           const double smoothing = 0.0) -> double {
+  return equilibrium_wavespeed_with_derivatives(alpha, v_left, v_right, vstar,
+                                                smoothing)
       .speed;
 }
 
@@ -576,30 +584,36 @@ auto rad_wavespeed_with_derivatives(const double E_L, const double E_R,
   const double tie_tolerance = 1.0e-14 * c;
   double d_alpha_dr_l = 0.0;
   double d_alpha_dr_r = 0.0;
+  double d_alpha_dvstar = 0.0;
   int tied = 0;
   if (std::abs(candidate_lp - alpha) <= tie_tolerance) {
-    d_alpha_dr_l += math::utils::sgn(lambda_lp.value - vstar) *
-                    lambda_lp.d_value_d_reduced_flux;
+    const double sign = math::utils::sgn(lambda_lp.value - vstar);
+    d_alpha_dr_l += sign * lambda_lp.d_value_d_reduced_flux;
+    d_alpha_dvstar -= sign;
     ++tied;
   }
   if (std::abs(candidate_lm - alpha) <= tie_tolerance) {
-    d_alpha_dr_l += math::utils::sgn(lambda_lm.value - vstar) *
-                    lambda_lm.d_value_d_reduced_flux;
+    const double sign = math::utils::sgn(lambda_lm.value - vstar);
+    d_alpha_dr_l += sign * lambda_lm.d_value_d_reduced_flux;
+    d_alpha_dvstar -= sign;
     ++tied;
   }
   if (std::abs(candidate_rp - alpha) <= tie_tolerance) {
-    d_alpha_dr_r += math::utils::sgn(lambda_rp.value - vstar) *
-                    lambda_rp.d_value_d_reduced_flux;
+    const double sign = math::utils::sgn(lambda_rp.value - vstar);
+    d_alpha_dr_r += sign * lambda_rp.d_value_d_reduced_flux;
+    d_alpha_dvstar -= sign;
     ++tied;
   }
   if (std::abs(candidate_rm - alpha) <= tie_tolerance) {
-    d_alpha_dr_r += math::utils::sgn(lambda_rm.value - vstar) *
-                    lambda_rm.d_value_d_reduced_flux;
+    const double sign = math::utils::sgn(lambda_rm.value - vstar);
+    d_alpha_dr_r += sign * lambda_rm.d_value_d_reduced_flux;
+    d_alpha_dvstar -= sign;
     ++tied;
   }
   const double inverse_tied = 1.0 / static_cast<double>(tied);
   d_alpha_dr_l *= inverse_tied;
   d_alpha_dr_r *= inverse_tied;
+  d_alpha_dvstar *= inverse_tied;
 
   return {
       .speed = alpha,
@@ -607,6 +621,7 @@ auto rad_wavespeed_with_derivatives(const double E_L, const double E_R,
       .d_speed_dF_left = d_alpha_dr_l / (c * E_L),
       .d_speed_dE_right = -d_alpha_dr_r * r_r / E_R,
       .d_speed_dF_right = d_alpha_dr_r / (c * E_R),
+      .d_speed_dvstar = d_alpha_dvstar,
   };
 }
 
@@ -783,15 +798,18 @@ auto numerical_flux_llf_rad(const RadState &left, const RadState &right,
  * @param v_left, v_right Fluid velocity on the two sides.
  * @param vstar Face (mesh) velocity.
  * @param theta Shared thick weight of the face.
+ * @param smoothing Smoothing speed of a_eq (equilibrium_wavespeed).
  */
 KOKKOS_INLINE_FUNCTION
 auto hybrid_face_energy_flux(const RadState &left, const RadState &right,
                              const double v_left, const double v_right,
-                             const double vstar, const double theta) -> double {
+                             const double vstar, const double theta,
+                             const double smoothing = 0.0) -> double {
   const double P_L = compute_closure(left.E, left.F);
   const double P_R = compute_closure(right.E, right.F);
   const double alpha = rad_wavespeed(left.E, right.E, left.F, right.F, vstar);
-  const double alpha_eq = equilibrium_wavespeed(alpha, v_left, v_right, vstar);
+  const double alpha_eq =
+      equilibrium_wavespeed(alpha, v_left, v_right, vstar, smoothing);
   const double one_minus_theta = 1.0 - theta;
 
   const double central_eq =
@@ -833,10 +851,11 @@ auto hybrid_boundary_energy_flux(const RadState &trace, const double v,
 }
 
 // Derivatives of hybrid_face_energy_flux with respect to the volumetric E and
-// F and the fluid velocity of each side.
+// F and the fluid velocity of each side, and to the face velocity.
 struct HybridFaceEnergyFluxJacobian {
   HybridEnergyFluxJacobian left;
   HybridEnergyFluxJacobian right;
+  double d_vstar = 0.0;
 };
 
 /// Jacobian of hybrid_face_energy_flux.
@@ -844,7 +863,8 @@ KOKKOS_INLINE_FUNCTION
 auto hybrid_face_energy_flux_jacobian(const RadState &left,
                                       const RadState &right,
                                       const double v_left, const double v_right,
-                                      const double vstar, const double theta)
+                                      const double vstar, const double theta,
+                                      const double smoothing = 0.0)
     -> HybridFaceEnergyFluxJacobian {
   const auto wavespeed =
       rad_wavespeed_with_derivatives(left.E, right.E, left.F, right.F, vstar);
@@ -854,7 +874,7 @@ auto hybrid_face_energy_flux_jacobian(const RadState &left,
       hybrid_energy_flux_jacobian(right.E, right.F, v_right, vstar, theta);
 
   const auto equilibrium_speed = equilibrium_wavespeed_with_derivatives(
-      wavespeed.speed, v_left, v_right, vstar);
+      wavespeed.speed, v_left, v_right, vstar, smoothing);
 
   const double one_minus_theta = 1.0 - theta;
   const double alpha_blend =
@@ -881,6 +901,11 @@ auto hybrid_face_energy_flux_jacobian(const RadState &left,
   jacobian.right.d_v =
       0.5 *
       (flux_right.d_v + theta * equilibrium_speed.d_speed_dv_right * jump);
+
+  // G_eq = (v - vstar) E + P v, and both speeds depend on vstar.
+  const double d_blend_dvstar = d_blend_dalpha * wavespeed.d_speed_dvstar +
+                                theta * equilibrium_speed.d_speed_dvstar;
+  jacobian.d_vstar = 0.5 * (-(left.E + right.E) + jump * d_blend_dvstar);
 
   return jacobian;
 }
@@ -938,6 +963,11 @@ auto numerical_flux_llf_rad_jacobian(const RadState &left,
       0.5 * (c2 * d_pressure_dE_r + beta * f_jump * wavespeed.d_speed_dE_right);
   jacobian.right[1][1] = 0.5 * (c2 * d_pressure_dF_r - vstar - alpha_ap +
                                 beta * f_jump * wavespeed.d_speed_dF_right);
+
+  jacobian.d_vstar[0] =
+      0.5 * (-(left.E + right.E) + beta * e_jump * wavespeed.d_speed_dvstar);
+  jacobian.d_vstar[1] =
+      0.5 * (-(left.F + right.F) + beta * f_jump * wavespeed.d_speed_dvstar);
   return jacobian;
 }
 

@@ -24,27 +24,23 @@ namespace athelas::radiation {
 namespace {
 namespace state_var = detail::state_var;
 
-// A frame velocity change counts only above this fraction of the local sound
-// speed. A change below it, left in a stage, is a relative error below about
-// this fraction per sound-crossing time. On a nearly static mesh it avoids a
-// second sweep for a rounding-level change.
+// A change of a lagged impedance counts only above this relative size. On a
+// nearly static mesh it avoids a second sweep for a rounding-level change.
 constexpr double frame_velocity_tolerance = 1.0e-8;
 
 } // namespace
 
-// Set the frame velocity of the stage from the velocity of scratch_.state: the
-// face velocity vstar in the stage interface field, and the node velocity in
-// scratch_.node_velocity. Return true when either changed by more than
-// frame_velocity_tolerance times the local sound speed.
+// The lagged part of the frame velocity.
 //
 // The radiation fluxes are written relative to the moving mesh, so the
 // implicit stage needs the mesh velocity of its own solution.
+// iterate. The impedances z of that face velocity are lagged: this refresh
+// sets them at this state (LaggedContactData).
 auto ImplicitRadiationMomentsPackage::refresh_frame_velocity(
     const StageData &stage) -> bool {
   const IndexRange ib(stage.mesh().domain<Domain::Interior>());
   const int nq = stage.mesh().n_nodes();
   auto state = scratch_.state;
-  auto node_velocity = scratch_.node_velocity;
   auto derived = stage.get_field("derived");
   auto interface = stage.get_field<AthelasArray2D<double>>("interface");
   const int idx_vstar = stage.var_index("interface", "interface_velocity");
@@ -52,62 +48,94 @@ auto ImplicitRadiationMomentsPackage::refresh_frame_velocity(
   const int idx_sound_speed = stage.var_index("derived", "sound_speed");
   auto phi = stage.basis().phi();
   const auto fluid_bcs = bc::fluid_bc_data(bcs_);
+  const auto &eos = stage.eos();
+  auto eos_lambda = scratch_.eos_lambda;
+  auto lagged_contact = lagged_contact_;
 
-  int changed = 0;
-  athelas::par_reduce(
-      DEFAULT_LOOP_PATTERN, "ImplicitMoments :: node velocity", DevExecSpace(),
-      ib.s, ib.e, 0, nq - 1,
-      KOKKOS_LAMBDA(const int i, const int q, int &n) {
-        const double velocity = state(i, q, state_var::velocity);
-        const double tolerance =
-            frame_velocity_tolerance * derived(i, q + 1, idx_sound_speed);
-        n += std::abs(velocity - node_velocity(i, q)) > tolerance;
-        node_velocity(i, q) = velocity;
-      },
-      Kokkos::Sum<int>(changed));
+  // Gas pressure and sound speed at trace q of interior cell i. A trace
+  // without a valid gas state keeps the stage value.
+  const auto trace_thermodynamics =
+      KOKKOS_LAMBDA(const int i, const int q)->Kokkos::pair<double, double> {
+    const auto gas =
+        detail::face_gas_state(eos, phi, state, eos_lambda, i, q, nq, false);
+    if (!gas.valid) {
+      return {derived(i, q, idx_pressure), derived(i, q, idx_sound_speed)};
+    }
+    return {gas.pressure, gas.sound_speed};
+  };
 
   bc::ghost_fill(state, stage, bcs_);
-  int changed_faces = 0;
+  int changed = 0;
   athelas::par_reduce(
-      DEFAULT_FLAT_LOOP_PATTERN, "ImplicitMoments :: face velocity",
+      DEFAULT_FLAT_LOOP_PATTERN, "ImplicitMoments :: frame velocity",
       DevExecSpace(), ib.s, ib.e + 1,
       KOKKOS_LAMBDA(const int i, int &n) {
         using basis::basis_eval;
+        const bool interior = i > ib.s && i < ib.e + 1;
+        const auto thermo_left =
+            interior ? trace_thermodynamics(i - 1, nq + 1)
+                     : Kokkos::pair<double, double>(
+                           derived(i - 1, nq + 1, idx_pressure),
+                           derived(i - 1, nq + 1, idx_sound_speed));
+        const auto thermo_right =
+            interior
+                ? trace_thermodynamics(i, 0)
+                : Kokkos::pair<double, double>(derived(i, 0, idx_pressure),
+                                               derived(i, 0, idx_sound_speed));
         const fluid::FluidRiemannState left{
             .tau = basis_eval<Interface::Right>(phi, state, i - 1,
                                                 state_var::specific_volume),
             .v = basis_eval<Interface::Right>(phi, state, i - 1,
                                               state_var::velocity),
-            .p = derived(i - 1, nq + 1, idx_pressure),
-            .cs = derived(i - 1, nq + 1, idx_sound_speed)};
+            .p = thermo_left.first,
+            .cs = thermo_left.second};
         const fluid::FluidRiemannState right{
             .tau = basis_eval<Interface::Left>(phi, state, i,
                                                state_var::specific_volume),
             .v =
                 basis_eval<Interface::Left>(phi, state, i, state_var::velocity),
-            .p = derived(i, 0, idx_pressure),
-            .cs = derived(i, 0, idx_sound_speed)};
-        const double vstar = fluid::numerical_flux_fluid_with_boundary(
-                                 i, ib.s, ib.e + 1, fluid_bcs, left, right)
-                                 .u;
-        const double tolerance =
-            frame_velocity_tolerance * std::max(left.cs, right.cs);
-        n += std::abs(vstar - interface(i, idx_vstar)) > tolerance;
+            .p = thermo_right.first,
+            .cs = thermo_right.second};
+        double vstar = 0.0;
+        if (interior) {
+          const double p_jump = right.p - left.p;
+          const double v_jump = right.v - left.v;
+          const double z_l = fluid::positive_lagrangian_impedance(
+              left.tau, left.cs, p_jump, v_jump);
+          const double z_r = fluid::positive_lagrangian_impedance(
+              right.tau, right.cs, -p_jump, v_jump);
+          n += std::abs(z_l - lagged_contact.z_left(i)) >
+                   frame_velocity_tolerance * z_l ||
+               std::abs(z_r - lagged_contact.z_right(i)) >
+                   frame_velocity_tolerance * z_r;
+          lagged_contact.z_left(i) = z_l;
+          lagged_contact.z_right(i) = z_r;
+          lagged_contact.sound_speed(i) = std::max(left.cs, right.cs);
+          lagged_contact.pressure_left(i) = left.p;
+          lagged_contact.pressure_right(i) = right.p;
+          vstar = fluid::contact_velocity(z_l, z_r, left.v, right.v, left.p,
+                                          right.p);
+        } else {
+          vstar = fluid::numerical_flux_fluid_with_boundary(
+                      i, ib.s, ib.e + 1, fluid_bcs, left, right)
+                      .u;
+        }
         interface(i, idx_vstar) = vstar;
-        // The halo faces, as hydro sets them.
+
+        // The boundary faces, as hydro sets them.
         if (i == ib.s) {
           interface(0, idx_vstar) = vstar;
         } else if (i == ib.e + 1) {
           interface(ib.e + 2, idx_vstar) = vstar;
         }
       },
-      Kokkos::Sum<int>(changed_faces));
-  return changed + changed_faces != 0;
+      Kokkos::Sum<int>(changed));
+  return changed != 0;
 }
 
 // The outer refresh: the residual of an inner-converged candidate with raw
-// constitutive data and the frame velocity of the candidate.
-// The data is stale when opacity or mesh velocity change.
+// constitutive data and the frame impedances of the candidate.
+// The data is stale when the opacities or the frame impedances change.
 // Acceptance leaves the shared Saha fields at this state.
 // Return the refresh, otherwise the failure reason.
 auto ImplicitRadiationMomentsPackage::refresh_lagged()
@@ -276,10 +304,11 @@ auto ImplicitRadiationMomentsPackage::refresh_raw_constitutive(
                             : detail::SahaLambdaViews{};
 
   // The constitutive data of point q of cell i. temperature(p) is the
-  // temperature of node p (see detail::constitutive_point). Return the number
-  // of failed checks.
+  // temperature of node p. Return the number of failed checks.
   const auto evaluate = KOKKOS_LAMBDA(const int i, const int q)->int {
-    const auto temperature = [&](const int p) { return derived(i, p, it); };
+    const auto temperature = [&](const int p) -> double {
+      return derived(i, p, it);
+    };
     const bool boundary_face =
         (i == ib.s && q == 0) || (i == ib.e && q == nq + 1);
     auto point = detail::constitutive_point(
@@ -287,6 +316,7 @@ auto ImplicitRadiationMomentsPackage::refresh_raw_constitutive(
     const double rho = point.rho;
     const double t = point.temperature;
     auto &lambda = point.lambda;
+
     // The state of a boundary face stays inside the solve. With ionization,
     // the coupled Saha solve has stored the temperature of every point.
     if (!boundary_face) {
@@ -295,6 +325,7 @@ auto ImplicitRadiationMomentsPackage::refresh_raw_constitutive(
       }
       derived(i, q, irho) = rho;
     }
+
     int bad = !point.admissible;
     const double X = composition ? bulk(i, q, 0) : 0.0;
     const double Z = composition ? bulk(i, q, 2) : 0.0;
@@ -302,6 +333,7 @@ auto ImplicitRadiationMomentsPackage::refresh_raw_constitutive(
     raw.rosseland(i, q) = opac.rosseland_mean(rho, t, X, Z, lambda.ptr());
     bad += !std::isfinite(raw.planck(i, q)) || raw.planck(i, q) < 0.0 ||
            !std::isfinite(raw.rosseland(i, q)) || raw.rosseland(i, q) < 0.0;
+
     for (int k = 0; k < eos::EOS_LAMBDA_SIZE; ++k) {
       eos_lambda(i, q, k) = lambda.data[k];
     }
@@ -319,6 +351,7 @@ auto ImplicitRadiationMomentsPackage::refresh_raw_constitutive(
         bad += evaluate(i, q);
       },
       Kokkos::Sum<int>(invalid_nodes));
+
   int invalid_faces = 0;
   athelas::par_reduce(
       DEFAULT_LOOP_PATTERN, "ImplicitMoments :: raw physics :: faces",
@@ -329,7 +362,7 @@ auto ImplicitRadiationMomentsPackage::refresh_raw_constitutive(
       Kokkos::Sum<int>(invalid_faces));
   const int invalid = invalid_nodes + invalid_faces;
 
-  // Thick-limit flux limiter (Wilson sum form).
+  // Thick-limit flux limiter.
   if (flux_limiter && raw.limiter_opacity.extent(0) != 0 && invalid == 0) {
     compute_sipg_coefficients(stage, raw.rosseland);
     auto limiter_opacity = raw.limiter_opacity;
@@ -339,7 +372,7 @@ auto ImplicitRadiationMomentsPackage::refresh_raw_constitutive(
 
     // Cell means of the density and the volumetric radiation energy. Divide
     // by the weight sum: the computed weights sum to one only to rounding.
-    const auto cell_mean = [=] KOKKOS_FUNCTION(auto value) {
+    const auto cell_mean = [=] KOKKOS_FUNCTION(auto value) -> double {
       double sum = 0.0;
       double total = 0.0;
       for (int q = 0; q < nq; ++q) {
@@ -349,13 +382,13 @@ auto ImplicitRadiationMomentsPackage::refresh_raw_constitutive(
       return sum / total;
     };
 
-    const auto mean_density = [=] KOKKOS_FUNCTION(int i) {
+    const auto mean_density = [=] KOKKOS_FUNCTION(int i) -> double {
       return cell_mean(
           [=](int q) { return 1.0 / u(i, q, state_var::specific_volume); });
     };
 
-    const auto mean_energy = [=] KOKKOS_FUNCTION(int i) {
-      return cell_mean([=](int q) {
+    const auto mean_energy = [=] KOKKOS_FUNCTION(int i) -> double {
+      return cell_mean([=](int q) -> double {
         return u(i, q, state_var::rad_energy) /
                u(i, q, state_var::specific_volume);
       });
@@ -389,11 +422,11 @@ auto ImplicitRadiationMomentsPackage::refresh_raw_constitutive(
 
 // Print the first nodes that refresh_raw_constitutive rejects for their
 // thermodynamic state: the cell, the node, the state the check saw, and the
-// other nodes of the cell. A face is always admissible (it takes its node's
-// state when its own is not usable), so only nodes can appear. Points with an
-// invalid opacity count in invalid but are not listed.
+// other nodes of the cell.
 void ImplicitRadiationMomentsPackage::report_invalid_constitutive(
     StageData &stage, const int invalid) const {
+  using detail::ConstitutivePoint;
+
   const auto &mesh = stage.mesh();
   const int nq = mesh.n_nodes();
   const IndexRange ib(mesh.domain<Domain::Interior>());
@@ -412,20 +445,23 @@ void ImplicitRadiationMomentsPackage::report_invalid_constitutive(
   std::println(std::cerr, "# Newton constitutive: {} invalid points", invalid);
   int shown = 0;
   for (int i = ib.s; i <= ib.e && shown < 4; ++i) {
-    const auto node = [&](const int p) {
+    const auto node = [&](const int p) -> ConstitutivePoint {
       return detail::point_from_energy(eos, phi, u, saha, ionized,
                                        derived(i, p, it), i, p, nq);
     };
+
     for (int q = 1; q <= nq && shown < 4; ++q) {
       const auto point = node(q);
       if (point.admissible) {
         continue;
       }
+
       std::println(std::cerr,
                    "# Newton constitutive: cell={} node={} rho={:.6e} "
                    "sie={:.6e} sie_min={:.6e} T={:.6e} sie(rho,T)={:.6e}",
                    i, q, point.rho, point.sie, point.sie_min, point.temperature,
                    point.sie_of_temperature);
+
       for (int p = 1; p <= nq; ++p) {
         const auto other = node(p);
         std::println(std::cerr,
