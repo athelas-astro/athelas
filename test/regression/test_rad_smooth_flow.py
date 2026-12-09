@@ -25,6 +25,12 @@ def time_step(degree: int, nx: int) -> float:
   return DT_TIMES_NX[degree] / nx
 
 
+# Time order on a fixed mesh: step counts of the study, and the smallest
+# accepted order of each integrator on the finest pair.
+TIME_STEPS = (128, 256, 512)
+T_END = 200.0  # time.t_end of the deck
+TIME_ORDER = {"IMEX_ARS222": (2, 1.8), "IMEX_ARS443": (3, 2.7)}
+
 # An opacity of 100 cm^2/g keeps tau_h above 1e3 at every nx here,
 # so theta ~ 1, while radiative diffusion acts on the cell scale.
 DIFFUSIVE_OPACITY = 100.0
@@ -251,6 +257,76 @@ class RadSmoothFlowDiffusionTest(RadSmoothFlowTestBase):
       )
 
 
+class RadSmoothFlowTimeOrderTest(RadSmoothFlowTestBase):
+  """Time order of the IMEX integrators on a fixed mesh (P1, the deck nx).
+
+  Only the step changes, so the spatial error is the same in every run and
+  the difference of two runs with steps dt and dt / 2 is the time error. The
+  error is the RMS difference of the nodal E_r and v between the two runs,
+  relative to the RMS of the finer run.
+  """
+
+  def __init__(
+    self, methodName="test_rad_smooth_flow_time_order", executable_path=None
+  ):
+    super().__init__(
+      methodName=methodName,
+      executable_path=executable_path,
+      degree=1,
+      name="rad_smooth_flow_time_order",
+    )
+
+  def run_steps(self, executable: str, integrator: str, steps: int):
+    """Run with the fixed step t_end / steps. Return the final output."""
+    basename = f"smooth_flow_{integrator.lower()}_n{steps}"
+    args = [
+      "-i",
+      os.path.abspath(self.infile),
+      f'--time.integrator="{integrator}"',
+      f"--output.dt_fixed={T_END / steps}",
+      f'--output.basename="{basename}"',
+    ]
+    run_athelas(self, executable, args, ".", f"out_{basename}.dat")
+    return Athelas(f"{basename}_rad_smooth_flow_final.ath")
+
+  def test_rad_smooth_flow_time_order(self):
+    runtime_executable = self.runtime_executable()
+    os.mkdir(self.run_dir)
+    os.chdir(self.run_dir)
+
+    def fields(dataset: Athelas):
+      return (
+        radiation_energy_density(dataset),
+        dataset.get("velocity", average=False),
+      )
+
+    for integrator, (expected, minimum) in TIME_ORDER.items():
+      finals = [
+        fields(self.run_steps(runtime_executable, integrator, steps))
+        for steps in TIME_STEPS
+      ]
+      for k, name in enumerate(("E_r", "v")):
+        differences = [
+          float(
+            np.sqrt(np.mean((coarse[k] - fine[k]) ** 2) / np.mean(fine[k] ** 2))
+          )
+          for coarse, fine in zip(finals[:-1], finals[1:])
+        ]
+        order = np.log2(differences[0] / differences[1])
+        print(
+          f"{integrator} {name}: |u_N - u_2N| "
+          + "  ".join(f"{d:.4e}" for d in differences)
+          + f"  order {order:.2f}"
+        )
+        with self.subTest(integrator=integrator, variable=name):
+          self.assertGreater(
+            order,
+            minimum,
+            f"{integrator} {name} converges in time at order {order:.2f}, "
+            f"expected {expected}",
+          )
+
+
 def create_test_suite(executable_path=None):
   suite = unittest.TestSuite()
   for degree in RESOLUTIONS:
@@ -258,6 +334,7 @@ def create_test_suite(executable_path=None):
       RadSmoothFlowTest(executable_path=executable_path, degree=degree)
     )
   suite.addTest(RadSmoothFlowDiffusionTest(executable_path=executable_path))
+  suite.addTest(RadSmoothFlowTimeOrderTest(executable_path=executable_path))
   return suite
 
 
