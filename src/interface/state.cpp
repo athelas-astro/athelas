@@ -55,6 +55,15 @@ auto StageData::mass_fractions(const std::string &name) const
   return parent_->mass_fractions(name, stage_);
 }
 
+auto StageData::tracers(const std::string &name) const
+    -> AthelasArray3D<double> {
+  return parent_->tracers(name, stage_);
+}
+
+auto StageData::evolved_layout() const -> const EvolvedLayout & {
+  return parent_->evolved_layout();
+}
+
 [[nodiscard]] auto StageData::eos() const -> const eos::EOS & {
   return parent_->eos();
 }
@@ -78,7 +87,7 @@ auto StageData::mass_fractions(const std::string &name) const
 
 MeshState::MeshState(const ProblemIn *const pin, const int nstages)
     : mesh_(pin), mesh_stage_(pin), params_(std::make_unique<Params>()),
-      nstages_(nstages) {
+      evolved_layout_(*pin->param()), nstages_(nstages) {
 
   const bool composition_enabled =
       pin->param()->get<bool>("physics.composition.enabled");
@@ -240,39 +249,40 @@ MeshState::MeshState(const ProblemIn *const pin, const int nstages)
 }
 
 [[nodiscard]] auto
-MeshState::get_comp_start_index(const std::string &field_name) const -> int {
-  const auto &metadata = get_metadata(field_name);
-  if (!metadata.var_map) {
-    return -1;
-  }
-
-  if (!metadata.var_map->has("mass_fraction_0")) {
-    return -1;
-  }
-
-  return metadata.var_map->index("mass_fraction_0");
-}
-
-[[nodiscard]] auto MeshState::mass_fractions(const std::string &field_name,
-                                             int stage) const
+MeshState::evolved_block(const std::string &field_name, const IndexRange range,
+                         const int stage, const char *what) const
     -> AthelasArray3D<double> {
-  int comp_start = get_comp_start_index(field_name);
-  if (comp_start < 0) {
-    throw_athelas_error("Field " + field_name + " has no composition data!");
+  if (field_name != "evolved") {
+    throw_athelas_error("Field " + field_name + " has no " + what +
+                        " (only the evolved field has).");
   }
-
+  if (range.empty()) {
+    throw_athelas_error("The evolved field has no " + std::string(what) + ".");
+  }
   const auto &meta = get_metadata(field_name);
-  int total_vars = nvars(field_name);
   const int stage_idx =
       meta.policy == DataPolicy::TwoCopy && stage > 0 ? 1 : stage;
   if (meta.policy == DataPolicy::Staged || meta.policy == DataPolicy::TwoCopy) {
     auto field = get_field<AthelasArray4D<double>>(field_name);
     return Kokkos::subview(field, stage_idx, Kokkos::ALL, Kokkos::ALL,
-                           Kokkos::make_pair(comp_start, total_vars));
+                           Kokkos::make_pair(range.s, range.e + 1));
   }
   auto field = get_field<AthelasArray3D<double>>(field_name);
   return Kokkos::subview(field, Kokkos::ALL, Kokkos::ALL,
-                         Kokkos::make_pair(comp_start, total_vars));
+                         Kokkos::make_pair(range.s, range.e + 1));
+}
+
+[[nodiscard]] auto MeshState::mass_fractions(const std::string &field_name,
+                                             int stage) const
+    -> AthelasArray3D<double> {
+  return evolved_block(field_name, evolved_layout_.composition(), stage,
+                       "composition data");
+}
+
+[[nodiscard]] auto MeshState::tracers(const std::string &field_name,
+                                      int stage) const
+    -> AthelasArray3D<double> {
+  return evolved_block(field_name, evolved_layout_.tracers(), stage, "tracers");
 }
 
 [[nodiscard]] auto MeshState::field_info() const -> std::string {

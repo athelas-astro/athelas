@@ -72,7 +72,7 @@ class TimeStepper {
   void restore_step_entry_state(PackageManager *pkgs, MeshState &mesh_state);
 
   [[nodiscard]] auto n_stages() const noexcept -> int;
-  [[nodiscard]] static auto nvars_evolved(const ProblemIn *pin) noexcept -> int;
+  [[nodiscard]] static auto nvars_evolved(const ProblemIn *pin) -> int;
 
  private:
   void reset_stage_sumvar(AthelasArray3D<double> u0, const IndexRange &ib,

@@ -396,3 +396,110 @@ TEST_CASE("Internal energy limiter keeps a cell admissible at every point",
     REQUIRE(state_h(cell, 0, idx_vel) != velocity[0]);
   }
 }
+
+TEST_CASE("Tracer limiter keeps each tracer nonnegative",
+          "[tracers][limiter]") {
+  // Three P1 cells (1..3) between two ghost cells, two tracers. The node
+  // masses are skewed, so the cell average is mass weighted.
+  constexpr int nx = 3;
+  constexpr int nq = 2;
+  constexpr int ntracers = 2;
+
+  athelas::AthelasArray3D<double> tracers("tracers", nx + 2, nq, ntracers);
+  athelas::AthelasArray3D<double> phi("tracer limiter basis", nx + 2, nq + 2,
+                                      nq);
+  athelas::AthelasArray2D<double> dm_deta("tracer limiter dm", nx + 2, nq);
+  athelas::AthelasArray2D<double> sqrt_gm("tracer limiter metric", nx + 2,
+                                          nq + 2);
+  athelas::AthelasArray1D<double> weights("tracer limiter weights", nq);
+  athelas::AthelasArray1D<double> widths("tracer limiter widths", nx + 2);
+
+  auto phi_h = Kokkos::create_mirror_view(phi);
+  auto dm_h = Kokkos::create_mirror_view(dm_deta);
+  auto weights_h = Kokkos::create_mirror_view(weights);
+  const double sqrt_three = std::sqrt(3.0);
+  for (int i = 0; i < nx + 2; ++i) {
+    phi_h(i, 0, 0) = 0.5 * (1.0 + sqrt_three);
+    phi_h(i, 0, 1) = 0.5 * (1.0 - sqrt_three);
+    phi_h(i, 1, 0) = 1.0;
+    phi_h(i, 1, 1) = 0.0;
+    phi_h(i, 2, 0) = 0.0;
+    phi_h(i, 2, 1) = 1.0;
+    phi_h(i, 3, 0) = 0.5 * (1.0 - sqrt_three);
+    phi_h(i, 3, 1) = 0.5 * (1.0 + sqrt_three);
+    dm_h(i, 0) = 0.067;
+    dm_h(i, 1) = 0.933;
+  }
+  weights_h(0) = 0.5;
+  weights_h(1) = 0.5;
+  Kokkos::deep_copy(phi, phi_h);
+  Kokkos::deep_copy(dm_deta, dm_h);
+  Kokkos::deep_copy(weights, weights_h);
+
+  // (cell, tracer) -> nodal values.
+  //   cell 1, tracer 0: a negative node;      tracer 1: admissible.
+  //   cell 2, tracer 0: admissible;           tracer 1: admissible.
+  //   cell 3, tracer 0: a negative left face; tracer 1: a negative right face.
+  const double initial[nx + 2][ntracers][nq] = {
+      {{-5.0, -5.0}, {-5.0, -5.0}}, // ghost: not limited
+      {{-0.2, 1.0}, {0.3, 0.5}},
+      {{0.5, 0.7}, {0.2, 0.4}},
+      {{0.0, 1.0}, {1.0, 0.0}},
+      {{-5.0, -5.0}, {-5.0, -5.0}}, // ghost: not limited
+  };
+  const bool limited[nx + 2][ntracers] = {{false, false},
+                                          {true, false},
+                                          {false, false},
+                                          {true, true},
+                                          {false, false}};
+
+  auto tracers_h = Kokkos::create_mirror_view(tracers);
+  for (int i = 0; i < nx + 2; ++i) {
+    for (int t = 0; t < ntracers; ++t) {
+      for (int q = 0; q < nq; ++q) {
+        tracers_h(i, q, t) = initial[i][t][q];
+      }
+    }
+  }
+  Kokkos::deep_copy(tracers, tracers_h);
+
+  const athelas::bel::LimiterContext context{.phi = phi,
+                                             .dm_deta = dm_deta,
+                                             .sqrt_gm = sqrt_gm,
+                                             .weights = weights,
+                                             .widths = widths,
+                                             .n_nodes = nq};
+  athelas::bel::limit_nonnegative_scalars(tracers, context);
+  Kokkos::deep_copy(tracers_h, tracers);
+
+  const auto average = [&](const double u0, const double u1) {
+    return ((weights_h(0) * dm_h(1, 0) * u0) +
+            (weights_h(1) * dm_h(1, 1) * u1)) /
+           ((weights_h(0) * dm_h(1, 0)) + (weights_h(1) * dm_h(1, 1)));
+  };
+  for (int i = 0; i < nx + 2; ++i) {
+    for (int t = 0; t < ntracers; ++t) {
+      INFO("cell " << i << ", tracer " << t);
+      const double u0 = tracers_h(i, 0, t);
+      const double u1 = tracers_h(i, 1, t);
+      if (!limited[i][t]) {
+        REQUIRE(u0 == initial[i][t][0]);
+        REQUIRE(u1 == initial[i][t][1]);
+        continue;
+      }
+      // The mass-weighted average does not change.
+      REQUIRE(average(u0, u1) ==
+              Catch::Approx(average(initial[i][t][0], initial[i][t][1]))
+                  .epsilon(1.0e-14));
+      // Nodes and faces are nonnegative; the limiter stops at the bound (to
+      // round-off of the values, which are of order 1).
+      double minimum = std::min(u0, u1);
+      for (const int point : {0, nq + 1}) {
+        minimum = std::min(minimum, (phi_h(i, point, 0) * u0) +
+                                        (phi_h(i, point, 1) * u1));
+      }
+      REQUIRE(minimum >= -1.0e-13);
+      REQUIRE(minimum <= 1.0e-13);
+    }
+  }
+}

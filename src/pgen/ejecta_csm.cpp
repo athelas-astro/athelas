@@ -126,7 +126,7 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
 
         if (X1 <= rstar) {
           const double rho = 1.0 / (constants::FOURPI * rstar3 / 3.0);
-          const double pressure = (1.0e-5) * rho * vmax * vmax;
+          const double pressure = 1.0e-5 * rho * vmax * vmax;
           // The homologous velocity is linear in r, so the basis holds it
           // exactly at the nodes. A cell-center value would be a velocity
           // jump at every face, and an outward velocity at the reflecting
@@ -137,12 +137,25 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
           evolved(i, q, idx_ener) = (pressure / gm1 / rho) + 0.5 * vel * vel;
         } else {
           const double rho = 1.0;
-          const double pressure = (1.0e-5) * rho * vmax * vmax;
+          const double pressure = 1.0e-5 * rho * vmax * vmax;
           evolved(i, q, idx_tau) = 1.0 / rho;
           evolved(i, q, idx_vel) = 0.0;
           evolved(i, q, idx_ener) = (pressure / gm1 / rho);
         }
       });
+
+  // Optional ejecta marker. 1 in the ejecta, 0 in the CSM.
+  // Declare it with problem.params.tracers = { "ejecta" }.
+  const auto &layout = mesh_state.evolved_layout();
+  if (layout.has_tracer(ejecta_tracer)) {
+    const int idx_ejecta = layout.tracer_index(ejecta_tracer);
+    athelas::par_for(
+        DEFAULT_LOOP_PATTERN, "Pgen :: EjectaCSM :: Ejecta tracer",
+        DevExecSpace(), ib.s, ib.e, qb.s, qb.e,
+        KOKKOS_LAMBDA(const int i, const int q) {
+          evolved(i, q, idx_ejecta) = (r(i) <= rstar) ? 1.0 : 0.0;
+        });
+  }
 }
 
 } // namespace athelas::pgen::ejecta_csm

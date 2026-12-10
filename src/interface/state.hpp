@@ -8,6 +8,7 @@
 #include "composition/compdata.hpp"
 #include "eos/eos_variant.hpp"
 #include "geometry/mesh.hpp"
+#include "interface/evolved_layout.hpp"
 #include "interface/params.hpp"
 #include "kokkos_types.hpp"
 #include "opacity/opac_variant.hpp"
@@ -136,6 +137,13 @@ class StageData {
   [[nodiscard]] auto stage() const noexcept -> int { return stage_; }
   [[nodiscard]] auto mass_fractions(const std::string &field_name) const
       -> AthelasArray3D<double>;
+
+  // The tracer columns of the evolved field.
+  [[nodiscard]] auto tracers(const std::string &field_name) const
+      -> AthelasArray3D<double>;
+
+  // The blocks of the evolved field and the tracer names.
+  [[nodiscard]] auto evolved_layout() const -> const EvolvedLayout &;
   [[nodiscard]] auto eos() const -> const eos::EOS &;
   [[nodiscard]] auto opac() const -> const Opacity &;
   [[nodiscard]] auto basis() const -> const basis::NodalBasis &;
@@ -298,11 +306,21 @@ class MeshState {
   [[nodiscard]] auto is_staged(const std::string &field) const -> bool;
   [[nodiscard]] auto is_onecopy(const std::string &field) const -> bool;
   [[nodiscard]] auto is_twocopy(const std::string &field) const -> bool;
-  [[nodiscard]] auto get_comp_start_index(const std::string &field_name) const
-      -> int;
+
+  // The mass fraction entries of the evolved field. field_name must be
+  // "evolved".
   [[nodiscard]] auto mass_fractions(const std::string &field_name,
                                     int stage = 0) const
       -> AthelasArray3D<double>;
+
+  // The tracer entries of the evolved field field_name must be "evolved".
+  [[nodiscard]] auto tracers(const std::string &field_name, int stage = 0) const
+      -> AthelasArray3D<double>;
+
+  // The blocks of the evolved field and the tracer names.
+  [[nodiscard]] auto evolved_layout() const -> const EvolvedLayout & {
+    return evolved_layout_;
+  }
   [[nodiscard]] auto field_info() const -> std::string;
 
   friend class StageData;
@@ -412,9 +430,17 @@ class MeshState {
     return T(name, dims...);
   }
 
+  // The columns `range` of the evolved field at a stage. `what` names the block
+  // in the errors.
+  [[nodiscard]] auto evolved_block(const std::string &field_name,
+                                   IndexRange range, int stage,
+                                   const char *what) const
+      -> AthelasArray3D<double>;
+
   Mesh mesh_; // canonical mesh == stage 0
   Mesh mesh_stage_; // work buffer for the active stage (>= 1)
   std::unique_ptr<Params> params_;
+  EvolvedLayout evolved_layout_;
   std::unordered_map<std::string, FieldMetadata> metadata_;
 
   using array_type =

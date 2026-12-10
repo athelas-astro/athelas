@@ -144,6 +144,15 @@ therefore takes :math:`\theta_x` just below the first root of
 checks the vertex as well as :math:`\theta = 1`. The bound :math:`e_{\min}` is
 interpolated linearly between its values at the average and at the point.
 
+Tracer limiter
+--------------
+
+Each tracer :math:`X` (:doc:`tracers`) has the admissible set
+:math:`X \ge 0`. The limiter takes one :math:`\theta` per tracer and per cell.
+It evaluates the tracer at the nodes and at the two faces. The fluid limiters
+call it after the energy limiter. The tracers are independent of the fluid
+state, so the order has no effect on them.
+
 Radiation limiters
 ------------------
 

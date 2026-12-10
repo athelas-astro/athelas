@@ -39,6 +39,9 @@ struct IndexRange {
   int s = 0; // Starting Index (inclusive)
   int e = 0; // Ending Index (inclusive)
   [[nodiscard]] auto size() const -> int { return e - s + 1; }
+
+  // An empty range has e = s - 1.
+  [[nodiscard]] auto empty() const -> bool { return e < s; }
   explicit operator std::pair<int, int>() const { return {s, e}; }
 };
 

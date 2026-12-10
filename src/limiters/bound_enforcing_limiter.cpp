@@ -147,6 +147,46 @@ void limit_mass_fractions(AthelasArray3D<double> mass_fractions,
 }
 
 /**
+ * @brief Zhang-Shu lower-bound limiter for specific scalars (the tracers):
+ *        each scalar >= 0.
+ *
+ * The scalars are independent, so each one has its own theta. The limiter
+ * keeps each scalar's mass-weighted cell average.
+ */
+void limit_nonnegative_scalars(AthelasArray3D<double> tracers,
+                               const LimiterContext &ctx) {
+  constexpr static double TRACER_FLOOR = 0.0;
+
+  const int nNodes = ctx.n_nodes;
+  if (nNodes <= 1) {
+    return;
+  }
+
+  auto dm_deta = ctx.dm_deta;
+  auto weights = ctx.weights;
+  auto phi = ctx.phi;
+  const int ntracers = static_cast<int>(tracers.extent(2));
+
+  athelas::par_for(
+      DEFAULT_LOOP_PATTERN, "BEL :: Limit tracers", DevExecSpace(), 1,
+      tracers.extent(0) - 2, 0, ntracers - 1,
+      KOKKOS_LAMBDA(const int i, const int t) {
+        const double avg = cell_average_mass(tracers, dm_deta, weights, t, i);
+        double x_min = avg;
+        for (int q = 0; q < nNodes + 2; ++q) {
+          x_min = std::min(x_min, basis::basis_eval(phi, tracers, i, t, q));
+        }
+        const double theta =
+            zhang_shu_theta_lower_bound(avg, x_min, TRACER_FLOOR);
+        if (theta < 1.0) {
+          for (int q = 0; q < nNodes; ++q) {
+            tracers(i, q, t) = avg + theta * (tracers(i, q, t) - avg);
+          }
+        }
+      });
+}
+
+/**
  * @brief Nonlinear Zhang–Shu limiter for specific internal energy.
  *
  * Enforces e >= e_min(rho) at all DG nodes and at both face traces, using a
@@ -348,6 +388,13 @@ void apply_bound_enforcing_limiter(AthelasArray3D<double> U,
   //   limit_mass_fractions(stage_data.mass_fractions("evolved"), ctx,
   //                        stage_data.comps()->ncomps());
   // }
+  const auto tracers = stage_data.evolved_layout().tracers();
+  if (!tracers.empty()) {
+    limit_nonnegative_scalars(
+        Kokkos::subview(U, Kokkos::ALL, Kokkos::ALL,
+                        Kokkos::make_pair(tracers.s, tracers.e + 1)),
+        ctx);
+  }
 }
 
 /**
