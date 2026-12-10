@@ -14,6 +14,7 @@
 #include <typeindex>
 #include <unordered_map>
 #include <variant>
+#include <vector>
 
 #include "utils/error.hpp"
 
@@ -142,5 +143,23 @@ using ParamValue = std::variant<bool, int, double, std::string,
                                 std::vector<int>, std::vector<double>>;
 
 auto get_safe_param(const std::any &a) -> std::optional<ParamValue>;
+
+/**
+ * @brief A list of strings stored as <key>.n and <key>.<k>, k = 0 .. n - 1
+ *        (ProblemIn stores a Lua list of strings in problem.params this way;
+ *        restart files keep scalars and strings). Empty if <key>.n is absent.
+ */
+inline auto get_string_list(const Params &params, const std::string &key)
+    -> std::vector<std::string> {
+  std::vector<std::string> list;
+  if (!params.contains(key + ".n")) {
+    return list;
+  }
+  const int n = params.get<int>(key + ".n");
+  for (int k = 0; k < n; ++k) {
+    list.push_back(params.get<std::string>(key + "." + std::to_string(k)));
+  }
+  return list;
+}
 
 } // namespace athelas

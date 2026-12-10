@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -39,6 +40,7 @@
 #include "pgen/shocktube.hpp"
 #include "pgen/shu_osher.hpp"
 #include "pgen/smooth_flow.hpp"
+#include "pgen/tracers.hpp"
 #include "utils/error.hpp"
 
 namespace athelas {
@@ -49,39 +51,48 @@ namespace athelas {
 void initialize_fields(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   std::println("# Running problem generator ...");
 
-  using init_fn = void (*)(MeshState &, Mesh *, ProblemIn *);
-  static const std::unordered_map<std::string_view, init_fn> pgen_registry = {
-      {"barenblatt", &pgen::barenblatt::init},
-      {"supernova", &pgen::progenitor::init},
-      {"shocktube", &pgen::shocktube::init},
-      {"shu_osher", &pgen::shu_osher::init},
-      {"moving_contact", &pgen::moving_contact::init},
-      {"gas_collapse", &pgen::gas_collapse::init},
-      {"hydrostatic_balance", &pgen::hydrostatic_balance::init},
-      {"smooth_advection", &pgen::advection::init},
-      {"sedov", &pgen::sedov::init},
-      {"noh", &pgen::noh::init},
-      {"shockless_noh", &pgen::shockless_noh::init},
-      {"smooth_flow", &pgen::smooth_flow::init},
-      {"ejecta_csm", &pgen::ejecta_csm::init},
-      {"rad_equilibrium", &pgen::rad_equilibrium::init},
-      {"rad_advection", &pgen::rad_advection::init},
-      {"rad_diffusion", &pgen::rad_diffusion::init},
-      {"rad_linear_wave", &pgen::rad_linear_wave::init},
-      {"rad_smooth_flow", &pgen::rad_smooth_flow::init},
-      {"rad_shock_steady", &pgen::rad_shock_steady::init},
-      {"rad_shock", &pgen::rad_shock::init},
-      {"marshak", &pgen::marshak::init},
-      {"one_zone_ionization", &pgen::one_zone_ionization::init},
-      {"ni_decay", &pgen::ni_decay::init},
+  // The problem generators. An entry lists the tracers that its generator
+  // sets (pgen/tracers.hpp); an entry without a list sets no tracers.
+  struct ProblemGenerator {
+    void (*init)(MeshState &, Mesh *, ProblemIn *);
+    std::span<const pgen::TracerInfo> tracers{};
   };
+  static const std::unordered_map<std::string_view, ProblemGenerator>
+      pgen_registry = {
+          {"barenblatt", {&pgen::barenblatt::init}},
+          {"supernova", {&pgen::progenitor::init}},
+          {"shocktube", {&pgen::shocktube::init}},
+          {"shu_osher", {&pgen::shu_osher::init}},
+          {"moving_contact", {&pgen::moving_contact::init}},
+          {"gas_collapse", {&pgen::gas_collapse::init}},
+          {"hydrostatic_balance", {&pgen::hydrostatic_balance::init}},
+          {"smooth_advection", {&pgen::advection::init}},
+          {"sedov", {&pgen::sedov::init}},
+          {"noh", {&pgen::noh::init}},
+          {"shockless_noh", {&pgen::shockless_noh::init}},
+          {"smooth_flow", {&pgen::smooth_flow::init}},
+          {"ejecta_csm", {&pgen::ejecta_csm::init, pgen::ejecta_csm::tracers}},
+          {"rad_equilibrium", {&pgen::rad_equilibrium::init}},
+          {"rad_advection", {&pgen::rad_advection::init}},
+          {"rad_diffusion", {&pgen::rad_diffusion::init}},
+          {"rad_linear_wave", {&pgen::rad_linear_wave::init}},
+          {"rad_smooth_flow", {&pgen::rad_smooth_flow::init}},
+          {"rad_shock_steady", {&pgen::rad_shock_steady::init}},
+          {"rad_shock", {&pgen::rad_shock::init}},
+          {"marshak", {&pgen::marshak::init}},
+          {"one_zone_ionization", {&pgen::one_zone_ionization::init}},
+          {"ni_decay", {&pgen::ni_decay::init}},
+      };
 
   const auto problem_name = pin->param()->get<std::string>("problem.name");
   const auto it = pgen_registry.find(problem_name);
   if (it == pgen_registry.end()) {
     throw_athelas_error("Please choose a valid problem_name!");
   }
-  it->second(mesh_state, mesh, pin);
+  const ProblemGenerator &generator = it->second;
+  pgen::check_tracers(problem_name, generator.tracers,
+                      mesh_state.evolved_layout().tracer_names());
+  generator.init(mesh_state, mesh, pin);
 
   std::println("# Problem generator complete.\n");
 }

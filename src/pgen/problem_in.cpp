@@ -1,5 +1,6 @@
 #include "pgen/problem_in.hpp"
 #include <cmath>
+#include <string>
 
 #include "bc/boundary_conditions_base.hpp"
 #include "eos/eos.hpp"
@@ -100,6 +101,24 @@ ProblemIn::ProblemIn(
       params_->add(out_key, val_obj.as<double>());
     } else if (val_obj.is<std::string>()) {
       params_->add(out_key, val_obj.as<std::string>());
+    } else if (val_obj.is<sol::table>()) {
+      // A list of strings, stored as <key>.n and <key>.<k>
+      // (get_string_list).
+      const sol::table list = val_obj.as<sol::table>();
+      int n = 0;
+      for (auto &entry : list) {
+        (void)entry;
+        ++n;
+      }
+      athelas_requires(n == static_cast<int>(list.size()),
+                       "problem.params." + key + " must be a list.");
+      for (int k = 0; k < n; ++k) {
+        sol::optional<std::string> item = list[k + 1];
+        athelas_requires(item.has_value(), "problem.params." + key +
+                                               " must be a list of strings.");
+        params_->add(out_key + "." + std::to_string(k), *item);
+      }
+      params_->add(out_key + ".n", n);
     } else {
       throw_athelas_error("Unsupported Lua type for key: " + key);
     }

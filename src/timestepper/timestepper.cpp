@@ -5,6 +5,7 @@
 
 #include "geometry/mesh.hpp"
 #include "gravity/gravity_package.hpp"
+#include "interface/evolved_layout.hpp"
 #include "interface/packages_base.hpp"
 #include "interface/state.hpp"
 #include "kokkos_abstraction.hpp"
@@ -366,27 +367,9 @@ auto TimeStepper::update_rad_hydro_imex(PackageManager *pkgs,
 // Computes number of evolved vars.
 // Can't be used for mass fractions when mixing is considered
 // Will have to remove / change at that point.
-[[nodiscard]] auto TimeStepper::nvars_evolved(const ProblemIn *pin) noexcept
-    -> int {
-  static const int base = 3;
-  static const bool rad_enabled =
-      pin->param()->get<bool>("physics.radiation.enabled");
-  static const bool composition_enabled =
-      pin->param()->get<bool>("physics.composition.enabled");
-
-  int additional_vars = 0;
-  if (rad_enabled) {
-    additional_vars += 2;
-  }
-
-  if (composition_enabled) {
-    const int ncomps = pin->param()->get<int>("composition.ncomps");
-    additional_vars += ncomps;
-  }
-
-  return base + additional_vars;
+[[nodiscard]] auto TimeStepper::nvars_evolved(const ProblemIn *pin) -> int {
+  return EvolvedLayout(*pin->param()).size();
 }
-
 namespace {
 
 template <typename View>

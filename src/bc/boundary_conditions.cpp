@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <string>
 #include <utility>
 
@@ -28,33 +29,31 @@ void fill_ghost_zone_range(AthelasArray3D<double> U, const IndexRange &vars,
       });
 }
 
+// U has the columns of the evolved field (EvolvedLayout), or its leading
+// columns (for example the state of the radiation solve).
 void ghost_fill_array(AthelasArray3D<double> U, BoundaryConditions *bcs,
-                      const bool radiation_enabled,
-                      const bool composition_enabled) {
+                      const EvolvedLayout &layout) {
   const int nvars = static_cast<int>(U.extent(2));
   const bool fluid_periodic = bcs->fluid_bc[0].type == BcType::Periodic;
+  const auto fill = [&](const IndexRange range, const bool periodic) {
+    const IndexRange columns(range.s, std::min(range.e, nvars - 1));
+    if (!columns.empty()) {
+      fill_ghost_zone_range(U, columns, periodic);
+    }
+  };
 
-  fill_ghost_zone_range(U, IndexRange(std::make_pair(0, 2)), fluid_periodic);
-
-  int composition_start = 3;
-  if (radiation_enabled) {
-    const bool rad_periodic = bcs->rad_bc[0].type == BcType::Periodic;
-    fill_ghost_zone_range(U, IndexRange(std::make_pair(3, 4)), rad_periodic);
-    composition_start = 5;
+  fill(layout.fluid(), fluid_periodic);
+  if (!layout.radiation().empty()) {
+    fill(layout.radiation(), bcs->rad_bc[0].type == BcType::Periodic);
   }
-
-  if (composition_enabled && nvars > composition_start) {
-    fill_ghost_zone_range(
-        U, IndexRange(std::make_pair(composition_start, nvars - 1)),
-        fluid_periodic);
-  }
+  // The mass fractions and the tracers follow the fluid topology.
+  fill(layout.passive(), fluid_periodic);
 }
 } // namespace
 
 void ghost_fill(const MeshState &mesh_state, BoundaryConditions *bcs) {
   auto evolved = mesh_state(0).get_field("evolved");
-  ghost_fill_array(evolved, bcs, mesh_state.enabled("radiation"),
-                   mesh_state.enabled("composition"));
+  ghost_fill_array(evolved, bcs, mesh_state.evolved_layout());
 }
 
 void ghost_fill(const StageData &stage_data, BoundaryConditions *bcs) {
@@ -74,8 +73,7 @@ void ghost_fill_derived(AthelasArray3D<double> derived,
 
 void ghost_fill(AthelasArray3D<double> U, const StageData &stage_data,
                 BoundaryConditions *bcs) {
-  ghost_fill_array(U, bcs, stage_data.enabled("radiation"),
-                   stage_data.enabled("composition"));
+  ghost_fill_array(U, bcs, stage_data.evolved_layout());
 }
 
 auto parse_bc_type(const std::string &name) -> BcType {

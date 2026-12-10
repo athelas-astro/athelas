@@ -11,4 +11,5 @@ The physics packages, and the models and options each provides.
    gravity
    saha
    engines
+   tracers
    mixing

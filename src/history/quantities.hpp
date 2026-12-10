@@ -450,6 +450,40 @@ inline auto total_mass(const MeshState &mesh_state, const Mesh &mesh)
 
 // TODO(astrobarker): surely there is a non-invasive way to combine
 // these total_mass_x. Would need to pass in either index or string for indexer
+/**
+ * @brief Total mass of one evolved specific scalar: integral of f dm.
+ *
+ * For a tracer f this is the tracer mass. With no tracer sources it is
+ * constant in time.
+ */
+inline auto total_specific_scalar_mass(const MeshState &mesh_state,
+                                       const Mesh &mesh, const int idx) {
+  const auto &nNodes = mesh.n_nodes();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+  auto weights = mesh.weights();
+  auto dm_deta = mesh.dm_deta();
+
+  auto evolved = mesh_state(0).get_field("evolved");
+
+  double output = 0.0;
+  athelas::par_reduce(
+      DEFAULT_FLAT_LOOP_PATTERN, "History :: TotalSpecificScalarMass",
+      DevExecSpace(), ib.s, ib.e,
+      KOKKOS_LAMBDA(const int i, double &lsum) {
+        double local_sum = 0.0;
+        for (int q = 0; q < nNodes; ++q) {
+          local_sum += weights(q) * dm_deta(i, q) * evolved(i, q, idx);
+        }
+        lsum += local_sum;
+      },
+      Kokkos::Sum<double>(output));
+
+  if (mesh.do_geometry()) {
+    output *= constants::FOURPI;
+  }
+  return output;
+}
+
 inline auto total_mass_ni56(const MeshState &mesh_state, const Mesh &mesh) {
   const auto &nNodes = mesh.n_nodes();
   const IndexRange ib(mesh.domain<Domain::Interior>());

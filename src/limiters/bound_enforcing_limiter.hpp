@@ -46,6 +46,8 @@ struct LimiterContext {
 void limit_specific_volume(AthelasArray3D<double> U, const LimiterContext &ctx);
 void limit_mass_fractions(AthelasArray3D<double> mass_fractions,
                           const LimiterContext &ctx);
+void limit_nonnegative_scalars(AthelasArray3D<double> tracers,
+                               const LimiterContext &ctx);
 template <IonizationPhysics Ionization>
 void limit_internal_energy(AthelasArray3D<double> U, const LimiterContext &ctx,
                            const eos::EOS &eos,

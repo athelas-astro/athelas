@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <iostream>
 #include <limits>
 #include <print>
@@ -19,6 +20,7 @@
 #include "heating/nickel_package.hpp"
 #include "history/diagnostics.hpp"
 #include "history/quantities.hpp"
+#include "interface/evolved_layout.hpp"
 #include "interface/packages_base.hpp"
 #include "interface/state.hpp"
 #include "io/io.hpp"
@@ -360,23 +362,11 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
   //   fractions.
   // First set up the evolved fields.
   // Composition var names can't be known yet, so they are just set to
-  // mass_fraction_0, ...
-  int nvars_evolved = 3;
-  std::vector<std::string> varnames_evolved = {"specific_volume", "velocity",
-                                               "specific_total_fluid_energy"};
-  if (rad_active) {
-    nvars_evolved += 2;
-    varnames_evolved.emplace_back("specific_radiation_energy");
-    varnames_evolved.emplace_back("specific_radiation_flux");
-  }
-  if (comps_active) {
-    const auto ncomps = pin->param()->get<int>("composition.ncomps");
-    nvars_evolved += ncomps;
-    for (int i = 0; i < ncomps; ++i) {
-      const auto str = "mass_fraction_" + std::to_string(i);
-      varnames_evolved.emplace_back(str);
-    }
-  }
+  // mass_fraction_0, ... The layout of the field (EvolvedLayout) sets the
+  // names and their order.
+  const auto &layout = mesh_state_.evolved_layout();
+  const std::vector<std::string> varnames_evolved = layout.variable_names();
+  const int nvars_evolved = layout.size();
   mesh_state_.register_field("evolved", DataPolicy::TwoCopy,
                              "Evolved variables", varnames_evolved, nx + 2,
                              nnodes, nvars_evolved);
@@ -707,6 +697,16 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
     history_->add_quantity("Total 56Ni Mass [g]", analysis::total_mass_ni56);
     history_->add_quantity("Total 56Co Mass [g]", analysis::total_mass_co56);
     history_->add_quantity("Total 56Fe Mass [g]", analysis::total_mass_fe56);
+  }
+
+  // Tracer masses: constant in time unless a package changes the tracer.
+  for (const auto &name : mesh_state_.evolved_layout().tracer_names()) {
+    const int idx = mesh_state_.evolved_layout().tracer_index(name);
+    history_->add_quantity(std::format("Total Tracer {} Mass [g]", name),
+                           [idx](const MeshState &s, const Mesh &m) {
+                             return analysis::total_specific_scalar_mass(s, m,
+                                                                         idx);
+                           });
   }
 
   // diagnostics history trackers

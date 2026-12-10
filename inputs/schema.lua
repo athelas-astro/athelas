@@ -36,7 +36,7 @@ schema.problem = {
   params = {
     required = true,
     allow_unknown = true,
-    doc = "Problem-specific parameters. Validated by the problem generator.",
+    doc = "Problem-specific parameters. Validated by the problem generator. A value is a boolean, a number, a string, or a list of strings.",
   },
 }
 

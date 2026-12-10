@@ -1008,7 +1008,7 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - —
      - —
      - No
-     - Problem-specific parameters. Validated by the problem generator.
+     - Problem-specific parameters. Validated by the problem generator. A value is a boolean, a number, a string, or a list of strings.
 
 
 ``config.radiation``
