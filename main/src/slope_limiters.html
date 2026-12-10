@@ -1,0 +1,823 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Slope Limiters &#8212; Athelas v0.10.0 documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/sphinx-book-theme.css?v=4418a689" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=a0fb6060" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=90905a2f556bf617f1a9"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9" />
+
+    <script src="../_static/documentation_options.js?v=63349871"></script>
+    <script src="../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=f281be69"></script>
+    <script src="../_static/scripts/sphinx-book-theme.js?v=fab101a9"></script>
+    <script async="async" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'src/slope_limiters';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="canonical" href="https://athelas-astro.github.io/athelas/src/slope_limiters.html" />
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Bound-Enforcing Limiters" href="bound_enforcing_limiters.html" />
+    <link rel="prev" title="Limiters" href="limiters.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">Athelas v0.10.0 documentation</p>
+  
+</a></div>
+        <div class="sidebar-primary-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        <div class="sidebar-primary-item"><nav class="bd-links bd-docs-nav" aria-label="Main">
+    <div class="bd-toc-item navbar-nav active">
+        <ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="introduction.html">Introduction</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="getting_started.html">Getting Started</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="building.html">Building</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html">Configuration</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="physics.html">Physics</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="hydro.html">Lagrangian Hydrodynamics Equations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="radiation.html">Radiation Transport</a></li>
+<li class="toctree-l2"><a class="reference internal" href="gravity.html">Gravity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="saha.html">Saha Ionization Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="engines.html">Engines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="tracers.html">Tracers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mixing.html">Mixing</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="numerical_methods.html">Numerical Methods</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="hydro_numerics.html">Discontinuous Galerkin Lagrangian Hydrodynamics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="radiation_numerics.html">Radiation Discretization</a></li>
+<li class="toctree-l2"><a class="reference internal" href="time_integration.html">Time integration</a></li>
+<li class="toctree-l2"><a class="reference internal" href="nonlinear_solver.html">Nonlinear Solver</a></li>
+<li class="toctree-l2 current active has-children"><a class="reference internal" href="limiters.html">Limiters</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l3 current active"><a class="current reference internal" href="#">Slope Limiters</a></li>
+<li class="toctree-l3"><a class="reference internal" href="bound_enforcing_limiters.html">Bound-Enforcing Limiters</a></li>
+</ul>
+</details></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="problem_setup.html">Problem Setup</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="progenitor.html">Progenitor Problem Generator</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="output.html">Output</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="history.html">History Output</a></li>
+<li class="toctree-l2"><a class="reference internal" href="diagnostics.html">Diagnostics</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="developer_guide.html">Developer Guide</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="contributing.html">Contributing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="sphinx-doc.html">How to Use Sphinx for Writing Docs</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="reference.html">Reference</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="schema_reference.html">Input Deck Reference</a></li>
+</ul>
+</details></li>
+</ul>
+
+    </div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+
+<div class="sbt-scroll-pixel-helper"></div>
+
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item"><button class="sidebar-toggle primary-toggle btn btn-sm" title="Toggle primary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <span class="fa-solid fa-bars"></span>
+</button></div>
+      
+    </div>
+  
+  
+    <div class="header-article-items__end">
+      
+        <div class="header-article-item">
+
+<div class="article-header-buttons">
+
+
+
+
+
+<div class="dropdown dropdown-download-buttons">
+  <button class="btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Download this page">
+    <i class="fas fa-download"></i>
+  </button>
+  <ul class="dropdown-menu">
+      
+      
+      
+      <li><a href="../_sources/src/slope_limiters.rst" target="_blank"
+   class="btn btn-sm btn-download-source-button dropdown-item"
+   title="Download source file"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-file"></i>
+  </span>
+<span class="btn__text-container">.rst</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li>
+<button onclick="window.print()"
+  class="btn btn-sm btn-download-pdf-button dropdown-item"
+  title="Print to PDF"
+  data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-file-pdf"></i>
+  </span>
+<span class="btn__text-container">.pdf</span>
+</button>
+</li>
+      
+  </ul>
+</div>
+
+
+
+
+<button onclick="toggleFullScreen()"
+  class="btn btn-sm btn-fullscreen-button pst-navbar-icon"
+  title="Fullscreen mode"
+  data-bs-placement="bottom" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-expand"></i>
+  </span>
+
+</button>
+
+
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div>
+
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+<button class="sidebar-toggle secondary-toggle btn btn-sm pst-navbar-icon" title="Toggle secondary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <span class="fa-solid fa-list"></span>
+</button>
+</div></div>
+      
+    </div>
+  
+</div>
+</div>
+              
+              
+
+<div id="jb-print-docs-body" class="onlyprint">
+    <h1>Slope Limiters</h1>
+    <!-- Table of contents -->
+    <div id="print-main-content">
+        <div id="jb-print-toc">
+            
+            <div>
+                <h2> Contents </h2>
+            </div>
+            <nav aria-label="Page">
+                <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#limiter-order">Limiter order</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#boundary-elements">Boundary elements</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#fluid-limiter-variables">Fluid limiter variables</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#radiation-limiter-variables">Radiation limiter variables</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#available-limiters">Available limiters</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-tvd-minmod-limiter">The TVD minmod limiter</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-hierarchical-moment-limiter">The hierarchical moment limiter</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-fu-shu-troubled-cell-indicator">The Fu–Shu troubled-cell indicator</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#conservation-on-the-reference-mass-mesh">Conservation on the reference-mass mesh</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#input-deck">Input Deck</a></li>
+</ul>
+            </nav>
+        </div>
+    </div>
+</div>
+
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="slope-limiters">
+<h1>Slope Limiters<a class="headerlink" href="#slope-limiters" title="Link to this heading">#</a></h1>
+<p>Slope limiters are a critical component of a discontinuous Galerkin method.
+High order numerical methods applied to non-smooth problems (e.g., effectively
+all interesting hydrodynamic phenomena) are prone to Gibbs phenomena –
+artificial oscillations in the solution. It is the responsibility of a scheme
+to prevent spurious oscillations while not limiting smooth, physical extrema.</p>
+<p>Athelas damps spurious oscillations in the discontinuous Galerkin solution with
+<em>slope limiters</em>. A slope limiter modifies the modal (Legendre) coefficients
+of the solution.</p>
+<div class="admonition-todo admonition" id="id1">
+<p class="admonition-title">Todo</p>
+<p>Discuss the nodal to modal mapping.</p>
+</div>
+<p>Athelas has two independent slope limiters:</p>
+<ul class="simple">
+<li><p>The fluid limiter acts on <span class="math notranslate nohighlight">\((\tau,v,e)\)</span>. <code class="docutils literal notranslate"><span class="pre">fluid.enabled</span></code> turns it
+on. See <a class="reference internal" href="#fluid-limiter-variables">Fluid limiter variables</a>.</p></li>
+<li><p>The radiation limiter acts on the volumetric radiation energy and flux
+<span class="math notranslate nohighlight">\((E_{\rm rad},F_{\rm rad})\)</span>. <code class="docutils literal notranslate"><span class="pre">radiation.enabled</span></code> turns it on. This
+flag has no effect when radiation physics is disabled. See
+<a class="reference internal" href="#radiation-limiter-variables">Radiation limiter variables</a>.</p></li>
+</ul>
+<p>When both flags are false, slope limiting is disabled. Both limiters use the
+same method, the same <code class="docutils literal notranslate"><span class="pre">characteristic</span></code> setting, and the same troubled-cell
+mask. Limiting is not applied to a first-order (<code class="docutils literal notranslate"><span class="pre">basis.nnodes</span> <span class="pre">=</span> <span class="pre">1</span></code>) run.</p>
+<section id="limiter-order">
+<h2>Limiter order<a class="headerlink" href="#limiter-order" title="Link to this heading">#</a></h2>
+<p>Each limiter conserves the cell-integrated fluid energy, radiation energy,
+and their sum. It can change their nodal sum because limiting modifies the
+nonconstant polynomial modes.</p>
+<p>Athelas limits each explicit stage and the final update. When both limiters
+are enabled, the fluid limiter runs first. For an IMEX stage with an implicit
+solve, Athelas applies no slope limiter before the solve, and all enabled
+limiters after it. A limiter before the solve would change the gas internal
+energy immediately before the stiff material-source solve.</p>
+</section>
+<section id="boundary-elements">
+<h2>Boundary elements<a class="headerlink" href="#boundary-elements" title="Link to this heading">#</a></h2>
+<p>A limiter compares an element with its neighbor elements. An element at a
+boundary has a neighbor element on one side only.
+The limiters are one-sided at every boundary. Each limiter forms
+the slopes from an element to its two neighbors, and at a boundary element
+the slope toward the boundary takes the value of the slope toward the
+interior neighbor.</p>
+</section>
+<section id="fluid-limiter-variables">
+<h2>Fluid limiter variables<a class="headerlink" href="#fluid-limiter-variables" title="Link to this heading">#</a></h2>
+<p>The fluid limiter acts on <span class="math notranslate nohighlight">\((\tau,v,e)\)</span>, where
+<span class="math notranslate nohighlight">\(e=E_{\rm fluid}-v^2/2\)</span> is the specific internal energy. It does not
+act on the total energy <span class="math notranslate nohighlight">\(E_{\rm fluid}\)</span>. In a kinetic energy dominated
+gas, <span class="math notranslate nohighlight">\(e\)</span> can be <span class="math notranslate nohighlight">\(10^{-5}\)</span> of <span class="math notranslate nohighlight">\(v^2/2\)</span> or less. A limiter that
+acts on <span class="math notranslate nohighlight">\(v\)</span> and <span class="math notranslate nohighlight">\(E_{\rm fluid}\)</span> independently then gives their
+difference <span class="math notranslate nohighlight">\(e\)</span> a large error.</p>
+<p>The limiter preserves the mass-weighted cell averages of <span class="math notranslate nohighlight">\(\tau\)</span>,
+<span class="math notranslate nohighlight">\(v\)</span>, and <span class="math notranslate nohighlight">\(e\)</span>. A limited velocity slope removes kinetic energy from
+the cell. Athelas adds this energy to <span class="math notranslate nohighlight">\(E_{\rm fluid}\)</span> at every node of
+the cell, so the cell keeps its total energy. This is the heat of the limiter
+dissipation. The kinetic energy of the cell is that of its mean velocity plus
+that of the velocity fluctuations about it, and the limiter keeps the mean.
+Component-wise <code class="docutils literal notranslate"><span class="pre">minmod</span></code> and <code class="docutils literal notranslate"><span class="pre">moment</span></code> only reduce the fluctuations.
+Athelas then scales the velocity fluctuations back to their kinetic
+energy before limiting. The heat is therefore never negative.</p>
+<p>The characteristic eigenvectors use the same variables. In
+<span class="math notranslate nohighlight">\((\tau,v,e)\)</span>, they do not depend on <span class="math notranslate nohighlight">\(v\)</span>:</p>
+<div class="math notranslate nohighlight" id="equation-src-slope-limiters-0">
+<span class="eqno">(1)<a class="headerlink" href="#equation-src-slope-limiters-0" title="Link to this equation">#</a></span>\[r_0 = \left(1,\;0,\;-\frac{p_\tau}{p_e}\right),\qquad
+r_\pm = \left(1,\;\mp z,\;-p\right),\]</div>
+<p>with <span class="math notranslate nohighlight">\(z=\rho c_s\)</span>, <span class="math notranslate nohighlight">\(p_e=(\partial p/\partial e)_\tau\)</span>, and
+<span class="math notranslate nohighlight">\(p_\tau=(\partial p/\partial\tau)_e\)</span>.</p>
+</section>
+<section id="radiation-limiter-variables">
+<h2>Radiation limiter variables<a class="headerlink" href="#radiation-limiter-variables" title="Link to this heading">#</a></h2>
+<p>Athelas evolves the specific radiation energy and flux,
+<span class="math notranslate nohighlight">\(e_r=E_{\rm rad}\tau\)</span> and <span class="math notranslate nohighlight">\(f_r=F_{\rm rad}\tau\)</span>. The radiation
+limiter acts on the volumetric <span class="math notranslate nohighlight">\((E_{\rm rad},F_{\rm rad})\)</span> instead.
+Where the radiation is smooth and the density is not, <span class="math notranslate nohighlight">\(e_r\)</span> has the
+extrema of the density. A limiter that acts on <span class="math notranslate nohighlight">\(e_r\)</span> then moves
+radiation energy and momentum in the cell with the density at every call. In
+a radiation-dominated supernova envelope, gas pressure is small and opposes
+the resulting density perturbations only weakly. The perturbations then grow
+with the number of steps.</p>
+<p>The limiter preserves the mass-weighted cell average of <span class="math notranslate nohighlight">\(E_{\rm rad}\)</span>.
+The conserved radiation energy of a cell is the mass integral of <span class="math notranslate nohighlight">\(e_r\)</span>,
+which is the volume integral of <span class="math notranslate nohighlight">\(E_{\rm rad}\)</span>. Athelas adds a constant
+to <span class="math notranslate nohighlight">\(e_r\)</span> and to <span class="math notranslate nohighlight">\(f_r\)</span> at every node of the cell, so the cell
+keeps its radiation energy and momentum. The radiation bound-enforcing
+limiter runs after the slope limiter.</p>
+<p>The characteristic eigenvectors of the radiation system depend only on the
+reduced flux <span class="math notranslate nohighlight">\(F_{\rm rad}/(cE_{\rm rad})\)</span>. They are the same in the
+specific and the volumetric variables.</p>
+</section>
+<section id="available-limiters">
+<h2>Available limiters<a class="headerlink" href="#available-limiters" title="Link to this heading">#</a></h2>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">minmod</span></code> – TVD minmod</dt><dd><p>The classic Cockburn &amp; Shu TVD(B) limiter. It limits the cell <em>slope</em>
+(mode <code class="docutils literal notranslate"><span class="pre">k</span> <span class="pre">=</span> <span class="pre">1</span></code>) with a minmod of the slope against the forward/backward
+differences of the neighboring cell averages, and <strong>zeros every higher
+mode</strong> when the slope is touched. Robust, but it clips smooth extrema and
+degrades the order of the scheme when it activates.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">moment</span></code> – hierarchical moment limiter</dt><dd><p>Limits from the highest mode downward and stops as soon as a mode is
+left unchanged, so it leaves resolved smooth data alone while
+still controlling oscillations at discontinuities.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">weno</span></code> – WENO</dt><dd><p>Weighted essentially non-oscillatory reconstruction. Experimental: it is
+not reliable, and no supplied deck uses it. Use <code class="docutils literal notranslate"><span class="pre">minmod</span></code> or <code class="docutils literal notranslate"><span class="pre">moment</span></code>.</p>
+</dd>
+</dl>
+<p>All three methods support optional characteristic-variable limiting. Set
+<code class="docutils literal notranslate"><span class="pre">characteristic</span> <span class="pre">=</span> <span class="pre">true</span></code> to enable it. The default is false.</p>
+<p>All slope methods support one shared troubled-cell indicator. The indicator
+restricts limiting to flagged cells.</p>
+</section>
+<section id="the-tvd-minmod-limiter">
+<h2>The TVD minmod limiter<a class="headerlink" href="#the-tvd-minmod-limiter" title="Link to this heading">#</a></h2>
+<p>The minmod limiter is the total-variation-diminishing slope limiter of the
+Runge-Kutta DG framework of <a class="reference external" href="https://doi.org/10.1090/S0025-5718-1989-0983311-4">Cockburn &amp; Shu (1989)</a>, with the TVB
+relaxation of <a class="reference external" href="https://doi.org/10.1090/S0025-5718-1987-0890256-5">Shu (1987)</a>. Writing the cell
+average as <span class="math notranslate nohighlight">\(\bar{u}_i = u_i^{(0)}\)</span> and the slope coefficient as
+<span class="math notranslate nohighlight">\(u_i^{(1)}\)</span>, the limited slope on a non-uniform mesh is</p>
+<div class="math notranslate nohighlight" id="equation-src-slope-limiters-1">
+<span class="eqno">(2)<a class="headerlink" href="#equation-src-slope-limiters-1" title="Link to this equation">#</a></span>\[\tilde{u}_i^{(1)} = \widetilde{m}\!\left(
+    u_i^{(1)},\;
+    b\,{h_i \over 2}\,{(\bar{u}_{i+1} - \bar{u}_i) \over d_{i,+}},\;
+    b\,{h_i \over 2}\,{(\bar{u}_i - \bar{u}_{i-1}) \over d_{i,-}}
+\right),\]</div>
+<p>where <span class="math notranslate nohighlight">\(h_i = \Delta x_i\)</span> is the local cell width,
+<span class="math notranslate nohighlight">\(d_{i,+} = (h_i + h_{i+1})/2\)</span>, and
+<span class="math notranslate nohighlight">\(d_{i,-} = (h_i + h_{i-1})/2\)</span>. Neighbor differences are first formed as
+physical slopes between cell centroids and then rescaled by the half width of
+the target cell. The factor <span class="math notranslate nohighlight">\(b\)</span> is the compression parameter
+(<code class="docutils literal notranslate"><span class="pre">b_tvd</span></code>), and the
+TVB-modified minmod function is</p>
+<div class="math notranslate nohighlight" id="equation-src-slope-limiters-2">
+<span class="eqno">(3)<a class="headerlink" href="#equation-src-slope-limiters-2" title="Link to this equation">#</a></span>\[\begin{split}\widetilde{m}(a_1, a_2, a_3) =
+\begin{cases}
+  a_1 &amp; \text{if } |a_1| \le M\,h_i^2, \\
+  \mathrm{minmod}(a_1, a_2, a_3) &amp; \text{otherwise,}
+\end{cases}\end{split}\]</div>
+<p>with the standard minmod returning <span class="math notranslate nohighlight">\(s\,\min_j |a_j|\)</span> when all three
+arguments share the sign <span class="math notranslate nohighlight">\(s\)</span> and zero otherwise. The threshold
+<span class="math notranslate nohighlight">\(M\)</span> (<code class="docutils literal notranslate"><span class="pre">m_tvb</span></code>) is the TVB constant: when it is comparable to the local
+second derivative of the solution the limiter leaves genuine smooth extrema
+untouched, recovering full accuracy there; with <span class="math notranslate nohighlight">\(M = 0\)</span> the scheme is
+strictly TVD and clips extrema.</p>
+<p>When the slope is modified the limiter discards every higher mode
+(<span class="math notranslate nohighlight">\(k \ge 2\)</span>), so a limited cell falls back to a (limited) linear profile.
+This local-width form is what makes the limiter appropriate for the moving
+Lagrangian mesh, where neighboring zones generally do not have equal widths.</p>
+</section>
+<section id="the-hierarchical-moment-limiter">
+<h2>The hierarchical moment limiter<a class="headerlink" href="#the-hierarchical-moment-limiter" title="Link to this heading">#</a></h2>
+<p>The moment limiter follows <a class="reference external" href="https://doi.org/10.1016/j.jcp.2007.05.011">Krivodonova (2007)</a>. Writing the solution on a cell
+as an expansion in Legendre modes <span class="math notranslate nohighlight">\(u_i = \sum_k u_i^{(k)} P_k\)</span>, it limits
+the coefficients from the highest mode down to the slope <span class="math notranslate nohighlight">\(k = 1\)</span>,
+comparing mode <span class="math notranslate nohighlight">\(k\)</span> against the differences of the <em>next-lower</em> mode in
+the neighboring cells:</p>
+<div class="math notranslate nohighlight" id="equation-src-slope-limiters-3">
+<span class="eqno">(4)<a class="headerlink" href="#equation-src-slope-limiters-3" title="Link to this equation">#</a></span>\[\tilde{u}_i^{(k)} = \widetilde{m}\!\left(
+    u_i^{(k)},\;
+    b\,\beta_k\,{h_i \over 2}\,
+      {(u_{i+1}^{(k-1)} - u_i^{(k-1)}) \over d_{i,+}},\;
+    b\,\beta_k\,{h_i \over 2}\,
+      {(u_i^{(k-1)} - u_{i-1}^{(k-1)}) \over d_{i,-}}
+\right).\]</div>
+<p>Here <span class="math notranslate nohighlight">\(\beta_k = 1/(2k-1)\)</span> for the un-normalized Legendre coefficients.
+On a uniform mesh the half-width scaling gives
+the usual inter-mode factor <span class="math notranslate nohighlight">\(1/[2(2k-1)]\)</span>. At <span class="math notranslate nohighlight">\(k = 1\)</span>,
+<span class="math notranslate nohighlight">\(\beta_k = 1\)</span>, so this reduces exactly to the TVD minmod slope step
+above.</p>
+<p>The cascade stops the moment a coefficient is returned unchanged: if the
+highest mode is already acceptable the cell is deemed smooth and all lower
+modes are kept. This is the key difference from the TVD minmod limiter, which
+unconditionally discards every mode above the slope. By limiting only the modes
+that fail the hierarchical test, the moment limiter preserves high-order
+accuracy at smooth extrema. The <code class="docutils literal notranslate"><span class="pre">b_tvd</span></code> and <code class="docutils literal notranslate"><span class="pre">m_tvb</span></code> controls carry the same
+meaning as in the TVD minmod limiter; the TVB threshold is applied to each modal
+coefficient with the local width <span class="math notranslate nohighlight">\(h_i\)</span>. The limiter does not limit the
+cell average (<span class="math notranslate nohighlight">\(k = 0\)</span>). The conservative correction then resets it to
+keep the mass-weighted average (see <a class="reference internal" href="#conservation-on-the-reference-mass-mesh">Conservation on the reference-mass
+mesh</a>).</p>
+</section>
+<section id="the-fu-shu-troubled-cell-indicator">
+<h2>The Fu–Shu troubled-cell indicator<a class="headerlink" href="#the-fu-shu-troubled-cell-indicator" title="Link to this heading">#</a></h2>
+<p>The optional troubled-cell indicator uses the method of <a class="reference external" href="https://doi.org/10.1016/j.jcp.2017.06.046">Fu &amp; Shu (2017)</a>. For target cell <span class="math notranslate nohighlight">\(i\)</span>, let
+<span class="math notranslate nohighlight">\(\bar{u}_i\)</span> be its cell average. Let
+<span class="math notranslate nohighlight">\(\overline{u}_{j\rightarrow i}\)</span> be the average over cell <span class="math notranslate nohighlight">\(i\)</span> of
+the polynomial from neighbor cell <span class="math notranslate nohighlight">\(j\)</span>, extended into cell <span class="math notranslate nohighlight">\(i\)</span>.
+The one-dimensional indication variable is</p>
+<div class="math notranslate nohighlight" id="equation-src-slope-limiters-4">
+<span class="eqno">(5)<a class="headerlink" href="#equation-src-slope-limiters-4" title="Link to this equation">#</a></span>\[I_i =
+{ |\bar{u}_i - \overline{u}_{i-1\rightarrow i}|
+  + |\bar{u}_i - \overline{u}_{i+1\rightarrow i}| \over
+  \max(|\bar{u}_{i-1}|,|\bar{u}_i|,|\bar{u}_{i+1}|) }.\]</div>
+<p>The limiter flags the cell when <span class="math notranslate nohighlight">\(I_i\)</span> is greater than
+<code class="docutils literal notranslate"><span class="pre">troubled_cell.threshold</span></code>. It
+computes each extended average by mapping the target-cell quadrature points
+into the neighbor cell. Thus, the calculation includes the local widths of a
+nonuniform or moving mesh. For a degree-<span class="math notranslate nohighlight">\(k\)</span> smooth solution,
+<span class="math notranslate nohighlight">\(I_i=O(h^{k+1})\)</span>. Near a discontinuity, <span class="math notranslate nohighlight">\(I_i=O(1)\)</span>.</p>
+<p>Athelas makes one cell decision for all enabled limiters. The indicator skips
+velocity and radiation flux. With only the fluid limiter, it uses
+<span class="math notranslate nohighlight">\(\tau\)</span> and <span class="math notranslate nohighlight">\(E_{\rm fluid}\)</span>. With only the radiation limiter, it
+uses <span class="math notranslate nohighlight">\(E_{\rm rad}\)</span>. With both limiters, it uses <span class="math notranslate nohighlight">\(\tau\)</span>,
+<span class="math notranslate nohighlight">\(E_{\rm fluid}\)</span>, and <span class="math notranslate nohighlight">\(E_{\rm rad}\)</span>. Thus, the fluid and
+radiation limiters use the same troubled-cell mask. The radiation sensor
+uses the volumetric <span class="math notranslate nohighlight">\(E_{\rm rad}\)</span>, as the radiation limiter does (see
+<a class="reference internal" href="#radiation-limiter-variables">Radiation limiter variables</a>).</p>
+</section>
+<section id="conservation-on-the-reference-mass-mesh">
+<h2>Conservation on the reference-mass mesh<a class="headerlink" href="#conservation-on-the-reference-mass-mesh" title="Link to this heading">#</a></h2>
+<p>Leaving the modal cell average <span class="math notranslate nohighlight">\(u^{(0)}_i\)</span> untouched is not by itself
+enough to make a limiter conservative in <code class="docutils literal notranslate"><span class="pre">Athelas</span></code>. Conserved quantities here
+are mass integrals over the reference-mass measure,</p>
+<div class="math notranslate nohighlight" id="equation-src-slope-limiters-5">
+<span class="eqno">(6)<a class="headerlink" href="#equation-src-slope-limiters-5" title="Link to this equation">#</a></span>\[Q = \int U \, \mathrm{d}m = \sum_i \sum_q w_q \, \mu_q \, U_{i,q} ,
+\qquad \mu_q = \sqrt{\gamma}\,\rho\,J ,\]</div>
+<p>whereas preserving <span class="math notranslate nohighlight">\(u^{(0)}_i\)</span> preserves the <em>plain</em> quadrature average
+<span class="math notranslate nohighlight">\(\sum_q w_q U_{i,q}\)</span>. These two functionals differ whenever <span class="math notranslate nohighlight">\(\mu_q\)</span>
+varies across a cell — which it always does in spherical geometry, where
+<span class="math notranslate nohighlight">\(\mu \propto r^2\)</span>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">conservative_correction</span></code> addresses this by
+adjusting the cell average coefficient so that the post-limiting mass-weighted
+integral equals the pre-limiting one exactly,</p>
+<div class="math notranslate nohighlight" id="equation-src-slope-limiters-6">
+<span class="eqno">(7)<a class="headerlink" href="#equation-src-slope-limiters-6" title="Link to this equation">#</a></span>\[u^{(0)}_i \leftarrow \frac{1}{m_i}
+  \Big( \sum_q w_q \mu_q U_{i,q}
+        - \sum_{k \ge 1} \sum_q w_q \mu_q P_k(2\eta_q) \, u^{(k)}_i \Big) ,\]</div>
+<p>with the Legendre polynomials <span class="math notranslate nohighlight">\(P_k\)</span> evaluated at <span class="math notranslate nohighlight">\(2\eta_q\)</span>, because
+<span class="math notranslate nohighlight">\(\eta \in [-\frac{1}{2}, \frac{1}{2}]\)</span>.</p>
+<p>This matters twice over for the specific volume <span class="math notranslate nohighlight">\(\tau\)</span>. Beyond ordinary
+conservation, the cell volume increment is
+<span class="math notranslate nohighlight">\(\Delta X_i = \sum_q w_q \mu_q \tau_q\)</span>, so a limiter that fails to
+preserve the mass-weighted average changes <span class="math notranslate nohighlight">\(\Delta X_i\)</span> and, through the
+mesh reconstruction, displaces every cell face outward
+of the limited cell. See <a class="reference internal" href="gravity.html"><span class="doc">Gravity</span></a> for the energy consequences.</p>
+</section>
+<section id="input-deck">
+<h2>Input Deck<a class="headerlink" href="#input-deck" title="Link to this heading">#</a></h2>
+<p>A single table configures slope and bound limiters. The slope methods read only
+their matching option table. The example below shows one configuration, not
+the defaults: the troubled-cell indicator is off by default. See <a class="reference internal" href="schema_reference.html"><span class="doc">Input Deck Reference</span></a> for all defaults.</p>
+<div class="highlight-lua notranslate"><div class="highlight"><pre><span></span><span class="nv">config</span><span class="p">.</span><span class="py">limiter</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nv">slope</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nv">method</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"moment"</span><span class="p">,</span><span class="w"> </span><span class="c1">-- "minmod", "moment", or "weno" (experimental)</span>
+<span class="w">    </span><span class="nv">characteristic</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+<span class="w">    </span><span class="nv">fluid</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nv">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w"> </span><span class="p">},</span>
+<span class="w">    </span><span class="nv">radiation</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nv">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w"> </span><span class="p">},</span>
+<span class="w">    </span><span class="nv">troubled_cell</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="nv">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">method</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"fu_shu"</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">threshold</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.05</span><span class="p">,</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">    </span><span class="nv">minmod</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nv">b_tvd</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.0</span><span class="p">,</span><span class="w"> </span><span class="nv">m_tvb</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="w"> </span><span class="p">},</span>
+<span class="w">    </span><span class="nv">moment</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nv">b_tvd</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.0</span><span class="p">,</span><span class="w"> </span><span class="nv">m_tvb</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="w"> </span><span class="p">},</span>
+<span class="w">    </span><span class="nv">weno</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="nv">gamma_i</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.998</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">gamma_l</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.001</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">gamma_r</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.001</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">exponent</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">2.0</span><span class="p">,</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">  </span><span class="p">},</span>
+<span class="w">  </span><span class="nv">bound</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nv">fluid</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="nv">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">specific_volume_floor</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.0e-30</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">specific_internal_energy_margin</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">    </span><span class="nv">radiation</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="nv">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">specific_energy_floor</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.0e-13</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">flux_factor_max</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.0</span><span class="w"> </span><span class="o">-</span><span class="w"> </span><span class="mf">1.0e-6</span><span class="p">,</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">  </span><span class="p">},</span>
+<span class="p">}</span>
+</pre></div>
+</div>
+<p>The controls are:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">b_tvd</span></code> – minmod compression factor on the neighbor-difference arguments.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">m_tvb</span></code> – TVB threshold <span class="math notranslate nohighlight">\(M\)</span>; coefficients with
+<span class="math notranslate nohighlight">\(|u_i^{(k)}| \le M\,h_i^2\)</span> are left untouched, which prevents
+limiting of genuine smooth extrema. A suitable <span class="math notranslate nohighlight">\(M\)</span> scales with the
+second derivative of the solution; too large a value disables limiting at
+real discontinuities, so it should be tuned per problem.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">characteristic</span></code> – limit the complete active system in characteristic
+variables rather than component variables.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">troubled_cell.enabled</span></code> and <code class="docutils literal notranslate"><span class="pre">troubled_cell.threshold</span></code> – enable the
+shared troubled-cell mask and set its threshold.</p></li>
+</ul>
+<p>See <a class="reference internal" href="bound_enforcing_limiters.html"><span class="doc">Bound-Enforcing Limiters</span></a> for the <code class="docutils literal notranslate"><span class="pre">bound</span></code> controls.</p>
+</section>
+</section>
+
+
+                </article>
+              
+
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="limiters.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Limiters</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="bound_enforcing_limiters.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Bound-Enforcing Limiters</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item"><div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> Contents
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#limiter-order">Limiter order</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#boundary-elements">Boundary elements</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#fluid-limiter-variables">Fluid limiter variables</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#radiation-limiter-variables">Radiation limiter variables</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#available-limiters">Available limiters</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-tvd-minmod-limiter">The TVD minmod limiter</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-hierarchical-moment-limiter">The hierarchical moment limiter</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-fu-shu-troubled-cell-indicator">The Fu–Shu troubled-cell indicator</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#conservation-on-the-reference-mass-mesh">Conservation on the reference-mass mesh</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#input-deck">Input Deck</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+<div class="bd-footer-content__inner container">
+  
+  <div class="footer-item">
+    
+<p class="component-author">
+By Brandon L. Barker
+</p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+
+  <p class="copyright">
+    
+      © Copyright 2024-2026, Brandon L. Barker.
+      <br/>
+    
+  </p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+</div>
+          </footer>
+        
+
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9"></script>
+
+  <footer class="bd-footer">
+  </footer>
+  </body>
+</html>
