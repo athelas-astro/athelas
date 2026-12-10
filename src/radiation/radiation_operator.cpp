@@ -12,6 +12,7 @@
 #include "geometry/mesh.hpp"
 #include "kokkos_abstraction.hpp"
 #include "loop_layout.hpp"
+#include "math/sipg.hpp"
 #include "math/utils.hpp"
 #include "radiation/implicit_moments_package.hpp"
 #include "radiation/implicit_moments_solver.hpp"
@@ -229,28 +230,10 @@ void ImplicitRadiationMomentsPackage::compute_sipg_coefficients(
         sipg.d_face(i, 1) =
             diffusion_coefficient(rho_r * frozen_rosseland(i, nq + 1));
 
-        // Metric of the cell map (SipgScratch::inv_jacobian). dX/deta is the
-        // interpolant of mu tau. A cell that Mesh::reconstruct_mesh placed by
-        // its fallback (non-monotone high-order placement), or whose face
-        // trace of mu tau is not positive, keeps the affine 1 / dr.
-        Kokkos::Array<double, detail::max_nodes> mu_tau{};
-        double dx_left = 0.0;
-        double dx_right = 0.0;
-        for (int q = 0; q < nq; ++q) {
-          mu_tau[q] = dm_deta(i, q) * evolved(i, q, idx_tau);
-          dx_left += phi(i, 0, q) * mu_tau[q];
-          dx_right += phi(i, nq + 1, q) * mu_tau[q];
-        }
-        const bool mapped =
-            high_order_nodes(i) == 1 && dx_left > 0.0 && dx_right > 0.0;
-        const double affine = 1.0 / dr(i);
-        sipg.inv_jacobian(i, 0) = mapped ? sqrt_gm(i, 0) / dx_left : affine;
-        sipg.inv_jacobian(i, nq + 1) =
-            mapped ? sqrt_gm(i, nq + 1) / dx_right : affine;
-        for (int q = 0; q < nq; ++q) {
-          sipg.inv_jacobian(i, q + 1) =
-              mapped ? sqrt_gm(i, q + 1) / mu_tau[q] : affine;
-        }
+        // Metric of the cell map (SipgScratch::inv_jacobian).
+        sipg::fill_inverse_jacobian(i, nq, idx_tau, evolved, dm_deta, phi,
+                                    sqrt_gm, high_order_nodes(i) == 1, dr(i),
+                                    sipg.inv_jacobian);
       });
 
   // Per-face coefficients. The SIPG face branch is switched off at the two
@@ -308,12 +291,11 @@ void ImplicitRadiationMomentsPackage::compute_sipg_coefficients(
         const double k_l = theta_f * sipg.d_face(i - 1, 1);
         const double k_r = theta_f * sipg.d_face(i, 0);
 
-        const auto weights = resistance_weights(k_l, h_l, k_r, h_r);
-        sipg.wk_l(i) = weights.left * k_l;
-        sipg.wk_r(i) = weights.right * k_r;
-
-        const double conductance = face_conductance_series(k_l, h_l, k_r, h_r);
-        sipg.eta(i) = penalty_coefficient(conductance, penalty, nq);
+        const auto face = sipg::face_coefficients<sipg::HarmonicAverage>(
+            k_l, h_l, k_r, h_r, penalty, nq);
+        sipg.wk_l(i) = face.wk_left;
+        sipg.wk_r(i) = face.wk_right;
+        sipg.eta(i) = face.eta;
       });
 }
 
@@ -546,17 +528,17 @@ void ImplicitRadiationMomentsPackage::evaluate_residual(
           // (which carry [[phi_q]]) flip sign between the two faces while the
           // symmetry term (which carries [[E]]) does not.
           if (hybrid) {
-            rhs_e += sipg_residual_volume_term(i, q, nq, weights, sqrt_gm,
-                                               sipg.k_node, dphi, dEdr);
+            rhs_e += sipg::sipg_residual_volume_term(i, q, nq, weights, sqrt_gm,
+                                                     sipg.k_node, dphi, dEdr);
 
             // Right face: cell i is the L side.
-            rhs_e += sipg_residual_face_term<Interface::Right>(
+            rhs_e += sipg::sipg_residual_face_term<Interface::Right>(
                 sipg.avg(i + 1), sipg.jump(i + 1), sipg.wk_l(i + 1),
                 sipg.eta(i + 1), phi(i, nq + 1, q), dphi(i, nq + 1, q),
                 sipg.inv_jacobian(i, nq + 1), sqrt_gm(i, nq + 1));
 
             // Left face: cell i is the R side.
-            rhs_e += sipg_residual_face_term<Interface::Left>(
+            rhs_e += sipg::sipg_residual_face_term<Interface::Left>(
                 sipg.avg(i), sipg.jump(i), sipg.wk_r(i), sipg.eta(i),
                 phi(i, 0, q), dphi(i, 0, q), sipg.inv_jacobian(i, 0),
                 sqrt_gm(i, 0));
@@ -935,7 +917,7 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
             for (int j = 0; j < nq; ++j) {
               const int col = newton_index(j, rad_energy);
               const double rho_j = 1.0 / evolved(i, j, idx_tau);
-              const double volume = sipg_volume_bilinear_entry(
+              const double volume = sipg::sipg_volume_bilinear_entry(
                   i, q, j, nq, sipg.inv_jacobian, weights, sqrt_gm, sipg.k_node,
                   dphi);
               add_transport(diag, blk, q, rad_energy, col,
@@ -948,15 +930,16 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
                 const double ij_nbr = sipg.inv_jacobian(i + 1, 0);
                 const double rho_j_nbr = 1.0 / evolved(i + 1, j, idx_tau);
                 const double right_self =
-                    sipg_face_bilinear_entry<Interface::Right,
-                                             Interface::Right>(
+                    sipg::sipg_face_bilinear_entry<Interface::Right,
+                                                   Interface::Right>(
                         phi(i, nq + 1, q), dphi(i, nq + 1, q), ij_right, wkl,
                         phi(i, nq + 1, j), dphi(i, nq + 1, j), ij_right, wkl,
                         eta, gR);
                 add_transport(diag, blk, q, rad_energy, col,
                               dt_aii * rho_j * right_self);
                 const double right_neighbor =
-                    sipg_face_bilinear_entry<Interface::Right, Interface::Left>(
+                    sipg::sipg_face_bilinear_entry<Interface::Right,
+                                                   Interface::Left>(
                         phi(i, nq + 1, q), dphi(i, nq + 1, q), ij_right, wkl,
                         phi(i + 1, 0, j), dphi(i + 1, 0, j), ij_nbr, wkr, eta,
                         gR);
@@ -971,13 +954,15 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
                 const double ij_nbr = sipg.inv_jacobian(i - 1, nq + 1);
                 const double rho_j_nbr = 1.0 / evolved(i - 1, j, idx_tau);
                 const double left_self =
-                    sipg_face_bilinear_entry<Interface::Left, Interface::Left>(
+                    sipg::sipg_face_bilinear_entry<Interface::Left,
+                                                   Interface::Left>(
                         phi(i, 0, q), dphi(i, 0, q), ij_left, wkr, phi(i, 0, j),
                         dphi(i, 0, j), ij_left, wkr, eta, gL);
                 add_transport(diag, blk, q, rad_energy, col,
                               dt_aii * rho_j * left_self);
                 const double left_neighbor =
-                    sipg_face_bilinear_entry<Interface::Left, Interface::Right>(
+                    sipg::sipg_face_bilinear_entry<Interface::Left,
+                                                   Interface::Right>(
                         phi(i, 0, q), dphi(i, 0, q), ij_left, wkr,
                         phi(i - 1, nq + 1, j), dphi(i - 1, nq + 1, j), ij_nbr,
                         wkl, eta, gL);

@@ -63,6 +63,7 @@ add_executable( unit_tests
   test_radiation_sources.cpp
   test_newton_coordinates.cpp
   test_sipg_operator.cpp
+  test_sipg_average.cpp
   test_progenitor_profile.cpp
   test_tableau.cpp
   )

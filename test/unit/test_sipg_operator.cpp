@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -10,10 +11,12 @@
 #include <Eigen/Dense>
 #include <Eigen/Eigenvalues>
 #include <catch2/catch_approx.hpp>
+#include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "kokkos_types.hpp"
 #include "math/quadrature.hpp"
+#include "math/sipg.hpp"
 #include "math/utils.hpp"
 #include "radiation/sipg_diffusion.hpp"
 #include "test_utils.hpp"
@@ -83,7 +86,9 @@ auto mesh_name(const TestMesh mesh) -> std::string {
   return "unknown";
 }
 
-struct SipgOperator {
+// The SIPG operator assembled with the face average Average (math/sipg.hpp).
+template <typename Average>
+struct BasicSipgOperator {
   int nx;
   int n_nodes;
   TestMesh mesh;
@@ -109,8 +114,9 @@ struct SipgOperator {
   // may jump across a face, as the per-side face values do in production.
   std::function<double(int, double)> coefficient;
 
-  SipgOperator(const int nx_in, const int n_nodes_in, const TestMesh mesh_in,
-               std::function<double(int, double)> coefficient_in = {})
+  BasicSipgOperator(const int nx_in, const int n_nodes_in,
+                    const TestMesh mesh_in,
+                    std::function<double(int, double)> coefficient_in = {})
       : nx(nx_in), n_nodes(n_nodes_in), mesh(mesh_in),
         quadrature(gauss_legendre(n_nodes)), edges(nx + 1), widths(nx),
         phi_left(n_nodes), phi_right(n_nodes), dphi_left(n_nodes),
@@ -133,8 +139,8 @@ struct SipgOperator {
   }
 
   // The default coefficient captures this.
-  SipgOperator(const SipgOperator &) = delete;
-  auto operator=(const SipgOperator &) -> SipgOperator & = delete;
+  BasicSipgOperator(const BasicSipgOperator &) = delete;
+  auto operator=(const BasicSipgOperator &) -> BasicSipgOperator & = delete;
 
   [[nodiscard]] auto index(const int cell, const int node) const -> int {
     return cell * n_nodes + node;
@@ -196,17 +202,16 @@ struct SipgOperator {
     for (int cell = 0; cell < nx; ++cell) {
       const double invdr = 1.0 / widths[cell];
       for (int q = 0; q < n_nodes; ++q) {
-        double value = athelas::radiation::sipg_residual_volume_term(
+        double value = athelas::sipg::sipg_residual_volume_term(
             cell, q, n_nodes, weights, metric, k_node, dphi, gradient[cell]);
         if (cell + 1 < nx) {
-          value +=
-              athelas::radiation::sipg_residual_face_term<Interface::Right>(
-                  average[cell + 1], jump[cell + 1], wk_left[cell + 1],
-                  eta[cell + 1], phi_right[q], dphi_right[q], invdr,
-                  face_metric[cell + 1]);
+          value += athelas::sipg::sipg_residual_face_term<Interface::Right>(
+              average[cell + 1], jump[cell + 1], wk_left[cell + 1],
+              eta[cell + 1], phi_right[q], dphi_right[q], invdr,
+              face_metric[cell + 1]);
         }
         if (cell > 0) {
-          value += athelas::radiation::sipg_residual_face_term<Interface::Left>(
+          value += athelas::sipg::sipg_residual_face_term<Interface::Left>(
               average[cell], jump[cell], wk_right[cell], eta[cell], phi_left[q],
               dphi_left[q], invdr, face_metric[cell]);
         }
@@ -279,14 +284,11 @@ struct SipgOperator {
       // Each side's own value at the face.
       const double k_left = coefficient(face - 1, edges[face]);
       const double k_right = coefficient(face, edges[face]);
-      const auto resistance = athelas::radiation::resistance_weights(
-          k_left, widths[face - 1], k_right, widths[face]);
-      wk_left[face] = resistance.left * k_left;
-      wk_right[face] = resistance.right * k_right;
-      const double conductance = athelas::radiation::face_conductance_series(
-          k_left, widths[face - 1], k_right, widths[face]);
-      eta[face] =
-          athelas::radiation::penalty_coefficient(conductance, 1.0, n_nodes);
+      const auto coefficients = athelas::sipg::face_coefficients<Average>(
+          k_left, widths[face - 1], k_right, widths[face], 1.0, n_nodes);
+      wk_left[face] = coefficients.wk_left;
+      wk_right[face] = coefficients.wk_right;
+      eta[face] = coefficients.eta;
     }
   }
 
@@ -295,9 +297,9 @@ struct SipgOperator {
       for (int q = 0; q < n_nodes; ++q) {
         for (int j = 0; j < n_nodes; ++j) {
           matrix(index(cell, q), index(cell, j)) +=
-              athelas::radiation::sipg_volume_bilinear_entry(
-                  cell, q, j, n_nodes, inv_jacobian, weights, metric, k_node,
-                  dphi);
+              athelas::sipg::sipg_volume_bilinear_entry(cell, q, j, n_nodes,
+                                                        inv_jacobian, weights,
+                                                        metric, k_node, dphi);
         }
       }
     }
@@ -308,28 +310,28 @@ struct SipgOperator {
       for (int q = 0; q < n_nodes; ++q) {
         for (int j = 0; j < n_nodes; ++j) {
           matrix(index(left, q), index(left, j)) +=
-              athelas::radiation::sipg_face_bilinear_entry<Interface::Right,
-                                                           Interface::Right>(
+              athelas::sipg::sipg_face_bilinear_entry<Interface::Right,
+                                                      Interface::Right>(
                   phi_right[q], dphi_right[q], 1.0 / widths[left],
                   wk_left[face], phi_right[j], dphi_right[j],
                   1.0 / widths[left], wk_left[face], eta[face],
                   face_metric[face]);
           matrix(index(left, q), index(right, j)) +=
-              athelas::radiation::sipg_face_bilinear_entry<Interface::Right,
-                                                           Interface::Left>(
+              athelas::sipg::sipg_face_bilinear_entry<Interface::Right,
+                                                      Interface::Left>(
                   phi_right[q], dphi_right[q], 1.0 / widths[left],
                   wk_left[face], phi_left[j], dphi_left[j], 1.0 / widths[right],
                   wk_right[face], eta[face], face_metric[face]);
           matrix(index(right, q), index(left, j)) +=
-              athelas::radiation::sipg_face_bilinear_entry<Interface::Left,
-                                                           Interface::Right>(
+              athelas::sipg::sipg_face_bilinear_entry<Interface::Left,
+                                                      Interface::Right>(
                   phi_left[q], dphi_left[q], 1.0 / widths[right],
                   wk_right[face], phi_right[j], dphi_right[j],
                   1.0 / widths[left], wk_left[face], eta[face],
                   face_metric[face]);
           matrix(index(right, q), index(right, j)) +=
-              athelas::radiation::sipg_face_bilinear_entry<Interface::Left,
-                                                           Interface::Left>(
+              athelas::sipg::sipg_face_bilinear_entry<Interface::Left,
+                                                      Interface::Left>(
                   phi_left[q], dphi_left[q], 1.0 / widths[right],
                   wk_right[face], phi_left[j], dphi_left[j],
                   1.0 / widths[right], wk_right[face], eta[face],
@@ -339,6 +341,9 @@ struct SipgOperator {
     }
   }
 };
+
+// The radiation operator uses the harmonic average.
+using SipgOperator = BasicSipgOperator<athelas::sipg::HarmonicAverage>;
 
 auto max_abs(const Eigen::MatrixXd &matrix) -> double {
   return matrix.cwiseAbs().maxCoeff();
@@ -464,6 +469,46 @@ TEST_CASE("Production SIPG block is conservative, symmetric, and semidefinite",
         // A missing or zero penalty adds null modes and stays semidefinite.
         REQUIRE(std::abs(eigenvalues[0]) <= 1.0e-12 * spectral_scale);
         REQUIRE(eigenvalues[1] > 1.0e-8 * spectral_scale);
+      }
+    }
+  }
+}
+
+TEMPLATE_TEST_CASE("SIPG block with each face average is conservative, "
+                   "symmetric, and coercive",
+                   "[sipg][average][operator]", athelas::sipg::HarmonicAverage,
+                   athelas::sipg::ArithmeticAverage) {
+  // A conductivity contrast of 10^4 between neighboring cells, and the smooth
+  // default conductivity.
+  const std::array<double, 5> contrast{0.01, 1.0, 100.0, 0.1, 10.0};
+  const auto by_cell = [&contrast](const int cell, double /*x*/) {
+    return contrast[cell];
+  };
+  for (int degree = 0; degree <= 7; ++degree) {
+    for (const TestMesh mesh :
+         {TestMesh::Uniform, TestMesh::Stretched, TestMesh::Spherical}) {
+      for (const bool jump : {false, true}) {
+        DYNAMIC_SECTION("P" << degree << ", " << mesh_name(mesh)
+                            << (jump ? ", contrast" : ", smooth")) {
+          const BasicSipgOperator<TestType> op(
+              5, degree + 1, mesh,
+              jump ? std::function<double(int, double)>(by_cell)
+                   : std::function<double(int, double)>{});
+          const double scale = std::max(max_abs(op.matrix), 1.0);
+          const Eigen::VectorXd constant =
+              Eigen::VectorXd::Ones(op.nx * op.n_nodes);
+          REQUIRE((op.matrix * constant).cwiseAbs().maxCoeff() <=
+                  1.0e-12 * scale);
+          REQUIRE(max_abs(op.matrix - op.matrix.transpose()) <=
+                  1.0e-12 * scale);
+
+          Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eigensolver(op.matrix);
+          REQUIRE(eigensolver.info() == Eigen::Success);
+          const auto &eigenvalues = eigensolver.eigenvalues(); // ascending
+          // Semidefinite with exactly one null mode: the constants.
+          REQUIRE(std::abs(eigenvalues[0]) <= 1.0e-12 * scale);
+          REQUIRE(eigenvalues[1] > 1.0e-10 * scale);
+        }
       }
     }
   }
@@ -627,8 +672,8 @@ TEST_CASE("SIPG coefficient helpers have the required limits",
   }
 
   SECTION("series face conductance") {
-    using athelas::radiation::face_conductance_series;
-    using athelas::radiation::resistance_weights;
+    using athelas::sipg::face_conductance_series;
+    using athelas::sipg::resistance_weights;
 
     // Matched sides: the conductance is K / h and the weights are 1/2 each.
     constexpr double k = 7.0;
@@ -668,8 +713,8 @@ TEST_CASE("SIPG coefficient helpers have the required limits",
   }
 
   SECTION("penalty reduces to the P0 stencil") {
-    using athelas::radiation::face_conductance_series;
-    using athelas::radiation::penalty_coefficient;
+    using athelas::sipg::face_conductance_series;
+    using athelas::sipg::penalty_coefficient;
 
     constexpr double k_l = 3.0;
     constexpr double h_l = 0.4;
