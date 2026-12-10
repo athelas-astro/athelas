@@ -46,6 +46,108 @@ void newton_block_tridiag_matvec(const int N, const int m, BlockStore lower,
       });
 }
 
+BlockTridiagonalFactor::BlockTridiagonalFactor(const int N, const int m)
+    : lu("block_tridiagonal :: lu", N, m, m),
+      piv("block_tridiagonal :: piv", N, m),
+      W("block_tridiagonal :: W", std::max(N - 1, 1), m, m),
+      info("block_tridiagonal :: info", 1) {}
+
+auto block_tridiagonal_factor(const int N, const int m, BlockStore lower,
+                              BlockStore diagonal, BlockStore upper,
+                              const BlockTridiagonalFactor &factor) -> bool {
+  using Getrf =
+      KokkosBatched::SerialGetrf<KokkosBatched::Algo::Getrf::Unblocked>;
+  using Getrs =
+      KokkosBatched::SerialGetrs<KokkosBatched::Trans::NoTranspose,
+                                 KokkosBatched::Algo::Getrs::Unblocked>;
+  auto lu = factor.lu;
+  auto piv = factor.piv;
+  auto W = factor.W;
+  auto info = factor.info;
+
+  // The recursion over the block rows is serial: one parallel region.
+  athelas::par_for(
+      DEFAULT_FLAT_LOOP_PATTERN, "block_tridiagonal_factor", DevExecSpace(), 0,
+      0, KOKKOS_LAMBDA(const int) {
+        info(0) = 0;
+        for (int i = 0; i < N; ++i) {
+          for (int r = 0; r < m; ++r) {
+            for (int c = 0; c < m; ++c) {
+              double value = diagonal(i, r, c);
+              if (i > 0) {
+                for (int k = 0; k < m; ++k) {
+                  value -= lower(i - 1, r, k) * W(i - 1, k, c);
+                }
+              }
+              lu(i, r, c) = value;
+            }
+          }
+          auto lu_i = Kokkos::subview(lu, i, Kokkos::ALL, Kokkos::ALL);
+          auto piv_i = Kokkos::subview(piv, i, Kokkos::ALL);
+          const int status = Getrf::invoke(lu_i, piv_i);
+          if (status != 0) {
+            info(0) = status;
+            return;
+          }
+          if (i < N - 1) {
+            for (int c = 0; c < m; ++c) {
+              for (int r = 0; r < m; ++r) {
+                W(i, r, c) = upper(i, r, c);
+              }
+              auto column = Kokkos::subview(W, i, Kokkos::ALL, c);
+              Getrs::invoke(lu_i, piv_i, column);
+            }
+          }
+        }
+      });
+  auto info_host =
+      Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), info);
+  return info_host(0) == 0;
+}
+
+void block_tridiagonal_solve(const int N, const int m, BlockStore lower,
+                             const BlockTridiagonalFactor &factor,
+                             AthelasArray3D<double> rhs) {
+  using Getrs =
+      KokkosBatched::SerialGetrs<KokkosBatched::Trans::NoTranspose,
+                                 KokkosBatched::Algo::Getrs::Unblocked>;
+  auto lu = factor.lu;
+  auto piv = factor.piv;
+  auto W = factor.W;
+  const int nrhs = static_cast<int>(rhs.extent(0));
+
+  athelas::par_for(
+      DEFAULT_FLAT_LOOP_PATTERN, "block_tridiagonal_solve", DevExecSpace(), 0,
+      nrhs - 1, KOKKOS_LAMBDA(const int k) {
+        // Forward: y(i) = S(i)^-1 (d(i) - lower(i - 1) y(i - 1)).
+        for (int i = 0; i < N; ++i) {
+          if (i > 0) {
+            for (int r = 0; r < m; ++r) {
+              double sum = 0.0;
+              for (int c = 0; c < m; ++c) {
+                sum += lower(i - 1, r, c) * rhs(k, i - 1, c);
+              }
+              rhs(k, i, r) -= sum;
+            }
+          }
+          auto lu_i = Kokkos::subview(lu, i, Kokkos::ALL, Kokkos::ALL);
+          auto piv_i = Kokkos::subview(piv, i, Kokkos::ALL);
+          auto y_i = Kokkos::subview(rhs, k, i, Kokkos::ALL);
+          Getrs::invoke(lu_i, piv_i, y_i);
+        }
+        // Back: x(i) = y(i) - W(i) x(i + 1).
+        for (int i = N - 2; i >= 0; --i) {
+          for (int r = 0; r < m; ++r) {
+            double sum = 0.0;
+            for (int c = 0; c < m; ++c) {
+              sum += W(i, r, c) * rhs(k, i + 1, c);
+            }
+            rhs(k, i, r) -= sum;
+          }
+        }
+      });
+}
+
 void block_thomas_solve(const int N, const int m, BlockStore A, BlockStore B,
                         BlockStore C, VecStore d,
                         const ThomasScratch &scratch) {

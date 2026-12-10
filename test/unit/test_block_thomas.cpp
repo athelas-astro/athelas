@@ -439,3 +439,177 @@ TEST_CASE("Batched block multiplies", "[linalg]") {
     }
   }
 }
+
+TEST_CASE("Block tridiagonal factor and multi-RHS solve", "[linalg]") {
+  using athelas::math::linalg::block_tridiagonal_factor;
+  using athelas::math::linalg::block_tridiagonal_solve;
+  using athelas::math::linalg::BlockTridiagonalFactor;
+  using athelas::math::linalg::newton_block_tridiag_matvec;
+
+  constexpr int N = 7;
+  constexpr int m = 3;
+  constexpr int nrhs = 4;
+  BlockStore lower("lower", N - 1, m, m);
+  BlockStore diagonal("diagonal", N, m, m);
+  BlockStore upper("upper", N - 1, m, m);
+  auto lower_h = Kokkos::create_mirror_view(lower);
+  auto diagonal_h = Kokkos::create_mirror_view(diagonal);
+  auto upper_h = Kokkos::create_mirror_view(upper);
+
+  // A deterministic nonsymmetric matrix. Block 2 has a zero (0, 0) entry, so
+  // its Schur block needs a row interchange.
+  auto value = [](const int a, const int b, const int c) {
+    return std::sin((1.3 * a) + (0.7 * b) + (0.31 * c));
+  };
+  for (int i = 0; i < N; ++i) {
+    for (int r = 0; r < m; ++r) {
+      for (int c = 0; c < m; ++c) {
+        diagonal_h(i, r, c) = value(i, r, c) + (r == c ? 4.0 : 0.0);
+        if (i < N - 1) {
+          lower_h(i, r, c) = 0.5 * value(i + 11, r, c);
+          upper_h(i, r, c) = 0.5 * value(i + 23, r, c);
+        }
+      }
+    }
+  }
+  diagonal_h(2, 0, 0) = 0.0;
+  Kokkos::deep_copy(lower, lower_h);
+  Kokkos::deep_copy(diagonal, diagonal_h);
+  Kokkos::deep_copy(upper, upper_h);
+  // Copies of the inputs in their own allocations (a host mirror view of a
+  // host view is the view itself).
+  auto lower_0 = Kokkos::create_mirror(lower);
+  auto diagonal_0 = Kokkos::create_mirror(diagonal);
+  auto upper_0 = Kokkos::create_mirror(upper);
+  Kokkos::deep_copy(lower_0, lower);
+  Kokkos::deep_copy(diagonal_0, diagonal);
+  Kokkos::deep_copy(upper_0, upper);
+
+  // A x = b for every right-hand side of rhs (the solution) and b.
+  const auto check_solution = [&](auto solution_h, auto b) {
+    VecStore x("x", N, m);
+    VecStore y("y", N, m);
+    auto x_h = Kokkos::create_mirror_view(x);
+    for (int k = 0; k < nrhs; ++k) {
+      for (int i = 0; i < N; ++i) {
+        for (int r = 0; r < m; ++r) {
+          x_h(i, r) = solution_h(k, i, r);
+        }
+      }
+      Kokkos::deep_copy(x, x_h);
+      newton_block_tridiag_matvec(N, m, lower, diagonal, upper, x, y);
+      auto y_h = Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), y);
+      for (int i = 0; i < N; ++i) {
+        for (int r = 0; r < m; ++r) {
+          REQUIRE(y_h(i, r) == Catch::Approx(b(k, i, r)).margin(1e-12));
+        }
+      }
+    }
+  };
+
+  athelas::AthelasArray3D<double> rhs("rhs", nrhs, N, m);
+  auto rhs_h = Kokkos::create_mirror_view(rhs);
+  for (int k = 0; k < nrhs; ++k) {
+    for (int i = 0; i < N; ++i) {
+      for (int r = 0; r < m; ++r) {
+        rhs_h(k, i, r) = value(k + 37, i, r);
+      }
+    }
+  }
+  Kokkos::deep_copy(rhs, rhs_h);
+  auto b_h = Kokkos::create_mirror(rhs);
+  Kokkos::deep_copy(b_h, rhs_h);
+
+  BlockTridiagonalFactor factor(N, m);
+  REQUIRE(block_tridiagonal_factor(N, m, lower, diagonal, upper, factor));
+  block_tridiagonal_solve(N, m, lower, factor, rhs);
+  Kokkos::deep_copy(rhs_h, rhs);
+
+  SECTION("Every right-hand side satisfies A x = b") {
+    check_solution(rhs_h, b_h);
+  }
+
+  SECTION("One factor serves later solves") {
+    athelas::AthelasArray3D<double> rhs2("rhs2", nrhs, N, m);
+    auto rhs2_h = Kokkos::create_mirror_view(rhs2);
+    for (int k = 0; k < nrhs; ++k) {
+      for (int i = 0; i < N; ++i) {
+        for (int r = 0; r < m; ++r) {
+          rhs2_h(k, i, r) = value(k + 53, r, i);
+        }
+      }
+    }
+    Kokkos::deep_copy(rhs2, rhs2_h);
+    auto b2_h = Kokkos::create_mirror(rhs2);
+    Kokkos::deep_copy(b2_h, rhs2_h);
+    block_tridiagonal_solve(N, m, lower, factor, rhs2);
+    Kokkos::deep_copy(rhs2_h, rhs2);
+    check_solution(rhs2_h, b2_h);
+  }
+
+  SECTION("The inputs do not change and a singular matrix is reported") {
+    const auto same = [](auto now, auto before) {
+      auto now_h =
+          Kokkos::create_mirror_view_and_copy(Kokkos::HostSpace(), now);
+      for (std::size_t i = 0; i < now_h.extent(0); ++i) {
+        for (std::size_t r = 0; r < now_h.extent(1); ++r) {
+          for (std::size_t c = 0; c < now_h.extent(2); ++c) {
+            REQUIRE(now_h(i, r, c) == before(i, r, c));
+          }
+        }
+      }
+    };
+    same(lower, lower_0);
+    same(diagonal, diagonal_0);
+    same(upper, upper_0);
+
+    BlockStore zero("zero", N, m, m);
+    REQUIRE_FALSE(block_tridiagonal_factor(N, m, lower, zero, upper, factor));
+  }
+}
+
+TEST_CASE("Block tridiagonal factor and solve with one block", "[linalg]") {
+  using athelas::math::linalg::block_tridiagonal_factor;
+  using athelas::math::linalg::block_tridiagonal_solve;
+  using athelas::math::linalg::BlockTridiagonalFactor;
+
+  // N = 1: no coupling blocks. The solve is the dense solve of the diagonal.
+  constexpr int N = 1;
+  constexpr int m = 3;
+  constexpr int nrhs = 2;
+  BlockStore lower("lower", 0, m, m);
+  BlockStore diagonal("diagonal", N, m, m);
+  BlockStore upper("upper", 0, m, m);
+  auto diagonal_h = Kokkos::create_mirror_view(diagonal);
+  const double a[m][m] = {{0.0, 2.0, 1.0}, {1.0, 1.0, 0.0}, {3.0, 0.0, 4.0}};
+  for (int r = 0; r < m; ++r) {
+    for (int c = 0; c < m; ++c) {
+      diagonal_h(0, r, c) = a[r][c];
+    }
+  }
+  Kokkos::deep_copy(diagonal, diagonal_h);
+
+  // Right-hand sides of the known solutions x = (1, 2, 3) and (-1, 0, 2).
+  const double x[nrhs][m] = {{1.0, 2.0, 3.0}, {-1.0, 0.0, 2.0}};
+  athelas::AthelasArray3D<double> rhs("rhs", nrhs, N, m);
+  auto rhs_h = Kokkos::create_mirror_view(rhs);
+  for (int k = 0; k < nrhs; ++k) {
+    for (int r = 0; r < m; ++r) {
+      rhs_h(k, 0, r) = 0.0;
+      for (int c = 0; c < m; ++c) {
+        rhs_h(k, 0, r) += a[r][c] * x[k][c];
+      }
+    }
+  }
+  Kokkos::deep_copy(rhs, rhs_h);
+
+  BlockTridiagonalFactor factor(N, m);
+  REQUIRE(block_tridiagonal_factor(N, m, lower, diagonal, upper, factor));
+  block_tridiagonal_solve(N, m, lower, factor, rhs);
+  Kokkos::deep_copy(rhs_h, rhs);
+  for (int k = 0; k < nrhs; ++k) {
+    for (int r = 0; r < m; ++r) {
+      REQUIRE(rhs_h(k, 0, r) == Catch::Approx(x[k][r]).margin(1e-13));
+    }
+  }
+}

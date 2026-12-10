@@ -96,6 +96,49 @@ struct ThomasScratch {
 void block_thomas_solve(int N, int m, BlockStore A, BlockStore B, BlockStore C,
                         VecStore d, const ThomasScratch &scratch);
 
+/**
+ * @struct BlockTridiagonalFactor
+ * @brief The factorization of a block-tridiagonal matrix for solves with many
+ *        right-hand sides (block_tridiagonal_factor).
+ */
+struct BlockTridiagonalFactor {
+  BlockStore lu; // [N, m, m] LU factors of the Schur blocks S(i)
+  Kokkos::View<int **, Layout, MemSpace> piv; // [N, m] pivots of lu(i)
+  BlockStore W; // [N - 1, m, m] W(i) = S(i)^-1 upper(i)
+  AthelasArray1D<int> info; // [1] first nonzero getrf info, 0 on success
+
+  BlockTridiagonalFactor() = default;
+  BlockTridiagonalFactor(int N, int m);
+};
+
+/**
+ * @brief Factor the N x N block-tridiagonal matrix with m x m blocks.
+ *
+ * Block row i reads lower(i - 1) for the coupling to block i - 1,
+ * diagonal(i), and upper(i) for the coupling to block i + 1 (the convention
+ * of block_thomas_solve). The Schur blocks are
+ *   S(0) = diagonal(0),
+ *   S(i) = diagonal(i) - lower(i - 1) W(i - 1),  W(i) = S(i)^-1 upper(i).
+ * Each S(i) is factored with partial pivoting. The inputs do not change.
+ *
+ * @return false if a Schur block is singular.
+ */
+auto block_tridiagonal_factor(int N, int m, BlockStore lower,
+                              BlockStore diagonal, BlockStore upper,
+                              const BlockTridiagonalFactor &factor) -> bool;
+
+/**
+ * @brief Solve with a factored block-tridiagonal matrix for every right-hand
+ *        side rhs(k, :, :), k = 0 .. nrhs - 1, in place. The right-hand sides
+ *        are solved in parallel.
+ *
+ * @param lower the lower blocks passed to block_tridiagonal_factor
+ * @param rhs [nrhs, N, m]
+ */
+void block_tridiagonal_solve(int N, int m, BlockStore lower,
+                             const BlockTridiagonalFactor &factor,
+                             AthelasArray3D<double> rhs);
+
 template <class T>
 KOKKOS_INLINE_FUNCTION void fill_identity(T A, const int n) {
   for (int r = 0; r < n; ++r) {
