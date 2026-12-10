@@ -144,7 +144,7 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
         }
       });
 
-  // Optional ejecta marker. 1 in the ejecta, 0 in the CSM. 
+  // Optional ejecta marker. 1 in the ejecta, 0 in the CSM.
   // Declare it with problem.params.tracers = { "ejecta" }.
   const auto &layout = mesh_state.evolved_layout();
   if (layout.has_tracer(ejecta_tracer)) {
