@@ -147,11 +147,20 @@ interpolated linearly between its values at the average and at the point.
 Tracer limiter
 --------------
 
-Each tracer :math:`X` (:doc:`tracers`) has the admissible set
-:math:`X \ge 0`. The limiter takes one :math:`\theta` per tracer and per cell.
-It evaluates the tracer at the nodes and at the two faces. The fluid limiters
-call it after the energy limiter. The tracers are independent of the fluid
-state, so the order has no effect on them.
+Each tracer and each package scalar :math:`X` (:doc:`tracers`) has the
+admissible set :math:`X \ge 0`. The limiter takes one :math:`\theta` per
+scalar and per cell. It evaluates the scalar at the nodes and at the two
+faces. The fluid limiters call it after the energy limiter. The scalars are
+independent of the fluid state, so the order has no effect on them.
+
+Mass fraction limiter
+---------------------
+
+Mixing (:doc:`mixing`) evolves the mass fractions. When mixing
+and composition are both on, the fluid limiters also call the mass fraction
+limiter after the tracer limiter. It keeps each mass fraction :math:`\ge 0`
+with one :math:`\theta` for all the mass fractions of a cell, so the sum of
+the mass fractions does not change.
 
 Radiation limiters
 ------------------

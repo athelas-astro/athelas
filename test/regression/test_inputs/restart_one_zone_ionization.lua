@@ -24,6 +24,7 @@ config.physics = {
   ionization = true,
   heating = false,
   engine = false,
+  mix = false,
 }
 
 config.basis = {

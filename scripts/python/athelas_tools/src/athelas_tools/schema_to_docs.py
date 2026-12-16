@@ -117,7 +117,7 @@ def walk(node: dict, path: str, level: int, out: list[str]) -> None:
           key,
           "table",
           None,
-          val.get("mandatory", False),
+          val.get("required", False),
           val.get("doc", "Problem-specific. Not schema-validated."),
         )
       )
@@ -128,7 +128,7 @@ def walk(node: dict, path: str, level: int, out: list[str]) -> None:
           key,
           val.get("type"),
           val.get("default"),
-          val.get("mandatory", False),
+          val.get("required", False),
           val.get("doc", ""),
         )
       )

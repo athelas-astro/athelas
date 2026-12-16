@@ -232,6 +232,8 @@ ProblemIn::ProblemIn(
   sol::optional<bool> ion = physics["ionization"];
   params_->add("physics.ionization.enabled", *ion);
 
+  sol::optional<bool> mix = physics["mix"];
+  params_->add("physics.mix.enabled", *mix);
   sol::optional<bool> engine = physics["engine"];
   params_->add("physics.engine.enabled", *engine);
 
@@ -698,6 +700,42 @@ ProblemIn::ProblemIn(
     }
   } // gravity block
 
+  // -------------------------------
+  // ---------- mix block ----------
+  // -------------------------------
+  // Active Rayleigh-Taylor mixing (mixing/mix_model.hpp).
+  sol::table mix_block = config_["mix"];
+  for (const char *key : {"A", "B", "C", "D"}) {
+    const auto value = mix_block.get<double>(key);
+    athelas_requires(std::isfinite(value) && value >= 0.0,
+                     std::string("[mix] block: ") + key +
+                         " must be finite and >= 0.");
+    params_->add(std::string("mix.") + key, value);
+  }
+  const std::string model = mix_block.get_or<std::string>("model", "duffell");
+  athelas_requires(model == "duffell", "[mix] block: model must be 'duffell'.");
+  // The CFL number of the mixing package (MixPackage::min_timestep), used
+  // in place of problem.cfl. The diffusive limit is stable for cfl <= 1.
+  const double mix_cfl = mix_block.get<double>("cfl");
+  athelas_requires(std::isfinite(mix_cfl) && mix_cfl > 0.0 && mix_cfl <= 1.0,
+                   "[mix] block: cfl must be in (0, 1].");
+  params_->add("mix.cfl", mix_cfl);
+  const double penalty = mix_block.get_or("penalty", 1.0);
+  athelas_requires(std::isfinite(penalty) && penalty > 0.0,
+                   "[mix] block: penalty must be finite and > 0.");
+  params_->add("mix.model", model);
+  params_->add("mix.penalty", penalty);
+  const double length_scale = mix_block.get_or("length_scale", 0.0);
+  athelas_requires(std::isfinite(length_scale) && length_scale >= 0.0,
+                   "[mix] block: length_scale must be finite and >= 0.");
+  params_->add("mix.length_scale", length_scale);
+  if (*mix && params_->get<std::string>("mesh.geometry") != "spherical") {
+    athelas_requires(length_scale > 0.0,
+                     "[mix] block: planar geometry requires length_scale "
+                     "> 0 (the diffusivity eta = C kappa c_s l has no "
+                     "radius to use).");
+  }
+
   // ----------------------------------
   // ---------- boxcar block ----------
   // ----------------------------------
@@ -708,6 +746,12 @@ ProblemIn::ProblemIn(
   // its defaults; delta_m has no default because it is required when enabled.
   sol::table boxcar = config_["boxcar"];
   const bool boxcar_enabled = boxcar["enabled"];
+  if (boxcar_enabled && *mix) {
+    std::println(std::cerr,
+                 "# Warning: [boxcar] smoothing and physics.mix are both on. "
+                 "The initial composition is smoothed and then mixed again "
+                 "during the run.");
+  }
   const int boxcar_passes = boxcar["passes"];
   const bool boxcar_renormalize = boxcar["renormalize_totals"];
   const std::string boxcar_method =

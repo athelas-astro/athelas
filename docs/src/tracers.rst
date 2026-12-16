@@ -2,14 +2,11 @@ Tracers
 =======
 
 A tracer is a passive specific scalar :math:`X` (a quantity per unit mass)
-that the fluid carries. ``Athelas`` is Lagrangian, so each cell keeps its mass
-and every nodal value of a tracer stays constant: no package changes a
-tracer. Use a tracer to mark material, for example the ejecta in an
-ejecta--CSM interaction.
-
-.. note::
-
-   The discussion here will change when mixing is added -- tracers can be mixed.
+that the fluid carries. ``Athelas`` is Lagrangian, so each cell keeps its mass.
+Without mixing every nodal value of a tracer stays constant. With mixing
+(``physics.mix``, :doc:`mixing`) a tracer diffuses between cells, and its
+total mass stays constant. Use a tracer to mark material, for example the
+ejecta in an ejecta--CSM interaction.
 
 Configuration
 -------------
@@ -39,6 +36,9 @@ Unrecognized tracer names throw an error.
    * - ``ejecta_csm``
      - ``ejecta``
      - 1 in the ejecta, 0 in the CSM
+   * - ``mix_diffusion``
+     - ``gaussian``
+     - a Gaussian profile (``profile = "gaussian"``)
 
 To add a tracer to a problem:
 
@@ -61,23 +61,27 @@ Tracers are columns of the ``evolved`` field, after the mass fractions:
    specific_volume, velocity, specific_total_fluid_energy,
    [specific_radiation_energy, specific_radiation_flux],
    [mass_fraction_0, ...],
-   [tracer_<name>, ...]
+   [tracer.<name>, ...],
+   [package scalars, <package>.<name>, for example mix.kappa]
 
 The evolved layout (``EvolvedLayout``) holds the blocks of the field and the
-tracer names; code finds a tracer there by its name. In output and restart
-files the variable of tracer ``ejecta`` is ``tracer_ejecta``. The prefix keeps
-a tracer name apart from the variables of the other fields.
+tracer names; code finds a tracer there by its name.
+
+A package scalar is a specific scalar that a package owns: the package adds
+it to the layout when it is on, and evolves it with its own sources. Mixing
+owns ``mix.kappa``. Find a package scalar with
+``EvolvedLayout::package_scalar_index``.
 
 Limiters
 --------
 
 The slope limiter does not change tracers. If the bound-enforcing limiter is
-on, a Zhang--Shu limiter keeps each tracer :math:`\ge 0` at the nodes and the
-cell faces. It keeps the mass-weighted cell average of each tracer. See
-:doc:`bound_enforcing_limiters`.
+on, a Zhang--Shu limiter keeps each tracer and each package scalar
+:math:`\ge 0` at the nodes and the cell faces.
 
 History
 -------
 
 The history file has one column per tracer, ``Total Tracer <name> Mass [g]``.
-This is :math:`\int X\,dm`. With no tracer sources it is constant.
+This is :math:`\int X\,dm`. It is constant: mixing moves tracer mass between
+cells and conserves the total.

@@ -25,9 +25,11 @@ using Catch::Matchers::ContainsSubstring;
 namespace {
 
 auto layout_params(const bool radiation, const int ncomps,
-                   const std::vector<std::string> &tracers) -> Params {
+                   const std::vector<std::string> &tracers,
+                   const bool mix = false) -> Params {
   Params params;
   params.add("physics.radiation.enabled", radiation);
+  params.add("physics.mix.enabled", mix);
   params.add("physics.composition.enabled", ncomps > 0);
   params.add("composition.ncomps", ncomps);
   params.add("problem.params.tracers.n", static_cast<int>(tracers.size()));
@@ -71,7 +73,8 @@ config.bc = { fluid = { bc_i = "outflow", bc_o = "outflow" } }
   }
   out << R"(
 config.physics = { radiation = false, gravity = false, composition = true,
-                   ionization = false, heating = false, engine = false }
+                   ionization = false, heating = false, engine = false,
+                   mix = false }
 config.composition = { ncomps = 2 }
 config.time = { t_end = 0.1, nlim = -1, integrator = "EX_SSPRK33" }
 config.basis = { nnodes = 2 }
@@ -130,8 +133,23 @@ TEST_CASE("EvolvedLayout places the blocks in storage order", "[tracers]") {
             std::vector<std::string>{
                 "specific_volume", "velocity", "specific_total_fluid_energy",
                 "specific_radiation_energy", "specific_radiation_flux",
-                "mass_fraction_0", "mass_fraction_1", "tracer_ejecta",
-                "tracer_x"});
+                "mass_fraction_0", "mass_fraction_1", "tracer.ejecta",
+                "tracer.x"});
+    REQUIRE(layout.package_scalars().empty());
+  }
+
+  SECTION("Mixing adds its package scalar after the tracers") {
+    const EvolvedLayout layout(layout_params(false, 2, {"ejecta"}, true));
+    REQUIRE(layout.size() == 7);
+    REQUIRE(same(layout.tracers(), {5, 5}));
+    REQUIRE(same(layout.package_scalars(), {6, 6}));
+    REQUIRE(same(layout.passive(), {3, 6}));
+    REQUIRE(layout.package_scalar_names() ==
+            std::vector<std::string>{"mix.kappa"});
+    REQUIRE(layout.package_scalar_index(athelas::package_scalar::mix_kappa) ==
+            6);
+    REQUIRE_THROWS(layout.package_scalar_index("none"));
+    REQUIRE(layout.variable_names().back() == "mix.kappa");
   }
 }
 
@@ -176,7 +194,7 @@ TEST_CASE("MeshState mass fraction and tracer views do not overlap",
   REQUIRE(mass_fractions.extent(2) == 2);
   REQUIRE(tracers.extent(2) == 1);
   REQUIRE(layout.tracer_index("ejecta") == 5);
-  REQUIRE(mesh_state.var_index("evolved", "tracer_ejecta") == 5);
+  REQUIRE(mesh_state.var_index("evolved", "tracer.ejecta") == 5);
   REQUIRE_THROWS(mesh_state.tracers("derived"));
 
   auto mf_host =

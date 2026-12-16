@@ -14,6 +14,8 @@
  *     traces.
  *   - Operator entries: the entries of the bilinear form a_h(u, phi) for a
  *     Jacobian, and the residual terms -a_h(u, phi).
+ *   - Spectrum bound: the Gershgorin row sum of the mass-scaled operator,
+ *     for the stability limit of an explicit update.
  *
  * Notation:
  *   - metric, sqrt_gm: sqrt(g), the geometric area factor (r^2 in spherical
@@ -363,6 +365,23 @@ fill_inverse_jacobian(const int cell, const int nq, const int idx_tau,
   }
 }
 
+/**
+ * @brief The width of one side of a face in the face coefficients
+ *        (face_coefficients): the local width dr/deta at that side's face
+ *        trace for nq > 1, the cell width dr for nq = 1.
+ *
+ * For nq > 1 the trace term of a side scales with its inverse Jacobian at the
+ * face (fill_inverse_jacobian), so the penalty must use the same local width
+ * to keep the operator coercive where the cell map is not affine. For nq = 1
+ * the operator is the penalty alone, which is positive semidefinite for any
+ * positive penalty, and the cell widths give the exact two-point flux.
+ */
+KOKKOS_FORCEINLINE_FUNCTION
+auto face_width(const double inv_jacobian_trace, const double dr, const int nq)
+    -> double {
+  return nq > 1 ? 1.0 / inv_jacobian_trace : dr;
+}
+
 // ---------------------------------------------------------------------------
 // SIPG operator entries
 // ---------------------------------------------------------------------------
@@ -427,6 +446,102 @@ KOKKOS_FORCEINLINE_FUNCTION auto sipg_face_bilinear_entry(
   const double penalty =
       metric * eta * row_jump * phi_row * column_jump * phi_column;
   return consistency + symmetry + penalty;
+}
+
+/**
+ * @brief Gershgorin row sum of the operator M^-1/2 A M^-1/2 at node `row` of
+ *        cell `cell`: sum_j |A_(cell,row),j| / sqrt(M_(cell,row) M_j).
+ *
+ * A is the SIPG matrix of a_h (sipg_volume_bilinear_entry and
+ * sipg_face_bilinear_entry) and M the mass matrix,
+ * M^-1 A and M^-1/2 A M^-1/2 have the same eigenvalues,
+ * so by the Gershgorin circle theorem the largest row sum
+ * over all rows bounds the largest eigenvalue of M^-1 A. The bound holds for
+ * any mesh, coefficient, face average, penalty and cell map, because it is
+ * built from the entries of the operator itself.
+ *
+ * The columns are the nodes of the cell and of its two neighbors. The entries
+ * within the cell add the volume entry and the face entries of both faces
+ * before the absolute value. A face with has_left = false or has_right =
+ * false (a physical face) has no entries.
+ *
+ * Face f is between cells f - 1 and f: wk_left(f) and wk_right(f) are the
+ * weights of the left and right sides in the average flux, and penalty(f)
+ * the penalty coefficient. phi(cell, point, j) and dphi(cell, point, j) hold
+ * the basis at the face traces (points 0 and nq + 1) and the nodes; sqrt_gm
+ * and inv_jacobian have the same points.
+ */
+template <typename InvJacobianView, typename WeightsView, typename MetricView,
+          typename KNodeView, typename PhiView, typename DPhiView,
+          typename FaceView, typename DmDetaView>
+KOKKOS_INLINE_FUNCTION auto gershgorin_row_sum(
+    const int cell, const int row, const int nq,
+    const InvJacobianView &inv_jacobian, const WeightsView &weights,
+    const MetricView &sqrt_gm, const KNodeView &k_node, const PhiView &phi,
+    const DPhiView &dphi, const FaceView &wk_left, const FaceView &wk_right,
+    const FaceView &penalty, const DmDetaView &dm_deta, const bool has_left,
+    const bool has_right) -> double {
+  const int right = nq + 1;
+
+  const auto mass = [&](const int i, const int q) -> double {
+    return weights(q) * dm_deta(i, q);
+  };
+
+  const double inv_sqrt_row = 1.0 / Kokkos::sqrt(mass(cell, row));
+  double sum = 0.0;
+
+  // The columns in the cell: volume and both faces.
+  for (int j = 0; j < nq; ++j) {
+    double entry = sipg_volume_bilinear_entry(cell, row, j, nq, inv_jacobian,
+                                              weights, sqrt_gm, k_node, dphi);
+    if (has_right) {
+      const int f = cell + 1;
+      entry += sipg_face_bilinear_entry<Interface::Right, Interface::Right>(
+          phi(cell, right, row), dphi(cell, right, row),
+          inv_jacobian(cell, right), wk_left(f), phi(cell, right, j),
+          dphi(cell, right, j), inv_jacobian(cell, right), wk_left(f),
+          penalty(f), sqrt_gm(cell, right));
+    }
+    if (has_left) {
+      const int f = cell;
+      entry += sipg_face_bilinear_entry<Interface::Left, Interface::Left>(
+          phi(cell, 0, row), dphi(cell, 0, row), inv_jacobian(cell, 0),
+          wk_right(f), phi(cell, 0, j), dphi(cell, 0, j), inv_jacobian(cell, 0),
+          wk_right(f), penalty(f), sqrt_gm(cell, 0));
+    }
+    sum += Kokkos::abs(entry) * inv_sqrt_row / Kokkos::sqrt(mass(cell, j));
+  }
+
+  // The columns in the right neighbor, through the right face.
+  if (has_right) {
+    const int f = cell + 1;
+    const int nbr = cell + 1;
+    for (int j = 0; j < nq; ++j) {
+      const double entry =
+          sipg_face_bilinear_entry<Interface::Right, Interface::Left>(
+              phi(cell, right, row), dphi(cell, right, row),
+              inv_jacobian(cell, right), wk_left(f), phi(nbr, 0, j),
+              dphi(nbr, 0, j), inv_jacobian(nbr, 0), wk_right(f), penalty(f),
+              sqrt_gm(cell, right));
+      sum += Kokkos::abs(entry) * inv_sqrt_row / Kokkos::sqrt(mass(nbr, j));
+    }
+  }
+
+  // The columns in the left neighbor, through the left face.
+  if (has_left) {
+    const int f = cell;
+    const int nbr = cell - 1;
+    for (int j = 0; j < nq; ++j) {
+      const double entry =
+          sipg_face_bilinear_entry<Interface::Left, Interface::Right>(
+              phi(cell, 0, row), dphi(cell, 0, row), inv_jacobian(cell, 0),
+              wk_right(f), phi(nbr, right, j), dphi(nbr, right, j),
+              inv_jacobian(nbr, right), wk_left(f), penalty(f),
+              sqrt_gm(cell, 0));
+      sum += Kokkos::abs(entry) * inv_sqrt_row / Kokkos::sqrt(mass(nbr, j));
+    }
+  }
+  return sum;
 }
 
 /**

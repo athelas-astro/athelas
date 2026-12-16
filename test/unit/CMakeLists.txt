@@ -51,6 +51,7 @@ add_executable( unit_tests
   test_characteristic_decomposition.cpp
   test_composition.cpp
   test_mixing.cpp
+  test_mix_model.cpp
   test_paczynski.cpp
   test_root_finders.cpp
   test_block_thomas.cpp

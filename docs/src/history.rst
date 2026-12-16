@@ -68,7 +68,13 @@ quantities, including:
   material at the domain edges.
 
 Additional columns are registered when their physics packages are enabled.
-Nickel heating runs add total isotope masses. Radiation runs add:
+Nickel heating runs add total isotope masses. Each tracer adds
+``Total Tracer <name> Mass [g]`` (see :doc:`tracers`). Mixing runs
+(:doc:`mixing`) add ``Max Mixing Growth Rate [1 / s]``, the largest
+instability growth rate :math:`\Gamma`, and
+``Total Turbulent Kinetic Energy [erg]``, the integral of
+:math:`\kappa c_s^2 / 2\, dm`. The model does not include the turbulent
+energy in the total energy. Radiation runs add:
 
 * ``Total Radiation Energy [erg]`` and ``Total Radiation Momentum [g cm / s]``
 * ``Radiation Boundary Energy Rate [erg / s]`` -- the radiation energy that
