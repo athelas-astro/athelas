@@ -38,6 +38,7 @@ config.physics = {
   ionization = true,
   heating = true,
   engine = true,
+  mix = false,
 }
 
 -- Simulation time and integration scheme.

@@ -305,6 +305,43 @@ auto closure_chi_prime(const double E, const double F) -> double {
 }
 
 /**
+ * @struct TrappedRadiation
+ * @brief The radiation pressure and its trapping weight at one point.
+ */
+struct TrappedRadiation {
+  double pressure; // P_rad from the M1 closure
+  double weight; // w = 1 - min(1, |F| / (c E)): 1 trapped, 0 free streaming
+};
+
+/**
+ * @brief Radiation that moves with the gas, from the radiation energy density
+ *        E and flux F at a point.
+ *
+ * Where the radiation is trapped (optically thick, |F| << c E) it moves with
+ * the gas: its pressure gradient accelerates the gas like a gas pressure, and
+ * turbulent eddies carry its energy. The weight w = 1 - min(1, |F| / (c E))
+ * turns this off where the radiation streams freely.
+ */
+KOKKOS_INLINE_FUNCTION
+auto trapped_radiation(const double E, const double F) -> TrappedRadiation {
+  assert(E > 0.0 && "trapped_radiation: E must be positive.");
+  const double f = closure_flux_factor(E, F);
+  return {.pressure = compute_closure(E, F),
+          .weight = 1.0 - (f < 1.0 ? f : 1.0)};
+}
+
+/**
+ * @brief Sound speed of gas and trapped radiation:
+ *        c_eff^2 = c_s^2 + w (4/3) P_rad / rho.
+ */
+KOKKOS_INLINE_FUNCTION
+auto effective_sound_speed(const double cs, const double rho,
+                           const TrappedRadiation &trapped) -> double {
+  return Kokkos::sqrt((cs * cs) +
+                      (trapped.weight * (4.0 / 3.0) * trapped.pressure / rho));
+}
+
+/**
  * @brief Dissipation speed a_eq of the asymptotic advective energy branch,
  *        and its derivatives.
  *

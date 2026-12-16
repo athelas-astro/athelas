@@ -27,6 +27,7 @@
 #include "polynomial_basis.hpp"
 #include "radiation/rad_utilities.hpp"
 #include "utils/constants.hpp"
+#include <algorithm>
 
 namespace athelas::analysis {
 
@@ -450,6 +451,60 @@ inline auto total_mass(const MeshState &mesh_state, const Mesh &mesh)
 
 // TODO(astrobarker): surely there is a non-invasive way to combine
 // these total_mass_x. Would need to pass in either index or string for indexer
+/**
+ * @brief Largest instability growth rate Gamma of the mixing model at the
+ *        nodes, from the "mix" diagnostics of the last stage.
+ */
+inline auto max_mixing_growth_rate(const MeshState &mesh_state,
+                                   const Mesh &mesh) -> double {
+  const int nnodes = mesh.n_nodes();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+  auto mix = mesh_state(0).get_field("mix");
+  constexpr int idx_gamma = 1;
+  double gamma_max = 0.0;
+  athelas::par_reduce(
+      DEFAULT_LOOP_PATTERN, "History :: MaxMixingGrowthRate", DevExecSpace(),
+      ib.s, ib.e, 0, nnodes - 1,
+      KOKKOS_LAMBDA(const int i, const int q, double &lmax) {
+        lmax = std::max(lmax, mix(i, q, idx_gamma));
+      },
+      Kokkos::Max<double>(gamma_max));
+  return gamma_max;
+}
+
+/**
+ * @brief Turbulent kinetic energy of the mixing model: the integral of
+ *        kappa c_s^2 / 2 dm, with kappa = <du^2> / c_s^2 and c_s the
+ *        effective sound speed of the model. From the "mix" diagnostics of
+ *        the last stage. The model does not include this energy in the total
+ *        energy.
+ */
+inline auto total_turbulent_kinetic_energy(const MeshState &mesh_state,
+                                           const Mesh &mesh) -> double {
+  const int nnodes = mesh.n_nodes();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+  auto weights = mesh.weights();
+  auto dm_deta = mesh.dm_deta();
+  auto mix = mesh_state(0).get_field("mix");
+  constexpr int idx_energy = 2;
+  double output = 0.0;
+  athelas::par_reduce(
+      DEFAULT_FLAT_LOOP_PATTERN, "History :: TurbulentKineticEnergy",
+      DevExecSpace(), ib.s, ib.e,
+      KOKKOS_LAMBDA(const int i, double &lsum) {
+        double local_sum = 0.0;
+        for (int q = 0; q < nnodes; ++q) {
+          local_sum += weights(q) * dm_deta(i, q) * mix(i, q, idx_energy);
+        }
+        lsum += local_sum;
+      },
+      Kokkos::Sum<double>(output));
+  if (mesh.do_geometry()) {
+    output *= constants::FOURPI;
+  }
+  return output;
+}
+
 /**
  * @brief Total mass of one evolved specific scalar: integral of f dm.
  *

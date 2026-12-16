@@ -22,6 +22,7 @@
 #include "pgen/gas_collapse.hpp"
 #include "pgen/hydrostatic_balance.hpp"
 #include "pgen/marshak.hpp"
+#include "pgen/mix_diffusion.hpp"
 #include "pgen/moving_contact.hpp"
 #include "pgen/ni_decay.hpp"
 #include "pgen/noh.hpp"
@@ -82,6 +83,8 @@ void initialize_fields(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
           {"marshak", {&pgen::marshak::init}},
           {"one_zone_ionization", {&pgen::one_zone_ionization::init}},
           {"ni_decay", {&pgen::ni_decay::init}},
+          {"mix_diffusion",
+           {&pgen::mix_diffusion::init, pgen::mix_diffusion::tracers}},
       };
 
   const auto problem_name = pin->param()->get<std::string>("problem.name");

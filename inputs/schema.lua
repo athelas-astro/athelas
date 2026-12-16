@@ -123,6 +123,11 @@ schema.physics = {
     default = false,
     doc = "Enable energy injection engine.",
   },
+  mix = {
+    type = "bool",
+    required = true,
+    doc = "Enable the Duffell (2016) Rayleigh-Taylor mixing model. See the [mix] block.",
+  },
 }
 
 -- -------------------------
@@ -691,6 +696,58 @@ schema.gravity = {
 -- -------------------------
 -- composition
 -- -------------------------
+-- -------------------------
+-- mix
+-- -------------------------
+schema.mix = {
+  model = {
+    type = "string",
+    default = "duffell",
+    options = { "duffell" },
+    doc = "Mixing model. 'duffell': the Duffell (2016) kappa model, with diffusivity eta = C kappa c_s r.",
+  },
+  A = {
+    type = "double",
+    default = 1.0e-3,
+    doc = "Growth seed constant A. Must be >= 0. The default is the 3D calibration (A = 1e-3, B = 2.5, C = 0.2, D = 2).",
+  },
+  B = {
+    type = "double",
+    default = 2.5,
+    doc = "Growth rate constant B. Must be >= 0.",
+  },
+  C = {
+    type = "double",
+    default = 0.2,
+    doc = "Diffusivity constant C in eta = C kappa c_s r. Must be >= 0.",
+  },
+  D = {
+    type = "double",
+    default = 2.0,
+    doc = "Decay constant D. Must be >= 0.",
+  },
+  cfl = {
+    type = "double",
+    default = 1.0,
+    doc = "CFL number of the mixing package, in (0, 1]. It replaces problem.cfl for mixing. The diffusive step is cfl times the stability limit 2 / lambda, with 2 a lower bound on the real stability interval of the integrators and lambda the Gershgorin bound on the largest eigenvalue of the mixing operator; the kappa source step is cfl / (B Gamma + D c_s / l).",
+  },
+  mix_mass = {
+    type = "bool",
+    default = true,
+    doc = "Mix the specific volume (mass mixing). The other mixed quantities are the velocity, the specific total fluid energy, the specific radiation energy (with radiation), the mass fractions, the tracers, and kappa.",
+  },
+  length_scale = {
+    type = "double",
+    default = 0.0,
+    doc = "Length l [cm] in eta = C kappa c_s l and in the decay D kappa c_s / l. Required (> 0) in planar geometry. In spherical geometry 0 (the default) uses the radius; a value > 0 replaces the radius (for verification problems).",
+  },
+  penalty = {
+    type = "double",
+    default = 1.0,
+    doc = "Penalty constant C_pen of the SIPG mixing operator. Must be > 0. The value 1 gives the exact two-point stencil at nnodes = 1.",
+  },
+}
+
 schema.composition = {
   ncomps = {
     type = "int",

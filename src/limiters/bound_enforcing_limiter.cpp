@@ -147,8 +147,8 @@ void limit_mass_fractions(AthelasArray3D<double> mass_fractions,
 }
 
 /**
- * @brief Zhang-Shu lower-bound limiter for specific scalars (the tracers):
- *        each scalar >= 0.
+ * @brief Zhang-Shu lower-bound limiter for specific scalars (the tracers and
+ *        the package scalars): each scalar >= 0.
  *
  * The scalars are independent, so each one has its own theta. The limiter
  * keeps each scalar's mass-weighted cell average.
@@ -382,17 +382,23 @@ void apply_bound_enforcing_limiter(AthelasArray3D<double> U,
         AthelasArray2D<double>(), AthelasArray2D<double>(),
         AthelasArray2D<double>());
   }
-  // TODO(astrobarker): When mass fractions are evolved we will want to
-  // call their BEL here.
-  // if (stage_data.enabled("composition")) {
-  //   limit_mass_fractions(stage_data.mass_fractions("evolved"), ctx,
-  //                        stage_data.comps()->ncomps());
-  // }
-  const auto tracers = stage_data.evolved_layout().tracers();
-  if (!tracers.empty()) {
-    limit_nonnegative_scalars(
-        Kokkos::subview(U, Kokkos::ALL, Kokkos::ALL,
-                        Kokkos::make_pair(tracers.s, tracers.e + 1)),
+  const auto &layout = stage_data.evolved_layout();
+  for (const auto &block : {layout.tracers(), layout.package_scalars()}) {
+    if (!block.empty()) {
+      limit_nonnegative_scalars(
+          Kokkos::subview(U, Kokkos::ALL, Kokkos::ALL,
+                          Kokkos::make_pair(block.s, block.e + 1)),
+          ctx);
+    }
+  }
+  // Mixing changes the mass fractions every stage. Nickel decay keeps them in
+  // bounds by construction, so only mixing needs the per-stage limiter.
+  const auto mass_fractions = layout.composition();
+  if (!mass_fractions.empty() && stage_data.enabled("mix")) {
+    limit_mass_fractions(
+        Kokkos::subview(
+            U, Kokkos::ALL, Kokkos::ALL,
+            Kokkos::make_pair(mass_fractions.s, mass_fractions.e + 1)),
         ctx);
   }
 }

@@ -45,6 +45,7 @@ config.physics = {
   ionization = false,
   heating = false,
   engine = false,
+  mix = false,
 }
 
 config.basis = {

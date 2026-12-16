@@ -77,7 +77,7 @@ The final sum uses the stored rates. The limiters then act on
 :math:`\mathbf{U}^{n+1}`.
 
 Tableaux
--------
+----------
 
 .. list-table::
    :header-rows: 1

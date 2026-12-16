@@ -97,9 +97,10 @@ MeshState::MeshState(const ProblemIn *const pin, const int nstages)
       pin->param()->get<bool>("physics.gravity.enabled");
   const bool thermal_engine_enabled =
       pin->param()->get<bool>("physics.engine.thermal.enabled");
-  // NOTE: This will need to be extended when mixing is added.
+  // Nickel decay and mixing change the mass fractions.
   const bool composition_evolved =
-      pin->param()->get<bool>("physics.heating.nickel.enabled");
+      pin->param()->get<bool>("physics.heating.nickel.enabled") ||
+      (composition_enabled && pin->param()->get<bool>("physics.mix.enabled"));
   const bool nickel_evolved =
       pin->param()->get<bool>("physics.heating.nickel.enabled");
   const bool rad_enabled = pin->param()->get<bool>("physics.radiation.enabled");
@@ -114,6 +115,7 @@ MeshState::MeshState(const ProblemIn *const pin, const int nstages)
   params_->add("nickel_evolved", nickel_evolved);
   params_->add("radiation.enabled", rad_enabled);
   params_->add("engine.thermal.enabled", thermal_engine_enabled);
+  params_->add("mix.enabled", pin->param()->get<bool>("physics.mix.enabled"));
 
   // microphysics
   eos_ = std::make_unique<eos::EOS>(eos::initialize_eos(pin));

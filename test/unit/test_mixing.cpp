@@ -95,7 +95,7 @@ auto simplex_residual(const std::vector<double> &x, const int n,
 
 } // namespace
 
-TEST_CASE("Boxcar identity cases leave the composition unchanged", "[mixing]") {
+TEST_CASE("Boxcar identity cases leave the composition unchanged", "[boxcar]") {
   SECTION("uniform composition") {
     constexpr int n = 32;
     constexpr int ncomps = 3;
@@ -145,7 +145,7 @@ TEST_CASE("Boxcar identity cases leave the composition unchanged", "[mixing]") {
   }
 }
 
-TEST_CASE("Boxcar averages by mass", "[mixing]") {
+TEST_CASE("Boxcar averages by mass", "[boxcar]") {
   SECTION("window wider than the domain gives the global mean") {
     constexpr int n = 16;
     constexpr int split = 4;
@@ -176,7 +176,7 @@ TEST_CASE("Boxcar averages by mass", "[mixing]") {
   }
 }
 
-TEST_CASE("Boxcar smooths a step into a centered monotone ramp", "[mixing]") {
+TEST_CASE("Boxcar smooths a step into a centered monotone ramp", "[boxcar]") {
   constexpr int n = 64;
   constexpr int split = 32;
   constexpr double delta_m = 8.0;
@@ -212,7 +212,7 @@ TEST_CASE("Boxcar smooths a step into a centered monotone ramp", "[mixing]") {
 }
 
 TEST_CASE("Repeated boxcar passes smooth further and stay conservative",
-          "[mixing]") {
+          "[boxcar]") {
   constexpr int n = 64;
   constexpr double delta_m = 6.0;
   const auto mass = uniform_grid(n, 1.0);
@@ -242,7 +242,7 @@ TEST_CASE("Repeated boxcar passes smooth further and stay conservative",
   REQUIRE(simplex_residual(four, n, 2) < 1.0e-14);
 }
 
-TEST_CASE("Simplex renormalization repairs a per-species rescale", "[mixing]") {
+TEST_CASE("Simplex renormalization repairs a per-species rescale", "[boxcar]") {
   constexpr int n = 4;
   std::vector<double> x{0.5, 0.5, 0.4, 0.6, 0.9, 0.1, 0.2, 0.8};
   // Rescale species 0 only, as restore-totals does, breaking the constraint.
@@ -257,7 +257,7 @@ TEST_CASE("Simplex renormalization repairs a per-species rescale", "[mixing]") {
 }
 
 TEST_CASE("Boxcar sweep identity cases leave the composition unchanged",
-          "[mixing]") {
+          "[boxcar]") {
   SECTION("uniform composition") {
     constexpr int n = 32;
     constexpr int ncomps = 3;
@@ -294,7 +294,7 @@ TEST_CASE("Boxcar sweep identity cases leave the composition unchanged",
 }
 
 TEST_CASE("Boxcar sweep conserves and stays bounded on an irregular grid",
-          "[mixing]") {
+          "[boxcar]") {
   constexpr int n = 200;
   const auto mass = irregular_grid(n);
 

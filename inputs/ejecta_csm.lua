@@ -31,10 +31,18 @@ config.physics = {
   ionization = false,
   heating = false,
   engine = false,
+  mix = false,
 }
 
 config.basis = {
   nnodes = 3,
+}
+
+config.mix = {
+  A = 1.18e-5,
+  B = 1.2,
+  C = 0.102,
+  D = 0.0,
 }
 
 config.bc = {

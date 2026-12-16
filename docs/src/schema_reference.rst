@@ -19,7 +19,7 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``nnodes``
      - double
      - —
-     - No
+     - Yes
      - Number of DG nodes per cell.
 
 
@@ -41,12 +41,12 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``bc_i``
      - string
      - —
-     - No
+     - Yes
      - Inner fluid boundary condition. Options: 'reflecting', 'outflow', 'surface', 'periodic'.
    * - ``bc_o``
      - string
      - —
-     - No
+     - Yes
      - Outer fluid boundary condition. Options: 'reflecting', 'outflow', 'surface', 'periodic'.
    * - ``surface_pressure_i``
      - number
@@ -80,22 +80,22 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``bc_i``
      - string
      - —
-     - No
+     - When ``physics.radiation`` is true
      - Inner radiation boundary condition. Options: 'reflecting', 'interior', 'free_streaming', 'marshak', 'periodic'. 'interior' uses the interior-state physical flux, analogous to fluid outflow but not a no-incoming-characteristics condition.
    * - ``bc_o``
      - string
      - —
-     - No
+     - When ``physics.radiation`` is true
      - Outer radiation boundary condition. Options: 'reflecting', 'interior', 'free_streaming', 'marshak', 'periodic'. 'interior' uses the interior-state physical flux, analogous to fluid outflow but not a no-incoming-characteristics condition.
    * - ``marshak_incoming_energy_i``
      - number
      - —
-     - No
+     - When ``bc.radiation.bc_i`` = ``marshak``
      - Energy density a T^4 of the isotropic bath outside an inner Marshak boundary. The bath sends the incoming partial flux c E / 4 into the domain. The boundary flux sets the incoming M1 characteristic from this condition and keeps the outgoing characteristic of the interior.
    * - ``marshak_incoming_energy_o``
      - number
      - —
-     - No
+     - When ``bc.radiation.bc_o`` = ``marshak``
      - Energy density a T^4 of the isotropic bath outside an outer Marshak boundary. See marshak_incoming_energy_i.
 
 
@@ -114,7 +114,7 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``delta_m``
      - double
      - —
-     - No
+     - When ``boxcar.enabled`` is true
      - Full width of the boxcar window. Must be > 0.
    * - ``enabled``
      - bool
@@ -153,7 +153,7 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``ncomps``
      - int
      - —
-     - No
+     - When ``physics.composition`` is true
      - Number of composition species.
 
 
@@ -264,22 +264,22 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``enabled``
      - bool
      - —
-     - No
+     - When ``physics.engine`` is true
      - Enable thermal energy injection engine.
    * - ``energy``
      - double
      - —
-     - No
+     - When ``engine.thermal.enabled`` is true
      - Total injected energy in erg.
    * - ``mend``
      - double
      - —
-     - No
+     - When ``engine.thermal.enabled`` is true
      - Mass coordinate of injection upper boundary in Msun. Must be > 0.
    * - ``mode``
      - string
      - —
-     - No
+     - When ``engine.thermal.enabled`` is true
      - Injection mode. Options: 'direct', 'asymptotic'.
    * - ``operator_split``
      - bool
@@ -299,7 +299,7 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``tend``
      - double
      - —
-     - No
+     - When ``engine.thermal.enabled`` is true
      - End time for energy injection. Must be > 0.
 
 
@@ -323,12 +323,12 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``k``
      - double
      - —
-     - No
+     - When ``eos.type`` = ``polytropic``
      - Polytropic constant K. Required for polytropic EOS.
    * - ``n``
      - double
      - —
-     - No
+     - When ``eos.type`` = ``polytropic``
      - Polytropic index n. Required for polytropic EOS.
    * - ``temperature_floor``
      - double
@@ -338,7 +338,7 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``type``
      - string
      - —
-     - No
+     - Yes
      - Equation of state type. Options:. 'ideal', 'paczynski', 'marshak', 'polytropic'.
 
 
@@ -357,7 +357,7 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``gval``
      - double
      - —
-     - No
+     - When ``gravity.model`` = ``constant``
      - Acceleration [cm s^-2] for the constant gravity model. Must be > 0.
    * - ``limiter_energy_correction``
      - bool
@@ -367,7 +367,7 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``model``
      - string
      - —
-     - No
+     - When ``physics.gravity`` is true
      - Gravity model. Options: 'constant', 'spherical'.
    * - ``operator_split``
      - bool
@@ -399,17 +399,17 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``enabled``
      - bool
      - —
-     - No
+     - When ``physics.heating`` is true
      - Enable Ni56 decay heating.
    * - ``model``
      - string
      - —
-     - No
+     - When ``physics.heating`` is true
      - Nickel heating model. Options: 'full_trapping' (all decay energy deposited locally) or 'gray_escape' (positrons deposited locally; gamma rays deposited locally with fraction 1 - P_esc from an absorption-only gray opacity).
    * - ``n_angles``
      - int
      - —
-     - No
+     - When ``heating.nickel.model`` = ``gray_escape``
      - Number of directions in the gray_escape escape probability: the midpoints of equal bins in theta on [0, pi]. Must be > 0.
    * - ``n_shells``
      - int
@@ -438,17 +438,17 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``fn_degeneracy``
      - string
      - —
-     - No
+     - When ``physics.ionization`` is true
      - Path to degeneracy factors atomic data file.
    * - ``fn_ionization``
      - string
      - —
-     - No
+     - When ``physics.ionization`` is true
      - Path to ionization atomic data file.
    * - ``saha_species``
      - table
      - —
-     - No
+     - When ``physics.ionization`` is true
      - List of {Z, A} species selectors for the detailed Saha solver. All other atomic species use the More finite-temperature Thomas-Fermi mean-charge model.
 
 
@@ -704,17 +704,17 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``geometry``
      - string
      - —
-     - No
+     - Yes
      - Domain geometry. Options: 'planar', 'spherical'.
    * - ``nx``
      - double
      - —
-     - No
+     - Yes
      - Number of grid cells. Must be > 0.
    * - ``type``
      - string
      - —
-     - No
+     - Yes
      - How the domain is subdivided. Options: 'uniform', 'logarithmic', 'tanh'. Orthogonal to variable: any type may be applied to any variable.
    * - ``variable``
      - string
@@ -724,12 +724,12 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``xl``
      - double
      - —
-     - No
+     - Yes
      - Left boundary of the domain.
    * - ``xr``
      - double
      - —
-     - No
+     - Yes
      - Right boundary of the domain. Must be > xl.
 
 
@@ -757,6 +757,65 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - Tanh grading strength toward the outer boundary. 0 disables.
 
 
+``config.mix``
+--------------
+
+.. list-table::
+   :widths: 10 8 12 20 50
+   :header-rows: 1
+
+   * - Key
+     - Type
+     - Default
+     - Required
+     - Description
+   * - ``A``
+     - double
+     - ``0.001``
+     - No
+     - Growth seed constant A. Must be >= 0. The default is the 3D calibration (A = 1e-3, B = 2.5, C = 0.2, D = 2).
+   * - ``B``
+     - double
+     - ``2.5``
+     - No
+     - Growth rate constant B. Must be >= 0.
+   * - ``C``
+     - double
+     - ``0.2``
+     - No
+     - Diffusivity constant C in eta = C kappa c_s r. Must be >= 0.
+   * - ``D``
+     - double
+     - ``2.0``
+     - No
+     - Decay constant D. Must be >= 0.
+   * - ``cfl``
+     - double
+     - ``1.0``
+     - No
+     - CFL number of the mixing package, in (0, 1]. It replaces problem.cfl for mixing. The diffusive step is cfl times the stability limit 2 / lambda, with 2 a lower bound on the real stability interval of the integrators and lambda the Gershgorin bound on the largest eigenvalue of the mixing operator; the kappa source step is cfl / (B Gamma + D c_s / l).
+   * - ``length_scale``
+     - double
+     - ``0.0``
+     - No
+     - Length l [cm] in eta = C kappa c_s l and in the decay D kappa c_s / l. Required (> 0) in planar geometry. In spherical geometry 0 (the default) uses the radius; a value > 0 replaces the radius (for verification problems).
+   * - ``mix_mass``
+     - bool
+     - ``true``
+     - No
+     - Mix the specific volume (mass mixing). The other mixed quantities are the velocity, the specific total fluid energy, the specific radiation energy (with radiation), the mass fractions, the tracers, and kappa.
+   * - ``model``
+     - string
+     - ``duffell``
+     - No
+     - Mixing model. 'duffell': the Duffell (2016) kappa model, with diffusivity eta = C kappa c_s r.
+   * - ``penalty``
+     - double
+     - ``1.0``
+     - No
+     - Penalty constant C_pen of the SIPG mixing operator. Must be > 0. The value 1 gives the exact two-point stencil at nnodes = 1.
+
+
 ``config.opacity``
 ------------------
 
@@ -777,12 +836,12 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``filename``
      - string
      - —
-     - No
+     - When ``opacity.type`` = ``tabular``
      - Path to tabular opacity HDF5 file.
    * - ``kP``
      - double
      - —
-     - No
+     - When ``opacity.type`` = ``constant``
      - Planck mean opacity (cm^2/g). Required for constant and powerlaw.
    * - ``kP_offset``
      - double
@@ -792,7 +851,7 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``kR``
      - double
      - —
-     - No
+     - When ``opacity.type`` = ``constant``
      - Rosseland mean opacity (cm^2/g). Required for constant and powerlaw.
    * - ``kR_offset``
      - double
@@ -802,17 +861,17 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``rho_exp``
      - double
      - —
-     - No
+     - When ``opacity.type`` = ``powerlaw``
      - Density exponent for powerlaw opacity.
    * - ``t_exp``
      - double
      - —
-     - No
+     - When ``opacity.type`` = ``powerlaw``
      - Temperature exponent for powerlaw opacity.
    * - ``type``
      - string
      - —
-     - No
+     - When ``physics.radiation`` is true
      - Opacity model. Options: 'tabular', 'constant', 'powerlaw'.
 
 
@@ -975,6 +1034,11 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - ``false``
      - No
      - Enable Saha ionization. Requires composition = true.
+   * - ``mix``
+     - bool
+     - —
+     - Yes
+     - Enable the Duffell (2016) Rayleigh-Taylor mixing model. See the [mix] block.
    * - ``radiation``
      - bool
      - ``false``
@@ -997,17 +1061,17 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``cfl``
      - double
      - —
-     - No
+     - Yes
      - Courant number for timestep control. Must be > 0. Each package scales it by the stability factor of its own discretization: 1 / (2p + 1) for the explicit DG hydro and explicit radiation packages (capped at 0.95). The gravity package uses it unscaled.
    * - ``name``
      - string
      - —
-     - No
+     - Yes
      - Unique identifier for this simulation problem.
    * - ``params``
      - —
      - —
-     - No
+     - Yes
      - Problem-specific parameters. Validated by the problem generator. A value is a boolean, a number, a string, or a list of strings.
 
 
@@ -1026,7 +1090,7 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``implicit``
      - bool
      - —
-     - No
+     - When ``physics.radiation`` is true
      - Time treatment of the radiation transport. true: implicit, in the implicit radiation solve (needs an IMEX integrator). false: explicit.
    * - ``llf_damping_coefficient``
      - double
@@ -1177,17 +1241,17 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``flux_limiter``
      - bool
      - —
-     - No
+     - When ``radiation.model`` = ``m1_sipg``
      - Thick-limit flux limiter: adds the opacity theta \|dE/dr\| / (3 rho E) to kappa_R in the radiation-matter source, so the diffusive flux does not exceed free streaming across an unresolved front. The usual value is true.
    * - ``penalty``
      - double
      - —
-     - No
+     - When ``radiation.model`` = ``m1_sipg``
      - Penalty constant C_pen in the SIPG interior penalty. Must be > 0. The value 1 gives the exact two-point diffusion stencil at nnodes = 1.
    * - ``thick_exponent``
      - int
      - —
-     - No
+     - When ``radiation.model`` = ``m1_sipg``
      - Exponent m in the SIPG thick weight theta = tau^m / (1 + tau^m). Must be >= 2. The usual value is 2.
 
 
@@ -1211,12 +1275,12 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``max_change_f``
      - double
      - —
-     - No
+     - When ``radiation.implicit`` is true
      - Maximum allowed absolute change in radiation reduced flux. Timestep control for implicit transport.
    * - ``max_fractional_change_e``
      - double
      - —
-     - No
+     - When ``radiation.implicit`` is true
      - Maximum allowed fractional change in cell-average radiation energy. Timestep control for implicit transport.
    * - ``max_fractional_change_e_mode``
      - double
@@ -1240,7 +1304,7 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``integrator``
      - string
      - —
-     - No
+     - Yes
      - Time integration method. Explicit: 'EX_SSPRK11', 'EX_SSPRK22', 'EX_SSPRK33', 'EX_SSPRK52', 'EX_SSPRK53', 'EX_SSPRK54'. IMEX: 'IMEX_SSPRK11', 'IMEX_SSPRK22_DIRK', 'IMEX_ARK32_ESDIRK', 'IMEX_PDARS_ESDIRK', 'IMEX_ARS222', 'IMEX_ARS443'. An implicit package (radiation.implicit = true) needs an IMEX method. See the time integration page of the documentation.
    * - ``max_step_retries``
      - int
@@ -1270,6 +1334,6 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
    * - ``t_end``
      - double
      - —
-     - No
+     - Yes
      - End time of the simulation.
 

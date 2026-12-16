@@ -269,8 +269,10 @@ void ImplicitRadiationMomentsPackage::compute_sipg_coefficients(
           return;
         }
 
-        const double h_l = dr(i - 1);
-        const double h_r = dr(i);
+        // Local widths at the face traces (sipg::face_width).
+        const double h_l =
+            sipg::face_width(sipg.inv_jacobian(i - 1, nq + 1), dr(i - 1), nq);
+        const double h_r = sipg::face_width(sipg.inv_jacobian(i, 0), dr(i), nq);
 
         // A single face value used by both sides.
         // Blend the two optical depths and then evaluate theta once,

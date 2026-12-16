@@ -18,6 +18,7 @@
 #include "math/quadrature.hpp"
 #include "math/sipg.hpp"
 #include "math/utils.hpp"
+#include "mixing/mix_model.hpp"
 #include "radiation/sipg_diffusion.hpp"
 #include "test_utils.hpp"
 
@@ -113,10 +114,13 @@ struct BasicSipgOperator {
   // Conductivity K(cell, x). The cell index selects the side of a face, so K
   // may jump across a face, as the per-side face values do in production.
   std::function<double(int, double)> coefficient;
+  // Penalty constant C_pen of the face coefficients.
+  double penalty;
 
   BasicSipgOperator(const int nx_in, const int n_nodes_in,
                     const TestMesh mesh_in,
-                    std::function<double(int, double)> coefficient_in = {})
+                    std::function<double(int, double)> coefficient_in = {},
+                    const double penalty_in = 1.0)
       : nx(nx_in), n_nodes(n_nodes_in), mesh(mesh_in),
         quadrature(gauss_legendre(n_nodes)), edges(nx + 1), widths(nx),
         phi_left(n_nodes), phi_right(n_nodes), dphi_left(n_nodes),
@@ -127,7 +131,7 @@ struct BasicSipgOperator {
         k_node("sipg_test_k_node", nx, n_nodes),
         dphi("sipg_test_dphi", nx, n_nodes + 2, n_nodes),
         matrix(Eigen::MatrixXd::Zero(nx * n_nodes, nx * n_nodes)),
-        coefficient(std::move(coefficient_in)) {
+        coefficient(std::move(coefficient_in)), penalty(penalty_in) {
     make_mesh();
     if (!coefficient) {
       coefficient = [this](int /*cell*/, double x) {
@@ -285,7 +289,7 @@ struct BasicSipgOperator {
       const double k_left = coefficient(face - 1, edges[face]);
       const double k_right = coefficient(face, edges[face]);
       const auto coefficients = athelas::sipg::face_coefficients<Average>(
-          k_left, widths[face - 1], k_right, widths[face], 1.0, n_nodes);
+          k_left, widths[face - 1], k_right, widths[face], penalty, n_nodes);
       wk_left[face] = coefficients.wk_left;
       wk_right[face] = coefficients.wk_right;
       eta[face] = coefficients.eta;
@@ -736,6 +740,342 @@ TEST_CASE("SIPG coefficient helpers have the required limits",
       const double order_scale = static_cast<double>(nnodes) * nnodes;
       REQUIRE(penalty_coefficient(conductance, 2.0, nnodes) ==
               Catch::Approx(2.0 * order_scale * conductance).epsilon(1.0e-14));
+    }
+  }
+}
+
+namespace {
+
+// The arrays of an assembled test operator in the layout of the production
+// SIPG functions (math/sipg.hpp). Faces are indexed 0..nx, face f between
+// cells f - 1 and f; dm_deta sets the lumped mass weights(q) dm_deta(c, q).
+struct SipgViews {
+  AthelasArray1D<double> weights;
+  AthelasArray2D<double> metric;
+  AthelasArray2D<double> inv_jacobian;
+  AthelasArray2D<double> k_node;
+  AthelasArray2D<double> dm_deta;
+  AthelasArray3D<double> phi;
+  AthelasArray3D<double> dphi;
+  AthelasArray1D<double> wk_left;
+  AthelasArray1D<double> wk_right;
+  AthelasArray1D<double> penalty;
+};
+
+// Copy the face values of a test operator into face views.
+auto face_view(const std::string &name, const std::vector<double> &values)
+    -> AthelasArray1D<double> {
+  AthelasArray1D<double> view(name, values.size());
+  auto host = Kokkos::create_mirror_view(view);
+  for (std::size_t f = 0; f < values.size(); ++f) {
+    host(f) = values[f];
+  }
+  Kokkos::deep_copy(view, host);
+  return view;
+}
+
+// The values of the basis at the face traces and the nodes: (cell, point, j).
+auto basis_values(const int nx, const std::vector<double> &nodes)
+    -> AthelasArray3D<double> {
+  const int nq = static_cast<int>(nodes.size());
+  AthelasArray3D<double> phi("test_phi", nx, nq + 2, nq);
+  auto host = Kokkos::create_mirror_view(phi);
+  for (int cell = 0; cell < nx; ++cell) {
+    for (int point = 0; point < nq + 2; ++point) {
+      const double eta = point == 0        ? -0.5
+                         : point == nq + 1 ? 0.5
+                                           : nodes[point - 1];
+      for (int j = 0; j < nq; ++j) {
+        host(cell, point, j) = lagrange_value(nodes, j, eta);
+      }
+    }
+  }
+  Kokkos::deep_copy(phi, host);
+  return phi;
+}
+
+template <typename Average>
+auto views_of(const BasicSipgOperator<Average> &op) -> SipgViews {
+  AthelasArray2D<double> dm_deta("test_dm_deta", op.nx, op.n_nodes);
+  auto host = Kokkos::create_mirror_view(dm_deta);
+  for (int cell = 0; cell < op.nx; ++cell) {
+    for (int q = 0; q < op.n_nodes; ++q) {
+      host(cell, q) = op.mass(cell, q) / op.quadrature.weights[q];
+    }
+  }
+  Kokkos::deep_copy(dm_deta, host);
+  return {.weights = op.weights,
+          .metric = op.metric,
+          .inv_jacobian = op.inv_jacobian,
+          .k_node = op.k_node,
+          .dm_deta = dm_deta,
+          .phi = basis_values(op.nx, op.quadrature.nodes),
+          .dphi = op.dphi,
+          .wk_left = face_view("test_wk_left", op.wk_left),
+          .wk_right = face_view("test_wk_right", op.wk_right),
+          .penalty = face_view("test_penalty", op.eta)};
+}
+
+// The SIPG matrix of K = 1 on a planar mesh of nx cells of width h whose
+// cell maps are not affine: dr/deta = h (1 + 2 a s eta), with s = +1 in the
+// even cells and -1 in the odd cells. At every other face both sides have the
+// local width (1 - a) h, as where the density varies inside the cells next to
+// a contact. The face coefficients use the arithmetic average of the mixing
+// operator, with the side widths sipg::face_width (local_width) or the cell
+// widths.
+// With `views`, also return its arrays; the mass is that of unit density.
+auto non_affine_matrix(const int nx, const int nq, const double a,
+                       const bool local_width, SipgViews *views = nullptr)
+    -> Eigen::MatrixXd {
+  const double h = 1.0 / nx;
+  const auto quad = gauss_legendre(nq);
+  AthelasArray1D<double> weights("non_affine_weights", nq);
+  AthelasArray2D<double> metric("non_affine_metric", nx, nq + 2);
+  AthelasArray2D<double> inv_jacobian("non_affine_inv_jacobian", nx, nq + 2);
+  AthelasArray2D<double> k_node("non_affine_k_node", nx, nq);
+  AthelasArray3D<double> dphi("non_affine_dphi", nx, nq + 2, nq);
+  auto weights_h = Kokkos::create_mirror_view(weights);
+  auto metric_h = Kokkos::create_mirror_view(metric);
+  auto inv_jacobian_h = Kokkos::create_mirror_view(inv_jacobian);
+  auto k_node_h = Kokkos::create_mirror_view(k_node);
+  auto dphi_h = Kokkos::create_mirror_view(dphi);
+
+  std::vector<double> phi_left(nq);
+  std::vector<double> phi_right(nq);
+  std::vector<double> dphi_left(nq);
+  std::vector<double> dphi_right(nq);
+  for (int q = 0; q < nq; ++q) {
+    weights_h(q) = quad.weights[q];
+    phi_left[q] = lagrange_value(quad.nodes, q, -0.5);
+    phi_right[q] = lagrange_value(quad.nodes, q, 0.5);
+    dphi_left[q] = lagrange_derivative(quad.nodes, q, -0.5);
+    dphi_right[q] = lagrange_derivative(quad.nodes, q, 0.5);
+  }
+  for (int cell = 0; cell < nx; ++cell) {
+    const double sign = cell % 2 == 0 ? 1.0 : -1.0;
+    for (int point = 0; point < nq + 2; ++point) {
+      const double eta = point == 0        ? -0.5
+                         : point == nq + 1 ? 0.5
+                                           : quad.nodes[point - 1];
+      inv_jacobian_h(cell, point) = 1.0 / (h * (1.0 + 2.0 * a * sign * eta));
+      metric_h(cell, point) = 1.0;
+    }
+    for (int p = 0; p < nq; ++p) {
+      k_node_h(cell, p) = 1.0;
+      for (int j = 0; j < nq; ++j) {
+        dphi_h(cell, p + 1, j) =
+            lagrange_derivative(quad.nodes, j, quad.nodes[p]);
+      }
+    }
+    for (int j = 0; j < nq; ++j) {
+      dphi_h(cell, 0, j) = dphi_left[j];
+      dphi_h(cell, nq + 1, j) = dphi_right[j];
+    }
+  }
+  Kokkos::deep_copy(weights, weights_h);
+  Kokkos::deep_copy(metric, metric_h);
+  Kokkos::deep_copy(inv_jacobian, inv_jacobian_h);
+  Kokkos::deep_copy(k_node, k_node_h);
+  Kokkos::deep_copy(dphi, dphi_h);
+
+  const auto index = [nq](const int cell, const int node) {
+    return cell * nq + node;
+  };
+  std::vector<double> face_wk_left(nx + 1, 0.0);
+  std::vector<double> face_wk_right(nx + 1, 0.0);
+  std::vector<double> face_penalty(nx + 1, 0.0);
+  Eigen::MatrixXd matrix = Eigen::MatrixXd::Zero(nx * nq, nx * nq);
+  for (int cell = 0; cell < nx; ++cell) {
+    for (int q = 0; q < nq; ++q) {
+      for (int j = 0; j < nq; ++j) {
+        matrix(index(cell, q), index(cell, j)) +=
+            athelas::sipg::sipg_volume_bilinear_entry(
+                cell, q, j, nq, inv_jacobian, weights, metric, k_node, dphi);
+      }
+    }
+  }
+  for (int face = 1; face < nx; ++face) {
+    const int left = face - 1;
+    const int right = face;
+    const double ij_left = inv_jacobian_h(left, nq + 1);
+    const double ij_right = inv_jacobian_h(right, 0);
+    const double h_left =
+        local_width ? athelas::sipg::face_width(ij_left, h, nq) : h;
+    const double h_right =
+        local_width ? athelas::sipg::face_width(ij_right, h, nq) : h;
+    const auto coefficients =
+        athelas::sipg::face_coefficients<athelas::sipg::ArithmeticAverage>(
+            1.0, h_left, 1.0, h_right, 1.0, nq);
+    const double wl = coefficients.wk_left;
+    const double wr = coefficients.wk_right;
+    const double pen = coefficients.eta;
+    face_wk_left[face] = wl;
+    face_wk_right[face] = wr;
+    face_penalty[face] = pen;
+    for (int q = 0; q < nq; ++q) {
+      for (int j = 0; j < nq; ++j) {
+        matrix(index(left, q), index(left, j)) +=
+            athelas::sipg::sipg_face_bilinear_entry<Interface::Right,
+                                                    Interface::Right>(
+                phi_right[q], dphi_right[q], ij_left, wl, phi_right[j],
+                dphi_right[j], ij_left, wl, pen, 1.0);
+        matrix(index(left, q), index(right, j)) +=
+            athelas::sipg::sipg_face_bilinear_entry<Interface::Right,
+                                                    Interface::Left>(
+                phi_right[q], dphi_right[q], ij_left, wl, phi_left[j],
+                dphi_left[j], ij_right, wr, pen, 1.0);
+        matrix(index(right, q), index(left, j)) +=
+            athelas::sipg::sipg_face_bilinear_entry<Interface::Left,
+                                                    Interface::Right>(
+                phi_left[q], dphi_left[q], ij_right, wr, phi_right[j],
+                dphi_right[j], ij_left, wl, pen, 1.0);
+        matrix(index(right, q), index(right, j)) +=
+            athelas::sipg::sipg_face_bilinear_entry<Interface::Left,
+                                                    Interface::Left>(
+                phi_left[q], dphi_left[q], ij_right, wr, phi_left[j],
+                dphi_left[j], ij_right, wr, pen, 1.0);
+      }
+    }
+  }
+  if (views != nullptr) {
+    AthelasArray2D<double> dm_deta("non_affine_dm_deta", nx, nq);
+    auto dm_deta_h = Kokkos::create_mirror_view(dm_deta);
+    for (int cell = 0; cell < nx; ++cell) {
+      for (int q = 0; q < nq; ++q) {
+        dm_deta_h(cell, q) = 1.0 / inv_jacobian_h(cell, q + 1);
+      }
+    }
+    Kokkos::deep_copy(dm_deta, dm_deta_h);
+    *views = {.weights = weights,
+              .metric = metric,
+              .inv_jacobian = inv_jacobian,
+              .k_node = k_node,
+              .dm_deta = dm_deta,
+              .phi = basis_values(nx, quad.nodes),
+              .dphi = dphi,
+              .wk_left = face_view("non_affine_wk_left", face_wk_left),
+              .wk_right = face_view("non_affine_wk_right", face_wk_right),
+              .penalty = face_view("non_affine_penalty", face_penalty)};
+  }
+  return matrix;
+}
+
+// Smallest eigenvalue over the largest of the symmetric part of a matrix.
+auto relative_min_eigenvalue(const Eigen::MatrixXd &matrix) -> double {
+  const Eigen::MatrixXd symmetric = 0.5 * (matrix + matrix.transpose());
+  Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eigensolver(symmetric);
+  REQUIRE(eigensolver.info() == Eigen::Success);
+  return eigensolver.eigenvalues().minCoeff() /
+         eigensolver.eigenvalues().maxCoeff();
+}
+
+} // namespace
+
+TEST_CASE("SIPG penalty with local face widths keeps non-affine maps coercive",
+          "[mix][sipg][operator]") {
+  // Where the density varies inside the cells, the cell maps are not affine
+  // and the local width at a face can be much smaller than the cell width.
+  // The trace term scales with the local width, so a penalty with the cell
+  // width loses coercivity; with sipg::face_width the operator stays positive
+  // semidefinite (the constant is its null mode).
+  constexpr int nx = 16;
+  for (int nq = 2; nq <= 5; ++nq) {
+    for (const double a : {0.5, 0.75, 0.9}) {
+      DYNAMIC_SECTION("nq = " << nq << ", a = " << a) {
+        const auto local = non_affine_matrix(nx, nq, a, true);
+        REQUIRE((local - local.transpose()).cwiseAbs().maxCoeff() <=
+                1.0e-12 * local.cwiseAbs().maxCoeff());
+        REQUIRE(relative_min_eigenvalue(local) >= -1.0e-12);
+        if (a >= 0.75) {
+          // Local width (1 - a) h at the narrow faces: the cell-width penalty
+          // is too small.
+          REQUIRE(relative_min_eigenvalue(non_affine_matrix(nx, nq, a, false)) <
+                  -0.1);
+        }
+      }
+    }
+  }
+}
+
+namespace {
+
+// Check sipg::gershgorin_row_sum against the matrix of the operator: each row
+// sum equals sum_j |A_ij| / sqrt(M_i M_j), and the largest bounds the largest
+// eigenvalue of M^-1 A. Returns the bound over the largest eigenvalue.
+auto check_gershgorin(const Eigen::MatrixXd &matrix, const SipgViews &views,
+                      const int nx, const int nq) -> double {
+  Eigen::VectorXd mass(nx * nq);
+  for (int cell = 0; cell < nx; ++cell) {
+    for (int q = 0; q < nq; ++q) {
+      mass[cell * nq + q] = views.weights(q) * views.dm_deta(cell, q);
+    }
+  }
+  const Eigen::VectorXd inv_sqrt_mass = mass.cwiseSqrt().cwiseInverse();
+  const Eigen::MatrixXd scaled =
+      inv_sqrt_mass.asDiagonal() * matrix * inv_sqrt_mass.asDiagonal();
+  const double scale = scaled.cwiseAbs().rowwise().sum().maxCoeff();
+  double bound = 0.0;
+  for (int cell = 0; cell < nx; ++cell) {
+    for (int q = 0; q < nq; ++q) {
+      const double row = athelas::sipg::gershgorin_row_sum(
+          cell, q, nq, views.inv_jacobian, views.weights, views.metric,
+          views.k_node, views.phi, views.dphi, views.wk_left, views.wk_right,
+          views.penalty, views.dm_deta, cell > 0, cell < nx - 1);
+      const double expected = scaled.row(cell * nq + q).cwiseAbs().sum();
+      CAPTURE(cell, q, row, expected);
+      REQUIRE(std::abs(row - expected) <= 1.0e-12 * scale);
+      bound = std::max(bound, row);
+    }
+  }
+  Eigen::SelfAdjointEigenSolver<Eigen::MatrixXd> eigensolver(
+      0.5 * (scaled + scaled.transpose()));
+  REQUIRE(eigensolver.info() == Eigen::Success);
+  const double lambda = eigensolver.eigenvalues().maxCoeff();
+  CAPTURE(bound, lambda);
+  REQUIRE(bound >= lambda * (1.0 - 1.0e-12));
+  return bound / lambda;
+}
+
+} // namespace
+
+TEST_CASE("Gershgorin row sums bound the SIPG spectrum",
+          "[mix][sipg][operator]") {
+  // sipg::gershgorin_row_sum is the row sum of the assembled operator, and
+  // its largest value bounds the largest eigenvalue of M^-1 A (the mixing
+  // time step) on affine and non-affine meshes, for any penalty constant.
+  SECTION("Affine meshes, arithmetic face average") {
+    for (const auto mesh :
+         {TestMesh::Uniform, TestMesh::Stretched, TestMesh::Spherical}) {
+      for (const double penalty : {1.0, 2.0}) {
+        for (int nq = 1; nq <= 5; ++nq) {
+          CAPTURE(mesh_name(mesh), penalty, nq);
+          // K = 1 on the uniform mesh (the exact two-point value below); the
+          // smooth default K on the others.
+          std::function<double(int, double)> unit_k;
+          if (mesh == TestMesh::Uniform) {
+            unit_k = [](int /*cell*/, double /*x*/) { return 1.0; };
+          }
+          const BasicSipgOperator<athelas::sipg::ArithmeticAverage> op(
+              16, nq, mesh, unit_k, penalty);
+          const double ratio =
+              check_gershgorin(op.matrix, views_of(op), op.nx, nq);
+          if (mesh == TestMesh::Uniform && nq == 1 && penalty == 1.0) {
+            // The two-point operator: the bound is the exact value 4 K / h^2
+            // up to the effect of the physical faces.
+            REQUIRE(ratio <= 1.02);
+          }
+        }
+      }
+    }
+  }
+  SECTION("Non-affine cell maps") {
+    for (int nq = 2; nq <= 5; ++nq) {
+      for (const double a : {0.5, 0.75, 0.9}) {
+        CAPTURE(nq, a);
+        SipgViews views;
+        const auto matrix = non_affine_matrix(16, nq, a, true, &views);
+        check_gershgorin(matrix, views, 16, nq);
+      }
     }
   }
 }

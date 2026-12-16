@@ -27,6 +27,7 @@
 #include "io/restart.hpp"
 #include "kokkos_types.hpp"
 #include "loop_layout.hpp"
+#include "mixing/mix_package.hpp"
 #include "pgen/pgen.hpp"
 #include "pgen/problem_in.hpp"
 #include "radiation/imex_radhydro_package.hpp"
@@ -390,6 +391,18 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
                                nnodes + 2, 3);
   }
 
+  // Mixing diagnostics (mixing/mix_operator.hpp) at the nodes: the
+  // diffusivity eta, the instability growth rate, the turbulent kinetic
+  // energy per unit mass kappa c_s^2 / 2, and the realizability factor of the
+  // stress.
+  if (pin->param()->get<bool>("physics.mix.enabled")) {
+    mesh_state_.register_field("mix", DataPolicy::OneCopy, "Mixing diagnostics",
+                               {"mix.eta", "mix.growth_rate",
+                                "mix.specific_turbulent_kinetic_energy",
+                                "mix.stress_factor"},
+                               nx + 2, nnodes, 4);
+  }
+
   // Cell-average EOS lambda consumed by characteristic slope limiting. Slot 7
   // is always the thermodynamic temperature used to build EOS derivatives;
   // ionization runs also fill the Paczynski composition/ionization slots.
@@ -584,6 +597,10 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
     }
   }
 
+  if (pin->param()->get<bool>("physics.mix.enabled")) {
+    manager_->add_package(mixing::MixPackage{pin, n_stages, pkg_active});
+  }
+
   // TODO(astrobarker): [split, geometry] Could add option to split.. not
   // important..
   if (geometry) {
@@ -699,7 +716,8 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
     history_->add_quantity("Total 56Fe Mass [g]", analysis::total_mass_fe56);
   }
 
-  // Tracer masses: constant in time unless a package changes the tracer.
+  // Tracer masses: constant in time unless a package (mixing) moves tracer
+  // mass between cells; the total stays constant.
   for (const auto &name : mesh_state_.evolved_layout().tracer_names()) {
     const int idx = mesh_state_.evolved_layout().tracer_index(name);
     history_->add_quantity(std::format("Total Tracer {} Mass [g]", name),
@@ -707,6 +725,13 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
                              return analysis::total_specific_scalar_mass(s, m,
                                                                          idx);
                            });
+  }
+
+  if (pin->param()->get<bool>("physics.mix.enabled")) {
+    history_->add_quantity("Max Mixing Growth Rate [1 / s]",
+                           analysis::max_mixing_growth_rate);
+    history_->add_quantity("Total Turbulent Kinetic Energy [erg]",
+                           analysis::total_turbulent_kinetic_energy);
   }
 
   // diagnostics history trackers
