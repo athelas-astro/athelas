@@ -254,7 +254,7 @@ void MixOperator::compute_coefficients(const StageData &stage_data) const {
           for (int kset = 0; kset < nsets; ++kset) {
             const double value = kset == stress_set ? factor * k
                                  : kset == 0        ? k
-                                                   : sound.weight * k;
+                                                    : sound.weight * k;
             if (face) {
               k_face(kset, i, point == 0 ? 0 : 1) = value;
             } else {
@@ -378,8 +378,8 @@ void MixOperator::diffusion_rates(const StageData &stage_data,
                 pen(kset, i + 1), phi(i, nq + 1, q), dphi(i, nq + 1, q),
                 inv_jacobian(i, nq + 1), sqrt_gm(i, nq + 1));
             rhs += sipg::sipg_residual_face_term<Interface::Left>(
-                avg(i, k), jump(i, k), wk_r(kset, i), pen(kset, i), phi(i, 0, q),
-                dphi(i, 0, q), inv_jacobian(i, 0), sqrt_gm(i, 0));
+                avg(i, k), jump(i, k), wk_r(kset, i), pen(kset, i),
+                phi(i, 0, q), dphi(i, 0, q), inv_jacobian(i, 0), sqrt_gm(i, 0));
             delta(stage, i, q, k) = rhs * inv_mkk(i, q);
           }
         }
@@ -688,8 +688,8 @@ void MixOperator::stress(const StageData &stage_data,
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "Mix :: face stress", DevExecSpace(), ib.s,
       ib.e + 1, KOKKOS_LAMBDA(const int i) {
-        sigma_face(i) =
-            radial_scale(grid, scaled, i, 0) * (avg(i) - pen(kset, i) * jump(i));
+        sigma_face(i) = radial_scale(grid, scaled, i, 0) *
+                        (avg(i) - pen(kset, i) * jump(i));
       });
 
   athelas::par_for(

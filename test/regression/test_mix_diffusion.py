@@ -32,7 +32,7 @@ class MixDiffusionTest(unittest.TestCase):
   SIGMA0 = 0.05
   # Barenblatt: C = 1, l = 4.75, so D0 = 4.75 and T = 1 + D0 t / 2.
   BARENBLATT = [
-    "--problem.params.profile=\"barenblatt\"",
+    '--problem.params.profile="barenblatt"',
     "--problem.params.c0=1.875e-3",
     "--problem.params.tau0=1.0",
     "--mix.C=1.0",
@@ -45,7 +45,9 @@ class MixDiffusionTest(unittest.TestCase):
   def __init__(self, methodName="test_mix_diffusion", executable_path=None):
     super().__init__(methodName)
     regression_dir = os.path.dirname(os.path.abspath(__file__))
-    self.infile = os.path.join(regression_dir, "test_inputs", "mix_gaussian.lua")
+    self.infile = os.path.join(
+      regression_dir, "test_inputs", "mix_gaussian.lua"
+    )
     self.run_dir = os.path.join(regression_dir, "run_mix_diffusion")
     self.executable = (
       os.path.abspath(executable_path) if executable_path else None
@@ -73,7 +75,9 @@ class MixDiffusionTest(unittest.TestCase):
       stderr=subprocess.PIPE,
     )
     if result.returncode != 0:
-      self.fail(f"athelas ({tag}) failed:\n{result.stderr.decode(errors='replace')}")
+      self.fail(
+        f"athelas ({tag}) failed:\n{result.stderr.decode(errors='replace')}"
+      )
     return out_dir
 
   @staticmethod
@@ -115,7 +119,11 @@ class MixDiffusionTest(unittest.TestCase):
       "spherical p1": (
         3,
         0.0,
-        ["--basis.nnodes=2", "--mesh.geometry=\"spherical\"", "--problem.params.x0=0.0"],
+        [
+          "--basis.nnodes=2",
+          '--mesh.geometry="spherical"',
+          "--problem.params.x0=0.0",
+        ],
         1.7,
       ),
       "planar p2": (1, 0.5, ["--basis.nnodes=3"], 2.7),
@@ -123,7 +131,9 @@ class MixDiffusionTest(unittest.TestCase):
     for name, (dim, x0, args, min_order) in cases.items():
       errors = []
       for nx in (32, 64):
-        out_dir = self._run(f"{name.replace(' ', '_')}_{nx}", [*args, f"--mesh.nx={nx}"])
+        out_dir = self._run(
+          f"{name.replace(' ', '_')}_{nx}", [*args, f"--mesh.nx={nx}"]
+        )
         error, d = self._gaussian_error(out_dir, dim, x0)
         errors.append(error)
       with self.subTest(f"gaussian {name} accuracy"):
@@ -138,11 +148,17 @@ class MixDiffusionTest(unittest.TestCase):
         self.assertLess(abs(mass[-1] - mass[0]) / mass[0], 1.0e-12)
 
     # Barenblatt profile in kappa.
-    out_dir = self._run("barenblatt", [*self.BARENBLATT, "--basis.nnodes=2", "--mesh.nx=64"])
+    out_dir = self._run(
+      "barenblatt", [*self.BARENBLATT, "--basis.nnodes=2", "--mesh.nx=64"]
+    )
     d = self._load(out_dir, "mix.kappa")
     T = 1.0 + 0.5 * self.D0 * d["t"]
-    exact = np.maximum(0.0, self.C0 - (d["r"] - 0.5) ** 2 / (12.0 * T ** (2.0 / 3.0))) / np.cbrt(T)
-    error = np.sum(d["weight"] * np.abs(d["value"] - exact)) / np.sum(d["weight"] * exact)
+    exact = np.maximum(
+      0.0, self.C0 - (d["r"] - 0.5) ** 2 / (12.0 * T ** (2.0 / 3.0))
+    ) / np.cbrt(T)
+    error = np.sum(d["weight"] * np.abs(d["value"] - exact)) / np.sum(
+      d["weight"] * exact
+    )
     front_exact = np.sqrt(12.0 * self.C0) * np.cbrt(T)
     front = np.abs(d["r"][d["value"] > 1.0e-3 * exact.max()] - 0.5).max()
     with self.subTest("barenblatt accuracy"):
@@ -164,10 +180,10 @@ class MixDiffusionTest(unittest.TestCase):
     velocity mixing would change v and heat the gas in this problem.
     """
     args = [
-      "--problem.params.profile=\"homologous\"",
+      '--problem.params.profile="homologous"',
       "--problem.params.v0=0.5",
-      "--mesh.geometry=\"spherical\"",
-      "--bc.fluid.bc_o=\"outflow\"",
+      '--mesh.geometry="spherical"',
+      '--bc.fluid.bc_o="outflow"',
       "--time.t_end=0.2",
       "--output.dt_hdf5=0.2",
       "--problem.params.tracers={}",
@@ -177,9 +193,20 @@ class MixDiffusionTest(unittest.TestCase):
     states = {}
     for tag, c in (("on", "10.0"), ("off", "0.0")):
       out_dir = self._run(f"homologous_{tag}", [*args, f"--mix.C={c}"])
-      with h5py.File(os.path.join(out_dir, "mix_diffusion_final.ath"), "r") as f:
-        weight = 4.0 * np.pi * f["basis/weights"][()][None, :] * f["mesh/dm_deta"][()][1:-1]
-        states[tag] = (_nodal(f, "velocity"), _nodal(f, "specific_total_fluid_energy"), weight)
+      with h5py.File(
+        os.path.join(out_dir, "mix_diffusion_final.ath"), "r"
+      ) as f:
+        weight = (
+          4.0
+          * np.pi
+          * f["basis/weights"][()][None, :]
+          * f["mesh/dm_deta"][()][1:-1]
+        )
+        states[tag] = (
+          _nodal(f, "velocity"),
+          _nodal(f, "specific_total_fluid_energy"),
+          weight,
+        )
     v_on, e_on, weight = states["on"]
     v_off, e_off, _ = states["off"]
     kinetic = np.sum(weight * 0.5 * v_off**2)
@@ -200,7 +227,9 @@ if __name__ == "__main__":
   import argparse
 
   parser = argparse.ArgumentParser(description="Run the mix diffusion test")
-  parser.add_argument("--executable", "-e", help="Path to an existing executable")
+  parser.add_argument(
+    "--executable", "-e", help="Path to an existing executable"
+  )
   args = parser.parse_args()
 
   runner = unittest.TextTestRunner(verbosity=2)
