@@ -32,11 +32,23 @@ class GravityPackage {
                                      const TimeStepInfo &dt_info) const
       -> UpdateStatus;
 
-  template <GravityModel Model>
+  // Momentum and energy sources from the gravity pressure.
   void gravity_update(const Mesh &mesh, const basis::NodalBasis &basis,
                       AthelasArray2D<double> interface,
                       AthelasArray2D<double> dtau_dt, int stage,
                       int idx_vstar) const;
+
+  // Gravity pressure Pi: the discrete variational derivative
+  // of W_h with respect to the specific volume.
+  template <GravityModel Model>
+  void compute_gravity_pressure(const Mesh &mesh) const;
+
+  // Replace the face-trace gas pressures in `derived` with the hydrostatic
+  // reconstruction
+  //   P_face = Pi_face + sum_q phi_q(face) (P_q - Pi_q),
+  // and store P_face minus the EOS trace in the face_pressure_offset field.
+  // A trace that is not positive and finite keeps the EOS value (offset 0).
+  void reconstruct_face_pressure(StageData &stage_data) const;
 
   // Direct, self-contained gravity source for operator-split mode. Each node
   // gets the pointwise acceleration g and an exact frozen-mesh kinetic-energy
@@ -112,6 +124,13 @@ class GravityPackage {
 
   [[nodiscard]] auto is_active() const noexcept -> bool;
 
+  // Coupled gravity: compute the gravity pressure on the stage mesh and
+  // replace the hydro face-trace pressures with their hydrostatic
+  // reconstruction. Must run after the hydro fill_derived (Hydro is registered
+  // first) and before update_explicit on the same stage mesh, which reuses the
+  // gravity pressure. A discrete equilibrium P_q - Pi_q = const then gives
+  // equal traces on both sides of every face, so v* = 0 and p* = Pi_face +
+  // const. No-op when split.
   void fill_derived(StageData &stage_data, const TimeStepInfo &dt_info) const;
 
   void set_active(bool active);

@@ -16,6 +16,7 @@
 #include "eos/eos.hpp"
 #include "fluid/hydro_package.hpp"
 #include "geometry/geometry_package.hpp"
+#include "gravity/discrete_equilibrium.hpp"
 #include "gravity/gravity_package.hpp"
 #include "heating/nickel_package.hpp"
 #include "history/diagnostics.hpp"
@@ -420,6 +421,13 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
   mesh_state_.register_field("dtau_dt", DataPolicy::OneCopy,
                              "Specific-volume RHS", nx + 2, nnodes);
 
+  // The hydrostatic face-trace pressure minus the EOS trace, at the left (0)
+  // and right (1) face of each cell. Coupled gravity fills it in
+  // fill_derived; it stays zero otherwise. The implicit radiation frame
+  // velocity adds it to the EOS traces of its iterate.
+  mesh_state_.register_field("face_pressure_offset", DataPolicy::OneCopy,
+                             "Face-trace pressure offset", nx + 2, 2);
+
   if (rad_implicit) {
     mesh_state_.register_field(
         "radiation_timestep_history", DataPolicy::OneCopy,
@@ -526,6 +534,13 @@ void Driver::initialize(ProblemIn *pin) { // NOLINT
   // would slightly perturb a checkpointed state).
   if (!restart_) {
     post_init_work();
+
+    // Correct the initial state to the discrete hydrostatic equilibrium of
+    // coupled gravity.
+    if (pin->param()->get<bool>("physics.gravity.enabled") &&
+        pin->param()->get<bool>("gravity.discrete_equilibrium", false)) {
+      gravity::impose_discrete_equilibrium(mesh_state_, pin, bcs_.get());
+    }
   }
 
   const bool gravity_active =
@@ -790,8 +805,6 @@ void Driver::post_init_work() {
   const bool comps_active = mesh_state_.enabled("composition");
   const bool ionization_active = mesh_state_.enabled("ionization");
 
-  static const IndexRange ib(mesh_state_.mesh().domain<Domain::Interior>());
-
   mesh_state_.mesh().compute_mass_measure(evolved);
   mesh_state_.mesh().compute_mass_r(evolved);
   mesh_state_.mesh().compute_center_of_mass(evolved);
@@ -802,15 +815,7 @@ void Driver::post_init_work() {
   if (do_mass_cut) {
     const auto mc =
         pin_->param()->get<double>("problem.params.mass_cut"); // in M_{\odot}
-    auto menc = mesh_state_.mesh().enclosed_mass();
-    const int nNodes = mesh_state_.mesh().n_nodes();
-    athelas::par_for(
-        DEFAULT_FLAT_LOOP_PATTERN, "post_init_work :: Adjust enclosed mass",
-        DevExecSpace(), ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
-          for (int q = 0; q < nNodes + 2; q++) {
-            menc(i, q) += mc * constants::M_sun;
-          }
-        });
+    mesh_state_.mesh().offset_enclosed_mass(mc * constants::M_sun);
   }
 
   // This is a weird one. When ionization is active and needed to be computed

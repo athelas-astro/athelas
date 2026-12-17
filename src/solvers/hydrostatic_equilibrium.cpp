@@ -2,8 +2,6 @@
 
 #include <algorithm>
 
-#include "composition/composition.hpp"
-#include "eos/eos.hpp"
 #include "geometry/mesh.hpp"
 #include "interface/state.hpp"
 #include "kokkos_abstraction.hpp"
@@ -36,21 +34,13 @@ auto HydrostaticEquilibrium::rhs(const double mass_enc, const double p,
 void HydrostaticEquilibrium::solve(MeshState &mesh_state, Mesh *mesh,
                                    ProblemIn *pin) {
   auto derived = mesh_state(0).get_field("derived");
-  auto sd0 = mesh_state(0);
 
   const int ihi = mesh->get_ihi();
   const int nNodes = mesh->n_nodes();
   const double rmax = mesh->get_x_r();
   const double dr_bulk = rmax / ihi;
-  const double vel = 0.0;
-  const double energy = 0.0;
-  double lambda[eos::EOS_LAMBDA_SIZE] = {};
-  if (mesh_state.enabled("ionization")) {
-    atom::paczynski_terms(sd0, 1, 0, lambda);
-  }
-  const auto &eos = mesh_state.eos();
-  const double p_c =
-      pressure_from_conserved(eos, 1.0 / rho_c_, vel, energy, lambda);
+  // Central pressure of the polytrope P = K rho^(1 + 1/n).
+  const double p_c = k_ * std::pow(rho_c_, 1.0 + (1.0 / n_));
 
   // Start the outward integration very close to the centre (well inside the
   // first mesh node) from the regular-center expansion, then march on a refined

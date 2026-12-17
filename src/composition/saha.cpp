@@ -339,6 +339,136 @@ void compute_temperature_with_saha(StageData &stage_data, const Mesh &mesh,
       failure.lower_residual, failure.upper_residual));
 }
 
+void set_energy_from_saha_temperature(StageData &stage_data, const Mesh &mesh) {
+  athelas_requires(stage_data.enabled("ionization"),
+                   "set_energy_from_saha_temperature requires ionization.");
+  const int nNodes = mesh.n_nodes();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+  auto evolved = stage_data.get_field("evolved");
+  auto derived = stage_data.get_field("derived");
+  const int idx_tau = stage_data.var_index("evolved", "specific_volume");
+  const int idx_vel = stage_data.var_index("evolved", "velocity");
+  const int idx_ener =
+      stage_data.var_index("evolved", "specific_total_fluid_energy");
+  const int idx_tgas = stage_data.var_index("derived", "gas_temperature");
+  const auto &eos = stage_data.eos();
+
+  auto *const ionization_state = stage_data.ionization_state();
+  auto number_density = stage_data.comps()->number_density();
+  auto free_ye = ionization_state->free_ye();
+  auto ybar = ionization_state->ybar();
+  auto e_ion_corr = ionization_state->e_ion_corr();
+  auto sigma1 = ionization_state->sigma1();
+  auto sigma2 = ionization_state->sigma2();
+  auto sigma3 = ionization_state->sigma3();
+  athelas::par_for(
+      DEFAULT_FLAT_LOOP_PATTERN, "Saha :: Energy from temperature",
+      DevExecSpace(), ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
+        for (int q = 0; q < nNodes; ++q) {
+          const double temperature_q = derived(i, q + 1, idx_tgas);
+          const double vel = evolved(i, q, idx_vel);
+          eos::EOSLambda lambda;
+          namespace lam = eos::paczynski_lambda;
+          lambda.data[lam::number_density] = number_density(i, q + 1);
+          lambda.data[lam::free_ye] = free_ye(i, q + 1);
+          lambda.data[lam::ybar] = ybar(i, q + 1);
+          lambda.data[lam::sigma1] = sigma1(i, q + 1);
+          lambda.data[lam::sigma2] = sigma2(i, q + 1);
+          lambda.data[lam::sigma3] = sigma3(i, q + 1);
+          lambda.data[lam::e_ion_corr] = e_ion_corr(i, q + 1);
+          lambda.data[eos::EOS_LAMBDA_TEMPERATURE] = temperature_q;
+          evolved(i, q, idx_ener) = eos::sie_from_density_temperature(
+                                        eos, 1.0 / evolved(i, q, idx_tau),
+                                        temperature_q, lambda.ptr()) +
+                                    0.5 * vel * vel;
+        }
+      });
+}
+
+void split_total_pressure(
+    StageData &stage_data, const Mesh &mesh, const std::vector<double> &total,
+    const std::function<double(int, int, double)> &extra_pressure) {
+  athelas_requires(stage_data.enabled("ionization"),
+                   "split_total_pressure requires ionization.");
+  constexpr int bisections = 50; // 2^-50 of the bracket
+  const int nn = mesh.n_nodes();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+  auto derived = stage_data.get_field("derived");
+  const int idx_pressure = stage_data.var_index("derived", "pressure");
+  const int idx_tgas = stage_data.var_index("derived", "gas_temperature");
+  auto derived_h = Kokkos::create_mirror_view_and_copy(HostMemSpace(), derived);
+
+  const auto index = [&](const int i, const int q) -> int {
+    return ((i - ib.s) * nn) + q;
+  };
+
+  // P_gas + extra - total at the Saha state of the last inversion.
+  const auto residual = [&](const int i, const int q) -> double {
+    return derived_h(i, q + 1, idx_pressure) +
+           extra_pressure(i, q, derived_h(i, q + 1, idx_tgas)) -
+           total[index(i, q)];
+  };
+
+  std::vector<double> lo(total.size(), 0.0);
+  std::vector<double> hi = total;
+  for (int k = 0; k <= bisections; ++k) {
+    // Invert the midpoint gas pressure for T; the last pass leaves the Saha
+    // state at the solution.
+    for (int i = ib.s; i <= ib.e; ++i) {
+      for (int q = 0; q < nn; ++q) {
+        athelas_requires(total[index(i, q)] > 0.0,
+                         "split_total_pressure: the total must be positive.");
+        derived_h(i, q + 1, idx_pressure) =
+            0.5 * (lo[index(i, q)] + hi[index(i, q)]);
+      }
+    }
+    Kokkos::deep_copy(derived, derived_h);
+    compute_temperature_with_saha<eos::EOSInversion::Pressure>(stage_data,
+                                                               mesh);
+    Kokkos::deep_copy(derived_h, derived);
+    if (k == bisections) {
+      break;
+    }
+    for (int i = ib.s; i <= ib.e; ++i) {
+      for (int q = 0; q < nn; ++q) {
+        const std::size_t n = index(i, q);
+        (residual(i, q) < 0.0 ? lo[n] : hi[n]) =
+            derived_h(i, q + 1, idx_pressure);
+      }
+    }
+  }
+
+  double worst = 0.0;
+  int worst_i = ib.s;
+  int worst_q = 0;
+  for (int i = ib.s; i <= ib.e; ++i) {
+    for (int q = 0; q < nn; ++q) {
+      const double r = std::abs(residual(i, q)) / total[index(i, q)];
+      if (r > worst) {
+        worst = r;
+        worst_i = i;
+        worst_q = q;
+      }
+    }
+  }
+
+  // T is solved to temperature_solve_rtol, so the residual at a root is a
+  // few times that (P_rr ~ T^4). A bracket without a root leaves a residual
+  // of order one.
+  constexpr double no_root = 1.0e-6;
+  if (worst >= no_root) {
+    const double t = derived_h(worst_i, worst_q + 1, idx_tgas);
+    throw_athelas_error(std::format(
+        "split_total_pressure: no root in [0, total] at cell {} node {}: "
+        "total={:.6e}, gas pressure={:.6e}, T={:.6e}, extra={:.6e}, "
+        "relative residual={:.3e}. The extra pressure must not decrease with "
+        "the temperature.",
+        worst_i, worst_q, total[index(worst_i, worst_q)],
+        derived_h(worst_i, worst_q + 1, idx_pressure), t,
+        extra_pressure(worst_i, worst_q, t), worst));
+  }
+}
+
 template auto try_compute_temperature_with_saha<eos::EOSInversion::Sie>(
     StageData &stage_data, const Mesh &mesh, SahaRefreshOptions) -> SahaResult;
 template auto try_compute_temperature_with_saha<eos::EOSInversion::Pressure>(

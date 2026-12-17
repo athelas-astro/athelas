@@ -180,6 +180,7 @@ set( ATHELAS_SOURCES
   "src/radiation/implicit_moments_package.cpp"
   "src/geometry/geometry_package.cpp"
   "src/geometry/mesh.cpp"
+  "src/gravity/discrete_equilibrium.cpp"
   "src/gravity/gravity_package.cpp"
   "src/io/io.cpp"
   "src/io/restart.cpp"

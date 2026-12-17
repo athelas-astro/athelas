@@ -5,8 +5,8 @@ Overview
 --------
 
 Athelas provides Newtonian gravity as an explicit physics package. The default
-*coupled* formulation is designed for spherical self-gravity: it holds
-hydrostatic balance to the order of the scheme and conserves fluid plus
+*coupled* formulation is designed for spherical self-gravity: it holds a
+discrete hydrostatic equilibrium to roundoff and conserves fluid plus
 gravitational energy in the semi-discrete limit. A constant acceleration model
 is also available for test problems.
 
@@ -133,21 +133,46 @@ state satisfying
 
 the interior (volume) and curvature parts of the two operators cancel term for
 term to roundoff -- the payoff of building :math:`\tilde\Pi` as the exact
-adjoint. What survives is a residual confined to the cell faces, because the two
-packages compute the face pressure by different rules: gravity uses a single
-continuous scan value, while hydro uses a Riemann solve of two independently
-reconstructed traces. These agree at the boundaries -- the inner face carries
-:math:`\sqrt\gamma = 0`, and the outer face is exact under the surface gauge
-with a matching surface pressure -- but only to truncation order at interior
-faces.
+adjoint. The face parts cancel when the hydro face pressure :math:`p^*` equals
+:math:`\tilde\Pi` plus the same constant at every face.
 
-The balance is therefore high order in the mesh spacing, not exact to
-roundoff: the spurious equilibrium acceleration converges away under
-refinement at the order of the scheme. That convergence, rather than a
-machine-zero residual, is the operative well-balancing criterion.
-Making the balance exact would additionally require the fluid flux to reuse
-:math:`\tilde\Pi` at the face -- a hydrostatic-reconstruction-style well-balanced
-flux -- which is a possible extension, not the current scheme.
+Hydrostatic face reconstruction
+"""""""""""""""""""""""""""""""
+
+The EOS pressure at an extrapolated face state does not satisfy this condition.
+The two traces at a face differ at truncation order, so the Riemann solve gives
+:math:`v^*\neq0` and :math:`p^*\neq\tilde\Pi+\text{constant}` in equilibrium.
+Coupled gravity therefore replaces the face-trace pressures that hydro reads
+with a hydrostatic reconstruction. With :math:`\delta_q = P_q - \tilde\Pi_q` at
+the nodes of a cell,
+
+.. math::
+
+   P_{\rm face} = \tilde\Pi_{\rm face} + \sum_q \phi_q(\eta_{\rm face})\,\delta_q .
+
+In equilibrium :math:`\delta_q` is the same constant :math:`c` in every cell,
+and :math:`\sum_q\phi_q = 1`. Both traces at a face are then
+:math:`\tilde\Pi_{\rm face}+c`, so :math:`v^*=0` and
+:math:`p^*=\tilde\Pi_{\rm face}+c`. The specific-volume, momentum and energy
+right-hand sides are zero to roundoff. Away from equilibrium the
+reconstruction is a consistent face pressure of the same order as the EOS
+trace. The fluxes stay conservative, and the gravity energy identity does not
+change.
+
+The gravity package does this in its ``fill_derived``. It runs after the hydro
+``fill_derived`` and before the explicit update:
+
+1. Compute :math:`\tilde\Pi`. The explicit update reuses it.
+2. Write the reconstructed traces into the face columns of the ``pressure``
+   derived field. Hydro and rad-hydro read their Riemann inputs from these
+   columns, so they need no change.
+3. Store the reconstructed trace minus the EOS trace in the
+   ``face_pressure_offset`` field. The implicit radiation frame velocity adds
+   this offset to the EOS traces of its iterate, so its contact velocity uses
+   the same face pressure. Without coupled gravity the offset is zero.
+
+The reconstruction uses the gas pressure only, so it does not balance a
+radiation pressure gradient.
 
 Gauge choice
 ~~~~~~~~~~~~
@@ -253,6 +278,7 @@ Enable the package and select a model:
      gval = 1000.0,                     -- acceleration [cm s^-2], for "constant"
      operator_split = false,            -- coupled gravity is recommended
      limiter_energy_correction = false, -- opt-in
+     discrete_equilibrium = false,      -- opt-in; for a static initial star
    }
 
 See :doc:`schema_reference` for the complete option table.

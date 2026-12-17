@@ -685,6 +685,11 @@ schema.gravity = {
     default = false,
     doc = "Experimental. Return to the fluid the gravitational potential energy that the end-of-step limiter moves by relocating interior mesh nodes.",
   },
+  discrete_equilibrium = {
+    type = "bool",
+    default = false,
+    doc = "Correct the initial state to the discrete hydrostatic equilibrium of coupled gravity, P = Pi + c at every node. Sets the specific internal energy at fixed density, with the Saha pressure inversion when ionization is on. With radiation (requires ionization), the M1 closure radiation pressure supports the star and the radiation is kept in LTE with the gas. Not supported with the polytropic EOS.",
+  },
   gval = {
     type = "double",
     --    default = 1.0,

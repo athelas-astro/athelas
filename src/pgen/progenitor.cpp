@@ -127,8 +127,6 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
 
   const int idx_tau = mesh_state(0).var_index("evolved", "specific_volume");
   const int idx_vel = mesh_state(0).var_index("evolved", "velocity");
-  const int idx_ener =
-      mesh_state(0).var_index("evolved", "specific_total_fluid_energy");
   const int idx_density = mesh_state(0).var_index("derived", "density");
   const int idx_pressure = mesh_state(0).var_index("derived", "pressure");
   const int idx_tgas = mesh_state(0).var_index("derived", "gas_temperature");
@@ -315,7 +313,6 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   Kokkos::deep_copy(derived, derived_h);
 
   // Phase 2: Everything else
-  const auto &eos = mesh_state.eos();
   auto species = comps->charge();
   auto neutron_number = comps->neutron_number();
   auto inv_atomic_mass = comps->inverse_atomic_mass();
@@ -720,64 +717,71 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
                             bel::LimiterContext::from(sd0));
   atom::fill_derived_comps(sd0, mesh);
 
-  // Perform an eos inversion using the progenitor pressure for
-  // the updated temperature. It is coupled to a Saha solver for the
-  // ionization state.
-  atom::compute_temperature_with_saha<eos::EOSInversion::Pressure>(sd0, *mesh);
-
-  auto number_density = comps->number_density();
-  auto free_ye = ionization_state->free_ye();
-  auto ybar = ionization_state->ybar();
-  auto e_ion_corr = ionization_state->e_ion_corr();
-  auto sigma1 = ionization_state->sigma1();
-  auto sigma2 = ionization_state->sigma2();
-  auto sigma3 = ionization_state->sigma3();
-  athelas::par_for(
-      DEFAULT_FLAT_LOOP_PATTERN, "Pgen :: Supernova :: Project sie",
-      DevExecSpace(), ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
-        for (int q = 0; q < nNodes; ++q) {
-          const double temperature_q = derived(i, q + 1, idx_tgas);
-          const double vel = evolved(i, q, idx_vel);
-          eos::EOSLambda lambda;
-          namespace lam = eos::paczynski_lambda;
-          lambda.data[lam::number_density] = number_density(i, q + 1);
-          lambda.data[lam::free_ye] = free_ye(i, q + 1);
-          lambda.data[lam::ybar] = ybar(i, q + 1);
-          lambda.data[lam::sigma1] = sigma1(i, q + 1);
-          lambda.data[lam::sigma2] = sigma2(i, q + 1);
-          lambda.data[lam::sigma3] = sigma3(i, q + 1);
-          lambda.data[lam::e_ion_corr] = e_ion_corr(i, q + 1);
-          lambda.data[eos::EOS_LAMBDA_TEMPERATURE] = temperature_q;
-          evolved(i, q, idx_ener) = eos::sie_from_density_temperature(
-                                        eos, 1.0 / evolved(i, q, idx_tau),
-                                        temperature_q, lambda.ptr()) +
-                                    0.5 * vel * vel;
-        }
-      });
-
-  // Setup radiation variables as needed
-  // Radiation energy is set in equilibrium aT_g^4
-  // Radiaiton flux is currently set using the progenitor luminosity
+  // The radiation flux comes from the progenitor luminosity.
   // TODO(astrobarker): Support initializing with 0 flux.
   if (rad_enabled) {
-    const int idx_rad_energy =
-        mesh_state(0).var_index("evolved", "specific_radiation_energy");
     const int idx_rad_flux =
         mesh_state(0).var_index("evolved", "specific_radiation_flux");
     athelas::par_for(
-        DEFAULT_FLAT_LOOP_PATTERN, "Pgen :: Supernova :: Radiation",
+        DEFAULT_FLAT_LOOP_PATTERN, "Pgen :: Supernova :: Radiation flux",
         DevExecSpace(), ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
           for (int q = 0; q < nNodes; ++q) {
             const double rq = r(i, q + 1);
             const int idx = find_closest_cell(radius_view, rq, n_zones_prog);
-            evolved(i, q, idx_rad_energy) =
-                radiation::rad_energy(derived(i, q + 1, idx_tgas)) *
-                evolved(i, q, idx_tau);
             evolved(i, q, idx_rad_flux) =
                 evolved(i, q, idx_tau) *
                 linterp(radius_view(idx), radius_view(idx + 1),
                         luminosity_view(idx), luminosity_view(idx + 1), rq) /
                 (constants::FOURPI * rq * rq);
+          }
+        });
+  }
+
+  // The progenitor pressure is the total pressure. Without radiation the gas
+  // carries all of it. With radiation it is split between the gas and
+  // radiation in equilibrium with the gas, E = a T^4, with the radiation
+  // pressure from the M1 closure. Either way the temperature comes from an EOS
+  // inversion coupled to a Saha solve for the ionization state.
+  if (rad_enabled) {
+    const auto derived_h =
+        Kokkos::create_mirror_view_and_copy(HostMemSpace(), derived);
+    const auto evolved_h =
+        Kokkos::create_mirror_view_and_copy(HostMemSpace(), evolved);
+    const int idx_rad_flux =
+        mesh_state(0).var_index("evolved", "specific_radiation_flux");
+    std::vector<double> total;
+    for (int i = ib.s; i <= ib.e; ++i) {
+      for (int q = 0; q < nNodes; ++q) {
+        total.push_back(derived_h(i, q + 1, idx_pressure));
+      }
+    }
+
+    // The radiation pressure of LTE radiation at the gas temperature t,
+    // P_rr(a t^4, F), with the flux of the state.
+    atom::split_total_pressure(
+        sd0, *mesh, total, [&](const int i, const int q, const double t) {
+          const double flux =
+              evolved_h(i, q, idx_rad_flux) / evolved_h(i, q, idx_tau);
+          return radiation::compute_closure(radiation::rad_energy(t), flux);
+        });
+  } else {
+    atom::compute_temperature_with_saha<eos::EOSInversion::Pressure>(sd0,
+                                                                     *mesh);
+  }
+
+  atom::set_energy_from_saha_temperature(sd0, *mesh);
+
+  // Radiation energy in equilibrium with the gas, a T_g^4.
+  if (rad_enabled) {
+    const int idx_rad_energy =
+        mesh_state(0).var_index("evolved", "specific_radiation_energy");
+    athelas::par_for(
+        DEFAULT_FLAT_LOOP_PATTERN, "Pgen :: Supernova :: Radiation energy",
+        DevExecSpace(), ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
+          for (int q = 0; q < nNodes; ++q) {
+            evolved(i, q, idx_rad_energy) =
+                radiation::rad_energy(derived(i, q + 1, idx_tgas)) *
+                evolved(i, q, idx_tau);
           }
         });
   }
