@@ -147,7 +147,8 @@ void GravityPackage::reconstruct_face_pressure(StageData &stage_data) const {
                 phi(i, face, q) * (derived(i, q + 1, idx_pre) - pi_g(i, q + 1));
           }
           const bool admissible = trace > 0.0 && Kokkos::isfinite(trace);
-          offset(i, side) = admissible ? trace - derived(i, face, idx_pre) : 0.0;
+          offset(i, side) =
+              admissible ? trace - derived(i, face, idx_pre) : 0.0;
           if (admissible) {
             derived(i, face, idx_pre) = trace;
           }

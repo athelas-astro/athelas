@@ -48,9 +48,9 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   athelas_requires(!ideal || pin->param()->contains("problem.params.k"),
                    "Hydrostatic balance with the ideal EOS requires "
                    "problem.params.k!");
-  const auto polytropic_k =
-      ideal ? pin->param()->get<double>("problem.params.k")
-            : pin->param()->get<double>("eos.k");
+  const auto polytropic_k = ideal
+                                ? pin->param()->get<double>("problem.params.k")
+                                : pin->param()->get<double>("eos.k");
   const auto polytropic_n =
       ideal ? pin->param()->get<double>(
                   "problem.params.n",

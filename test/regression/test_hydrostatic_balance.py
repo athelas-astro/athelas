@@ -47,7 +47,9 @@ class HydrostaticBalanceTest(unittest.TestCase):
   STILL = 1.0e-26
   MOVING = 1.0e-20
 
-  def __init__(self, methodName="test_hydrostatic_balance", executable_path=None):
+  def __init__(
+    self, methodName="test_hydrostatic_balance", executable_path=None
+  ):
     super().__init__(methodName)
     regression_dir = os.path.dirname(os.path.abspath(__file__))
     self.infile = os.path.join(
@@ -104,9 +106,7 @@ class HydrostaticBalanceTest(unittest.TestCase):
         stdout, history = self._run(tag, overrides)
         self.assertIn("Discrete hydrostatic equilibrium", stdout)
         ratio = self._kinetic_ratio(history)
-        self.assertLess(
-          ratio, self.STILL, f"{tag}: max KE / |W| = {ratio:.3e}"
-        )
+        self.assertLess(ratio, self.STILL, f"{tag}: max KE / |W| = {ratio:.3e}")
 
     with self.subTest(check="control_moves"):
       _, history = self._run(
