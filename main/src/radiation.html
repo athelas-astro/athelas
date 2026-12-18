@@ -1,0 +1,705 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Radiation Transport &#8212; Athelas v0.10.0 documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/sphinx-book-theme.css?v=4418a689" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=a0fb6060" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=90905a2f556bf617f1a9"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9" />
+
+    <script src="../_static/documentation_options.js?v=63349871"></script>
+    <script src="../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=f281be69"></script>
+    <script src="../_static/scripts/sphinx-book-theme.js?v=fab101a9"></script>
+    <script async="async" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'src/radiation';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="canonical" href="https://athelas-astro.github.io/athelas/src/radiation.html" />
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Gravity" href="gravity.html" />
+    <link rel="prev" title="Lagrangian Hydrodynamics Equations" href="hydro.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">Athelas v0.10.0 documentation</p>
+  
+</a></div>
+        <div class="sidebar-primary-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        <div class="sidebar-primary-item"><nav class="bd-links bd-docs-nav" aria-label="Main">
+    <div class="bd-toc-item navbar-nav active">
+        <ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="introduction.html">Introduction</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="getting_started.html">Getting Started</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="building.html">Building</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html">Configuration</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="physics.html">Physics</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="hydro.html">Lagrangian Hydrodynamics Equations</a></li>
+<li class="toctree-l2 current active"><a class="current reference internal" href="#">Radiation Transport</a></li>
+<li class="toctree-l2"><a class="reference internal" href="gravity.html">Gravity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="saha.html">Saha Ionization Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="engines.html">Engines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="tracers.html">Tracers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mixing.html">Mixing</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="numerical_methods.html">Numerical Methods</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="hydro_numerics.html">Discontinuous Galerkin Lagrangian Hydrodynamics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="radiation_numerics.html">Radiation Discretization</a></li>
+<li class="toctree-l2"><a class="reference internal" href="time_integration.html">Time integration</a></li>
+<li class="toctree-l2"><a class="reference internal" href="nonlinear_solver.html">Nonlinear Solver</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="limiters.html">Limiters</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="slope_limiters.html">Slope Limiters</a></li>
+<li class="toctree-l3"><a class="reference internal" href="bound_enforcing_limiters.html">Bound-Enforcing Limiters</a></li>
+</ul>
+</details></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="problem_setup.html">Problem Setup</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="progenitor.html">Progenitor Problem Generator</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="output.html">Output</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="history.html">History Output</a></li>
+<li class="toctree-l2"><a class="reference internal" href="diagnostics.html">Diagnostics</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="developer_guide.html">Developer Guide</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="contributing.html">Contributing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="sphinx-doc.html">How to Use Sphinx for Writing Docs</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="reference.html">Reference</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="schema_reference.html">Input Deck Reference</a></li>
+</ul>
+</details></li>
+</ul>
+
+    </div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+
+<div class="sbt-scroll-pixel-helper"></div>
+
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item"><button class="sidebar-toggle primary-toggle btn btn-sm" title="Toggle primary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <span class="fa-solid fa-bars"></span>
+</button></div>
+      
+    </div>
+  
+  
+    <div class="header-article-items__end">
+      
+        <div class="header-article-item">
+
+<div class="article-header-buttons">
+
+
+
+
+
+<div class="dropdown dropdown-download-buttons">
+  <button class="btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Download this page">
+    <i class="fas fa-download"></i>
+  </button>
+  <ul class="dropdown-menu">
+      
+      
+      
+      <li><a href="../_sources/src/radiation.rst" target="_blank"
+   class="btn btn-sm btn-download-source-button dropdown-item"
+   title="Download source file"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-file"></i>
+  </span>
+<span class="btn__text-container">.rst</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li>
+<button onclick="window.print()"
+  class="btn btn-sm btn-download-pdf-button dropdown-item"
+  title="Print to PDF"
+  data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-file-pdf"></i>
+  </span>
+<span class="btn__text-container">.pdf</span>
+</button>
+</li>
+      
+  </ul>
+</div>
+
+
+
+
+<button onclick="toggleFullScreen()"
+  class="btn btn-sm btn-fullscreen-button pst-navbar-icon"
+  title="Fullscreen mode"
+  data-bs-placement="bottom" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-expand"></i>
+  </span>
+
+</button>
+
+
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div>
+
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+<button class="sidebar-toggle secondary-toggle btn btn-sm pst-navbar-icon" title="Toggle secondary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <span class="fa-solid fa-list"></span>
+</button>
+</div></div>
+      
+    </div>
+  
+</div>
+</div>
+              
+              
+
+<div id="jb-print-docs-body" class="onlyprint">
+    <h1>Radiation Transport</h1>
+    <!-- Table of contents -->
+    <div id="print-main-content">
+        <div id="jb-print-toc">
+            
+            <div>
+                <h2> Contents </h2>
+            </div>
+            <nav aria-label="Page">
+                <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#governing-equations">Governing equations</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#closure">Closure</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#geometric-source">Geometric source</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#radiation-matter-source">Radiation-matter source</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#equilibrium-limits">Equilibrium limits</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#opacities">Opacities</a></li>
+</ul>
+            </nav>
+        </div>
+    </div>
+</div>
+
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="radiation-transport">
+<h1>Radiation Transport<a class="headerlink" href="#radiation-transport" title="Link to this heading">#</a></h1>
+<p><code class="docutils literal notranslate"><span class="pre">Athelas</span></code> evolves gray radiation with two angular moments, the radiation
+energy density <span class="math notranslate nohighlight">\(E_r\)</span> and the radiation flux <span class="math notranslate nohighlight">\(F_r\)</span>, closed with
+the M1 closure. We use a mixed frame approach:
+the moments are written in the lab frame and the radiation-matter
+exchange uses comoving-frame opacities and emission, transformed to the lab
+frame (see <a class="reference internal" href="#radiation-matter-source">Radiation-matter source</a>).
+The discretization is described in <a class="reference internal" href="radiation_numerics.html"><span class="doc">Radiation Discretization</span></a>.</p>
+<section id="governing-equations">
+<h2>Governing equations<a class="headerlink" href="#governing-equations" title="Link to this heading">#</a></h2>
+<p>The radiation moment equations are written in the same Lagrangian mass
+coordinate <span class="math notranslate nohighlight">\(m\)</span> as the hydrodynamics (<a class="reference internal" href="hydro.html"><span class="doc">Lagrangian Hydrodynamics Equations</span></a>), with
+<span class="math notranslate nohighlight">\(dm = \rho r^\nu dr\)</span>. The evolved variables are the specific moments
+<span class="math notranslate nohighlight">\(\tau E_r\)</span> and <span class="math notranslate nohighlight">\(\tau F_r\)</span>, with <span class="math notranslate nohighlight">\(\tau = 1/\rho\)</span>:</p>
+<div class="math notranslate nohighlight" id="equation-src-radiation-0">
+<span class="eqno">(1)<a class="headerlink" href="#equation-src-radiation-0" title="Link to this equation">#</a></span>\[\begin{split}\begin{aligned}
+\frac{\partial (\tau E_r)}{\partial t}
++ \frac{\partial}{\partial m}\left[r^\nu (F_r - u E_r)\right]
+&amp;= -S^G_E, \\[8pt]
+\frac{\partial (\tau F_r)}{\partial t}
++ \frac{\partial}{\partial m}\left[r^\nu (c^2 P_r - u F_r)\right]
+&amp;= - c^2 S^G_u + S^\nu_F.
+\end{aligned}\end{split}\]</div>
+<p>Here <span class="math notranslate nohighlight">\(u\)</span> is the fluid velocity and <span class="math notranslate nohighlight">\(P_r \equiv P_r^\parallel\)</span>
+is the component of the radiation pressure tensor along the flux, which in one
+dimension is the radial-radial component (see <a class="reference internal" href="#closure">Closure</a>). The fluxes are
+the lab-frame fluxes relative to the moving fluid. In vector form, with
+<span class="math notranslate nohighlight">\(\mathbf{U}_r = (\tau E_r, \tau F_r)^T\)</span>,</p>
+<div class="math notranslate nohighlight" id="equation-src-radiation-1">
+<span class="eqno">(2)<a class="headerlink" href="#equation-src-radiation-1" title="Link to this equation">#</a></span>\[\begin{split}\frac{\partial \mathbf{U}_r}{\partial t}
++ \frac{\partial}{\partial m}\left(r^\nu \mathcal{F}(\mathbf{U}_r)\right)
+= S^\nu_r - S^G_r,
+\qquad
+\mathcal{F}(\mathbf{U}_r) = \begin{pmatrix} F_r - u E_r \\
+                                   c^2 P_r - u F_r \end{pmatrix}.\end{split}\]</div>
+<p>The right-hand side has two source vectors:</p>
+<ul class="simple">
+<li><p><span class="math notranslate nohighlight">\(S^\nu_r = (0, S^\nu_F)^T\)</span>, the geometric source (see
+<a class="reference internal" href="#geometric-source">Geometric source</a>),</p></li>
+<li><p><span class="math notranslate nohighlight">\(S^G_r = (S^G_E, c^2 S^G_u)^T\)</span>, the radiation-matter source (see
+<a class="reference internal" href="#radiation-matter-source">Radiation-matter source</a>).</p></li>
+</ul>
+</section>
+<section id="closure">
+<h2>Closure<a class="headerlink" href="#closure" title="Link to this heading">#</a></h2>
+<p>The M1 closure gives the radiation pressure tensor from <span class="math notranslate nohighlight">\(E_r\)</span> and
+<span class="math notranslate nohighlight">\(F_r\)</span>, with the assumption that the radiation is symmetric about the
+direction of the flux, <span class="math notranslate nohighlight">\(\mathbf{n} = \mathbf{F}_r/|\mathbf{F}_r|\)</span>:</p>
+<div class="math notranslate nohighlight" id="equation-src-radiation-2">
+<span class="eqno">(3)<a class="headerlink" href="#equation-src-radiation-2" title="Link to this equation">#</a></span>\[\mathbf{P}_r = E_r\left[\frac{1-\chi}{2}\,\mathbf{I}
+             + \frac{3\chi-1}{2}\,\mathbf{n}\otimes\mathbf{n}\right].\]</div>
+<p>The tensor has trace <span class="math notranslate nohighlight">\(E_r\)</span> for every <span class="math notranslate nohighlight">\(\chi\)</span>. Following Levermore
+(<a class="reference external" href="https://doi.org/10.1016/0022-4073(84)90112-2">1984</a>), the Eddington factor is a function of the flux factor
+<span class="math notranslate nohighlight">\(f = |F_r|/(cE_r)\)</span>:</p>
+<div class="math notranslate nohighlight" id="equation-src-radiation-3">
+<span class="eqno">(4)<a class="headerlink" href="#equation-src-radiation-3" title="Link to this equation">#</a></span>\[\chi(f) = \frac{3 + 4f^2}{5 + 2\sqrt{4 - 3f^2}},\]</div>
+<p>so <span class="math notranslate nohighlight">\(\chi(0) = 1/3\)</span> gives the isotropic thick limit,
+<span class="math notranslate nohighlight">\(\mathbf{P}_r = E_r\mathbf{I}/3\)</span>, and <span class="math notranslate nohighlight">\(\chi(1) = 1\)</span> gives the
+free-streaming limit, <span class="math notranslate nohighlight">\(\mathbf{P}_r = E_r\,\mathbf{n}\otimes\mathbf{n}\)</span>.</p>
+<p>In one dimension the flux is radial, so <span class="math notranslate nohighlight">\(\mathbf{n} = \pm\mathbf{e}_r\)</span>
+and the tensor is diagonal. Its component along the flux and its two equal
+components perpendicular to the flux are</p>
+<div class="math notranslate nohighlight" id="equation-src-radiation-4">
+<span class="eqno">(5)<a class="headerlink" href="#equation-src-radiation-4" title="Link to this equation">#</a></span>\[P_r^\parallel = \chi\,E_r,
+\qquad
+P_r^\perp = \frac{1-\chi}{2}\,E_r = \frac{E_r - P_r^\parallel}{2}.\]</div>
+<p>Only the geometric source uses <span class="math notranslate nohighlight">\(P_r^\perp\)</span>.</p>
+</section>
+<section id="geometric-source">
+<h2>Geometric source<a class="headerlink" href="#geometric-source" title="Link to this heading">#</a></h2>
+<p>The radiation momentum has a geometric source:</p>
+<div class="math notranslate nohighlight" id="equation-src-radiation-5">
+<span class="eqno">(6)<a class="headerlink" href="#equation-src-radiation-5" title="Link to this equation">#</a></span>\[S^\nu_F = \nu\,c^2\,\frac{P_r^\perp\,\tau}{r}.\]</div>
+<p>As for the gas (<a class="reference internal" href="hydro.html"><span class="doc">Lagrangian Hydrodynamics Equations</span></a>), the source corrects the conservative flux
+<span class="math notranslate nohighlight">\(r^\nu c^2 P_r\)</span>. In curvilinear coordinates the divergence of the
+pressure tensor is
+<span class="math notranslate nohighlight">\(r^{-\nu}\partial_r(r^\nu P_r^\parallel) - \nu P_r^\perp/r\)</span>. The
+conservative flux gives the first term, and the second term, the hoop
+stress, appears as the source. The source thus uses the perpendicular
+component. For the isotropic gas pressure the two components are equal,
+which gives the hydrodynamic source <span class="math notranslate nohighlight">\(\nu P\tau/r\)</span>.</p>
+<p>For Cartesian geometry (<span class="math notranslate nohighlight">\(\nu = 0\)</span>) the source vanishes. For spherical
+geometry (<span class="math notranslate nohighlight">\(\nu = 2\)</span>) it becomes</p>
+<div class="math notranslate nohighlight" id="equation-src-radiation-6">
+<span class="eqno">(7)<a class="headerlink" href="#equation-src-radiation-6" title="Link to this equation">#</a></span>\[S^\nu_F = \frac{c^2\,(E_r - P_r^\parallel)\,\tau}{r}.\]</div>
+</section>
+<section id="radiation-matter-source">
+<h2>Radiation-matter source<a class="headerlink" href="#radiation-matter-source" title="Link to this heading">#</a></h2>
+<p>Radiation and matter exchange energy and momentum through the radiation
+four-force <span class="math notranslate nohighlight">\(G^\mu\)</span>. <span class="math notranslate nohighlight">\(S^G_E\)</span> and <span class="math notranslate nohighlight">\(S^G_u\)</span> are its temporal
+and spatial components. They are lab-frame rates per unit mass.
+The radiation equations subtract them, and the hydrodynamic equations
+(<a class="reference internal" href="hydro.html"><span class="doc">Lagrangian Hydrodynamics Equations</span></a>) add them.</p>
+<p>The four-force is expressed in the comoving frame and boosted into the lab
+frame to all orders in <span class="math notranslate nohighlight">\(v/c\)</span>, <span class="math notranslate nohighlight">\(\beta = u/c\)</span> and
+<span class="math notranslate nohighlight">\(\gamma = (1 - \beta^2)^{-1/2}\)</span>. The radiation is gray. The flux-mean
+opacity is taken to be the Rosseland mean <span class="math notranslate nohighlight">\(\kappa_R\)</span>, and the energy
+(absorption) mean is the Planck mean <span class="math notranslate nohighlight">\(\kappa_P\)</span>.
+<span class="math notranslate nohighlight">\(T\)</span> is the gas temperature and <span class="math notranslate nohighlight">\(a\)</span> the radiation constant.
+The comoving moments of the lab moments are</p>
+<div class="math notranslate nohighlight" id="equation-src-radiation-7">
+<span class="eqno">(8)<a class="headerlink" href="#equation-src-radiation-7" title="Link to this equation">#</a></span>\[E_0 = \gamma^2\left(E_r - \frac{2uF_r}{c^2} + \beta^2 P_r\right), \qquad
+F_0 = \gamma^2\left[(1 + \beta^2)F_r - u(E_r + P_r)\right].\]</div>
+<p>Above <span class="math notranslate nohighlight">\(\beta = u/c\)</span> and <span class="math notranslate nohighlight">\(\gamma = (1 - \beta^2)^{-1/2}\)</span>.</p>
+<p>This gives the following sources.</p>
+<div class="math notranslate nohighlight" id="equation-src-radiation-8">
+<span class="eqno">(9)<a class="headerlink" href="#equation-src-radiation-8" title="Link to this equation">#</a></span>\[ \begin{align}\begin{aligned}S^G_E = \gamma\left[c\kappa_P\left(E_0 - aT^4\right)
+      + \frac{u\,\kappa_R F_0}{c}\right].\\S^G_u = \frac{\gamma}{c}\left[\kappa_R F_0
+      + \kappa_P\,u\left(E_0 - aT^4\right)\right].\end{aligned}\end{align} \]</div>
+<p>or, with <span class="math notranslate nohighlight">\(E_0\)</span> and <span class="math notranslate nohighlight">\(F_0\)</span> expanded:</p>
+<div class="math notranslate nohighlight" id="equation-src-radiation-9">
+<span class="eqno">(10)<a class="headerlink" href="#equation-src-radiation-9" title="Link to this equation">#</a></span>\[S^G_E = \gamma^3 c\kappa_P\left(E_r - \frac{2uF_r}{c^2} + \beta^2 P_r\right)
+      - \gamma\,c\kappa_P aT^4
+      + \gamma^3\frac{u\,\kappa_R}{c}
+        \left[(1 + \beta^2)F_r - u(E_r + P_r)\right],\]</div>
+<div class="math notranslate nohighlight" id="equation-src-radiation-10">
+<span class="eqno">(11)<a class="headerlink" href="#equation-src-radiation-10" title="Link to this equation">#</a></span>\[S^G_u = \frac{\gamma^3}{c}\,\kappa_R
+        \left[(1 + \beta^2)F_r - u(E_r + P_r)\right]
+      + \frac{\gamma^3}{c}\,\kappa_P u
+        \left(E_r - \frac{2uF_r}{c^2} + \beta^2 P_r\right)
+      - \frac{\gamma}{c}\,\kappa_P u\, aT^4.\]</div>
+<p>Both sources vanish at any comoving equilibrium, <span class="math notranslate nohighlight">\(E_0 = aT^4\)</span> and
+<span class="math notranslate nohighlight">\(F_0 = 0\)</span>, for any <span class="math notranslate nohighlight">\(\kappa_P/\kappa_R\)</span>.</p>
+<section id="equilibrium-limits">
+<h3>Equilibrium limits<a class="headerlink" href="#equilibrium-limits" title="Link to this heading">#</a></h3>
+<p>Where the opacity is large the sources are stiff, and the radiation relaxes
+to the gas. The energy source drives the comoving radiation energy density
+<span class="math notranslate nohighlight">\(E_0\)</span> to <span class="math notranslate nohighlight">\(aT^4\)</span>, and the momentum source drives the flux to</p>
+<div class="math notranslate nohighlight" id="equation-src-radiation-11">
+<span class="eqno">(12)<a class="headerlink" href="#equation-src-radiation-11" title="Link to this equation">#</a></span>\[F_r \to u\,(E_r + P_r)
+       - \frac{c}{3\kappa_R\rho}\frac{\partial E_r}{\partial r},\]</div>
+<p>the advection of trapped radiation with the gas plus Fick diffusion. The
+<code class="docutils literal notranslate"><span class="pre">m1_sipg</span></code> model gives this diffusion limit a dedicated operator
+(<a class="reference internal" href="radiation_numerics.html"><span class="doc">Radiation Discretization</span></a>).</p>
+</section>
+</section>
+<section id="opacities">
+<h2>Opacities<a class="headerlink" href="#opacities" title="Link to this heading">#</a></h2>
+<div class="admonition-todo admonition" id="id1">
+<p class="admonition-title">Todo</p>
+<p>Eventually move these to a dedicated page under microphysics models.</p>
+</div>
+<p><span class="math notranslate nohighlight">\(\kappa_P\)</span> and <span class="math notranslate nohighlight">\(\kappa_R\)</span> (in cm<sup>2</sup>/g) come from the
+opacity model, <code class="docutils literal notranslate"><span class="pre">opacity.type</span></code>. Three models are available:</p>
+<ul>
+<li><p><code class="docutils literal notranslate"><span class="pre">constant</span></code>: fixed <span class="math notranslate nohighlight">\(\kappa_P\)</span> and <span class="math notranslate nohighlight">\(\kappa_R\)</span> (<code class="docutils literal notranslate"><span class="pre">kP</span></code>, <code class="docutils literal notranslate"><span class="pre">kR</span></code>).
+This model is for test problems.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">powerlaw</span></code>: <span class="math notranslate nohighlight">\(\kappa = k\,\rho^{a}\,T^{b} + \kappa_0\)</span> for each mean,
+with the coefficients <code class="docutils literal notranslate"><span class="pre">kP</span></code> and <code class="docutils literal notranslate"><span class="pre">kR</span></code>, the shared exponents
+<span class="math notranslate nohighlight">\(a\)</span> (<code class="docutils literal notranslate"><span class="pre">rho_exp</span></code>) and <span class="math notranslate nohighlight">\(b\)</span> (<code class="docutils literal notranslate"><span class="pre">t_exp</span></code>), and the offsets
+<code class="docutils literal notranslate"><span class="pre">kP_offset</span></code> and <code class="docutils literal notranslate"><span class="pre">kR_offset</span></code>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">tabular</span></code>: Planck and Rosseland means from an HDF5 table (<code class="docutils literal notranslate"><span class="pre">filename</span></code>)
+on the axes <span class="math notranslate nohighlight">\(\log T\)</span> and <span class="math notranslate nohighlight">\(\log R\)</span>, with
+<span class="math notranslate nohighlight">\(R = \rho/T_6^3\)</span> and <span class="math notranslate nohighlight">\(T_6 = T/10^6\,\mathrm{K}\)</span>, and on the
+hydrogen and metal mass fractions <span class="math notranslate nohighlight">\(X\)</span> and <span class="math notranslate nohighlight">\(Z\)</span>. The
+interpolation is bicubic in <span class="math notranslate nohighlight">\((\log T, \log R)\)</span>, with monotone
+(PCHIP) slopes, and bilinear in <span class="math notranslate nohighlight">\(X\)</span> and <span class="math notranslate nohighlight">\(Z\)</span>. Queries outside
+the table use the value at its edge.</p>
+<p><code class="docutils literal notranslate"><span class="pre">base_metallicity</span></code> sets the largest metallicity of the table lookup.
+The table is then evaluated at <span class="math notranslate nohighlight">\((X,\, \min(Z, Z_{\rm base}))\)</span>, and
+the metals above <span class="math notranslate nohighlight">\(Z_{\rm base}\)</span> are counted as helium. The floors
+use the true <span class="math notranslate nohighlight">\(Z\)</span>. Unset, the lookup uses <span class="math notranslate nohighlight">\(Z\)</span>.</p>
+<p>For example, a table with a fixed metal mixture (such as a solar-scaled
+one) gives more iron-group metals at a larger <span class="math notranslate nohighlight">\(Z\)</span>. In a supernova
+core most of the metals are carbon and oxygen, and the
+iron-group content stays at about its initial value. With
+<code class="docutils literal notranslate"><span class="pre">base_metallicity</span></code> set to the initial metallicity of the star, the core
+does not get the opacity of a metal-rich mixture that it does not have.</p>
+</li>
+</ul>
+<p>The <code class="docutils literal notranslate"><span class="pre">powerlaw</span></code> and <code class="docutils literal notranslate"><span class="pre">tabular</span></code> models apply an opacity floor
+(<code class="docutils literal notranslate"><span class="pre">opacity.floors</span></code>) with a smooth maximum, so that the opacity and its
+temperature derivative stay continuous. The default <code class="docutils literal notranslate"><span class="pre">core_envelope</span></code> floor
+is linear in the metallicity <span class="math notranslate nohighlight">\(Z\)</span>. It is <code class="docutils literal notranslate"><span class="pre">env_rosseland</span></code> and
+<code class="docutils literal notranslate"><span class="pre">env_planck</span></code> at the solar value <span class="math notranslate nohighlight">\(Z = 0.02\)</span>, and <code class="docutils literal notranslate"><span class="pre">core_rosseland</span></code>
+and <code class="docutils literal notranslate"><span class="pre">core_planck</span></code> at <span class="math notranslate nohighlight">\(Z = 1\)</span>. The <code class="docutils literal notranslate"><span class="pre">constant</span></code> floor uses one value
+for each mean.</p>
+</section>
+</section>
+
+
+                </article>
+              
+
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="hydro.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Lagrangian Hydrodynamics Equations</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="gravity.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Gravity</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item"><div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> Contents
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#governing-equations">Governing equations</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#closure">Closure</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#geometric-source">Geometric source</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#radiation-matter-source">Radiation-matter source</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#equilibrium-limits">Equilibrium limits</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#opacities">Opacities</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+<div class="bd-footer-content__inner container">
+  
+  <div class="footer-item">
+    
+<p class="component-author">
+By Brandon L. Barker
+</p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+
+  <p class="copyright">
+    
+      © Copyright 2024-2026, Brandon L. Barker.
+      <br/>
+    
+  </p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+</div>
+          </footer>
+        
+
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9"></script>
+
+  <footer class="bd-footer">
+  </footer>
+  </body>
+</html>

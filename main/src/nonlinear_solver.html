@@ -1,0 +1,793 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Nonlinear Solver &#8212; Athelas v0.10.0 documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/sphinx-book-theme.css?v=4418a689" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=a0fb6060" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=90905a2f556bf617f1a9"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9" />
+
+    <script src="../_static/documentation_options.js?v=63349871"></script>
+    <script src="../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=f281be69"></script>
+    <script src="../_static/scripts/sphinx-book-theme.js?v=fab101a9"></script>
+    <script async="async" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'src/nonlinear_solver';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="canonical" href="https://athelas-astro.github.io/athelas/src/nonlinear_solver.html" />
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Limiters" href="limiters.html" />
+    <link rel="prev" title="Time integration" href="time_integration.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">Athelas v0.10.0 documentation</p>
+  
+</a></div>
+        <div class="sidebar-primary-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        <div class="sidebar-primary-item"><nav class="bd-links bd-docs-nav" aria-label="Main">
+    <div class="bd-toc-item navbar-nav active">
+        <ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="introduction.html">Introduction</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="getting_started.html">Getting Started</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="building.html">Building</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html">Configuration</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="physics.html">Physics</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="hydro.html">Lagrangian Hydrodynamics Equations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="radiation.html">Radiation Transport</a></li>
+<li class="toctree-l2"><a class="reference internal" href="gravity.html">Gravity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="saha.html">Saha Ionization Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="engines.html">Engines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="tracers.html">Tracers</a></li>
+<li class="toctree-l2"><a class="reference internal" href="mixing.html">Mixing</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="numerical_methods.html">Numerical Methods</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="hydro_numerics.html">Discontinuous Galerkin Lagrangian Hydrodynamics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="radiation_numerics.html">Radiation Discretization</a></li>
+<li class="toctree-l2"><a class="reference internal" href="time_integration.html">Time integration</a></li>
+<li class="toctree-l2 current active"><a class="current reference internal" href="#">Nonlinear Solver</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="limiters.html">Limiters</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="slope_limiters.html">Slope Limiters</a></li>
+<li class="toctree-l3"><a class="reference internal" href="bound_enforcing_limiters.html">Bound-Enforcing Limiters</a></li>
+</ul>
+</details></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="problem_setup.html">Problem Setup</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="progenitor.html">Progenitor Problem Generator</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="output.html">Output</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="history.html">History Output</a></li>
+<li class="toctree-l2"><a class="reference internal" href="diagnostics.html">Diagnostics</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="developer_guide.html">Developer Guide</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="contributing.html">Contributing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="sphinx-doc.html">How to Use Sphinx for Writing Docs</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="reference.html">Reference</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="schema_reference.html">Input Deck Reference</a></li>
+</ul>
+</details></li>
+</ul>
+
+    </div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+
+<div class="sbt-scroll-pixel-helper"></div>
+
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item"><button class="sidebar-toggle primary-toggle btn btn-sm" title="Toggle primary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <span class="fa-solid fa-bars"></span>
+</button></div>
+      
+    </div>
+  
+  
+    <div class="header-article-items__end">
+      
+        <div class="header-article-item">
+
+<div class="article-header-buttons">
+
+
+
+
+
+<div class="dropdown dropdown-download-buttons">
+  <button class="btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Download this page">
+    <i class="fas fa-download"></i>
+  </button>
+  <ul class="dropdown-menu">
+      
+      
+      
+      <li><a href="../_sources/src/nonlinear_solver.rst" target="_blank"
+   class="btn btn-sm btn-download-source-button dropdown-item"
+   title="Download source file"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-file"></i>
+  </span>
+<span class="btn__text-container">.rst</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li>
+<button onclick="window.print()"
+  class="btn btn-sm btn-download-pdf-button dropdown-item"
+  title="Print to PDF"
+  data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-file-pdf"></i>
+  </span>
+<span class="btn__text-container">.pdf</span>
+</button>
+</li>
+      
+  </ul>
+</div>
+
+
+
+
+<button onclick="toggleFullScreen()"
+  class="btn btn-sm btn-fullscreen-button pst-navbar-icon"
+  title="Fullscreen mode"
+  data-bs-placement="bottom" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-expand"></i>
+  </span>
+
+</button>
+
+
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div>
+
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+<button class="sidebar-toggle secondary-toggle btn btn-sm pst-navbar-icon" title="Toggle secondary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <span class="fa-solid fa-list"></span>
+</button>
+</div></div>
+      
+    </div>
+  
+</div>
+</div>
+              
+              
+
+<div id="jb-print-docs-body" class="onlyprint">
+    <h1>Nonlinear Solver</h1>
+    <!-- Table of contents -->
+    <div id="print-main-content">
+        <div id="jb-print-toc">
+            
+            <div>
+                <h2> Contents </h2>
+            </div>
+            <nav aria-label="Page">
+                <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#implicit-system">Implicit system</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#equation-rows">Equation rows</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#newton-coordinates">Newton coordinates</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#inner-newton-iteration">Inner Newton iteration</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#outer-constitutive-iteration">Outer constitutive iteration</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#scaling-and-convergence">Scaling and convergence</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#order-reduction">Order reduction</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#code-structure">Code structure</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#configuration">Configuration</a></li>
+</ul>
+            </nav>
+        </div>
+    </div>
+</div>
+
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="nonlinear-solver">
+<h1>Nonlinear Solver<a class="headerlink" href="#nonlinear-solver" title="Link to this heading">#</a></h1>
+<p><code class="docutils literal notranslate"><span class="pre">Athelas</span></code> solves the implicit radiation system with a Newton-Raphson method in
+conserved variables nested inside an outer constitutive Picard iteration.</p>
+<section id="implicit-system">
+<h2>Implicit system<a class="headerlink" href="#implicit-system" title="Link to this heading">#</a></h2>
+<p>For a known stage predictor <span class="math notranslate nohighlight">\(\widetilde{\mathbf{U}}\)</span>, the solver finds a
+root of</p>
+<div class="math notranslate nohighlight" id="equation-src-nonlinear-solver-0">
+<span class="eqno">(1)<a class="headerlink" href="#equation-src-nonlinear-solver-0" title="Link to this equation">#</a></span>\[R(\mathbf{U}) = M(\mathbf{U}-\widetilde{\mathbf{U}})
+- a_{ii}\Delta t\,[T(\mathbf{U})+S(\mathbf{U})] = 0.\]</div>
+<p>Here, <span class="math notranslate nohighlight">\(M\)</span> is the DG mass matrix, <span class="math notranslate nohighlight">\(T\)</span> is the transport operator,
+and <span class="math notranslate nohighlight">\(S\)</span> is the local material-radiation source. The implicit variables
+are the specific radiation moments <span class="math notranslate nohighlight">\(\tau E_r\)</span> and <span class="math notranslate nohighlight">\(\tau F_r\)</span>
+(<a class="reference internal" href="radiation.html"><span class="doc">Radiation Transport</span></a>), the velocity <span class="math notranslate nohighlight">\(u\)</span>, and the specific total fluid
+energy <span class="math notranslate nohighlight">\(E\)</span>.</p>
+</section>
+<section id="equation-rows">
+<h2>Equation rows<a class="headerlink" href="#equation-rows" title="Link to this heading">#</a></h2>
+<p>The solver uses conserved rows at each node:</p>
+<ol class="arabic simple">
+<li><p>The radiation energy equation.</p></li>
+<li><p>The radiation flux equation.</p></li>
+<li><p>The total momentum equation, <span class="math notranslate nohighlight">\(u + \tau F_r/c^2\)</span>.</p></li>
+<li><p>The total energy equation, <span class="math notranslate nohighlight">\(E + \tau E_r\)</span>.</p></li>
+</ol>
+<p>The stiff exchange terms cancel analytically in the total rows. The solver
+never forms these terms in the total rows, so no digits are lost to
+cancellation.</p>
+</section>
+<section id="newton-coordinates">
+<h2>Newton coordinates<a class="headerlink" href="#newton-coordinates" title="Link to this heading">#</a></h2>
+<p>The Newton unknowns at each node or control point are</p>
+<div class="math notranslate nohighlight" id="equation-src-nonlinear-solver-1">
+<span class="eqno">(2)<a class="headerlink" href="#equation-src-nonlinear-solver-1" title="Link to this equation">#</a></span>\[q_j,\qquad h_j,\qquad \Pi = u + \tau F_r/c^2,\qquad H = E + \tau E_r.\]</div>
+<p>The radiation pair is carried at the cell’s <strong>Bernstein control points</strong>. The
+radiation control coefficients are</p>
+<div class="math notranslate nohighlight" id="equation-src-nonlinear-solver-2">
+<span class="eqno">(3)<a class="headerlink" href="#equation-src-nonlinear-solver-2" title="Link to this equation">#</a></span>\[b_j = S_i\left(\exp(q_j)-1\right),\qquad
+g_j = c\,(S_i+b_j)h_j,\]</div>
+<p>and the nodal state follows from the linear map
+<span class="math notranslate nohighlight">\((\tau E_r,\tau F_r)(\eta_p)=\sum_j B^k_j(s_p)(b_j,g_j)\)</span>. The scale <span class="math notranslate nohighlight">\(S_i\)</span> is
+fixed for one implicit solve. <span class="math notranslate nohighlight">\(q_j=\log(1+b_j/S_i)\)</span> is a shifted log energy, and
+<span class="math notranslate nohighlight">\(h_j=g_j/(c(S_i+b_j))\)</span> is a shifted reduced flux: inside the flux cone,
+<span class="math notranslate nohighlight">\(|h_j|&lt;b_j/(S_i+b_j)&lt;1\)</span>. The map is logarithmic when <span class="math notranslate nohighlight">\(b_j\gg S_i\)</span>
+and linear when <span class="math notranslate nohighlight">\(b_j\ll S_i\)</span>. Thus, the energy column does not vanish at
+a sharp radiation front. Because <span class="math notranslate nohighlight">\(\partial g_j/\partial h_j=c(S_i+b_j)\)</span>,
+the flux column also does not vanish when <span class="math notranslate nohighlight">\(b_j\)</span> is small.</p>
+<p>The total momentum <span class="math notranslate nohighlight">\(\Pi\)</span> and total energy <span class="math notranslate nohighlight">\(H\)</span> are nodal. They are
+linear in the conserved state.</p>
+<p>Because the Bernstein basis is non-negative and sums to one, the energy floor
+on the control coefficients holds over the whole cell, including the face
+traces.</p>
+<p>The coordinates change the linear system, not the Newton direction. The
+solver solves <span class="math notranslate nohighlight">\(J_z\,\delta z=-R\)</span> with
+<span class="math notranslate nohighlight">\(J_z=J_{\mathbf{U}}\,\partial \mathbf{U}/\partial z\)</span>. Mapped back to the
+physical variables,</p>
+<div class="math notranslate nohighlight" id="equation-src-nonlinear-solver-3">
+<span class="eqno">(4)<a class="headerlink" href="#equation-src-nonlinear-solver-3" title="Link to this equation">#</a></span>\[\delta \mathbf{U} = \frac{\partial \mathbf{U}}{\partial z}\,\delta z
+= -J_{\mathbf{U}}^{-1}R,\]</div>
+<p>which is the Newton direction in <span class="math notranslate nohighlight">\(\mathbf{U}\)</span>. The map scales each radiation
+column by <span class="math notranslate nohighlight">\(S_i+b_j\)</span>, so it acts as a right preconditioner. The line
+search then moves along the physical direction,
+<span class="math notranslate nohighlight">\(b_j(\alpha)=b_j+\alpha\,\delta b_j\)</span> and
+<span class="math notranslate nohighlight">\(g_j(\alpha)=g_j+\alpha\,\delta g_j\)</span>, and not along the curved line
+<span class="math notranslate nohighlight">\(q_j+\alpha\,\delta q_j\)</span>. The curvature of the map does not enter the
+trial states, and the energy floor gives the largest step in closed form. The
+method is thus a column-scaled Newton method on the physical coefficients,
+with a fraction-to-boundary step.</p>
+</section>
+<section id="inner-newton-iteration">
+<h2>Inner Newton iteration<a class="headerlink" href="#inner-newton-iteration" title="Link to this heading">#</a></h2>
+<p>The inner iteration holds the Planck and Rosseland opacity means and the
+thick-limit flux limiter fixed. When ionization is enabled, the ionization
+is part of the inner iteration: each decoded state gets a coupled
+temperature and Saha solve. At each Newton iterate, the solver does these
+operations:</p>
+<ol class="arabic simple">
+<li><p>Decode the physical state from the coordinates.</p></li>
+<li><p>When ionization is enabled, solve the coupled temperature and Saha state.
+Reject a trial state with a node below the minimum specific internal
+energy of its Saha state.</p></li>
+<li><p>Without ionization, invert the EOS for the temperature. With ionization,
+the coupled solve of the previous step gives it.</p></li>
+<li><p>Evaluate the residual.</p></li>
+<li><p>Assemble the Jacobian in physical columns. Transform the columns to the
+Newton coordinates. With ionization, the temperature derivative uses the
+heat capacity of the coupled map, <span class="math notranslate nohighlight">\(de_{\mathrm{int}}/dT\)</span> along the Saha
+equilibrium. A one-sided difference of the coupled map gives it. A point
+keeps its value while its temperature changes by less than
+<span class="math notranslate nohighlight">\(10^{-4}\)</span> relative.</p></li>
+<li><p>Solve the block-tridiagonal system.</p></li>
+<li><p>Compute the largest step that keeps every radiation control coefficient
+above the energy floor. The step keeps the fraction
+<code class="docutils literal notranslate"><span class="pre">inner.fraction_to_boundary</span></code> of the distance to the floor.</p></li>
+<li><p>Do a backtracking Armijo line search from that step, with at most
+<code class="docutils literal notranslate"><span class="pre">inner.max_line_search</span></code> halvings.</p></li>
+</ol>
+<p>The Jacobian includes the mesh velocity of the iterate
+(<a class="reference internal" href="radiation_numerics.html"><span class="doc">Radiation Discretization</span></a>). At a face it depends on the velocity traces and,
+through the gas pressure, on the specific internal energy of the traces.</p>
+<p>The flux cone is not imposed in the solve. The bound-enforcing limiter
+restores it after the implicit solve. Line-search trial states move linearly in the
+physical radiation coefficients (see <a class="reference internal" href="#newton-coordinates">Newton coordinates</a>), so the energy
+floor bounds the step exactly.</p>
+<p>The solver always takes at least one Newton step. The inner iteration
+converges when the scaled residual is within tolerance. The line search has
+already evaluated that residual, so the solver tests it before it computes the
+next Newton direction, and also after the last allowed iteration. A converged
+iterate then costs no Jacobian assembly and no linear solve, and it is never
+counted as a jam. The iteration also stops when the scaled predicted physical
+correction is below <code class="docutils literal notranslate"><span class="pre">inner.step_tol</span></code>. That limit is near rounding level: it
+stops a solve whose residual cannot decrease more.</p>
+</section>
+<section id="outer-constitutive-iteration">
+<h2>Outer constitutive iteration<a class="headerlink" href="#outer-constitutive-iteration" title="Link to this heading">#</a></h2>
+<p>After the inner solve converges, the solver evaluates the raw constitutive
+data at the candidate state. The outer iteration converges the opacities. The
+flux limiter is fixed for the implicit solve. The solver accepts the
+candidate when the largest scaled
+full residual with the raw data is within the outer tolerance. The max norm
+is used, so one point that is not converged keeps the candidate from
+acceptance. The solver does not test the constitutive data directly. The
+accepted candidate
+keeps the raw data, and the residual test measures the effect of the data on
+the solution.</p>
+<p>If the candidate is not accepted, the solver does a Picard update and a new
+inner solve.</p>
+<p>The radiation fluxes are written relative to the moving mesh, so the
+implicit stage needs the mesh velocity of its own solution. The residual
+takes the mesh velocity from the iterate, with lagged Lagrangian
+impedances at the faces (<a class="reference internal" href="radiation_numerics.html"><span class="doc">Radiation Discretization</span></a>). The solve starts with
+the impedances at the initial guess, and the outer check refreshes them at
+the candidate.</p>
+</section>
+<section id="scaling-and-convergence">
+<h2>Scaling and convergence<a class="headerlink" href="#scaling-and-convergence" title="Link to this heading">#</a></h2>
+<p>The solver builds a variable scale <span class="math notranslate nohighlight">\(s_j\)</span> for each unknown. For the
+radiation and the velocity it is the larger of the initial guess and the
+predictor, with a floor: <span class="math notranslate nohighlight">\(c\)</span> times the energy scale for the flux, and
+the sound speed for the velocity. For the gas energy it is the specific
+internal energy of the initial guess (see below). It builds the residual scale from the absolute
+Jacobian row action at the first Newton iterate:</p>
+<div class="math notranslate nohighlight" id="equation-src-nonlinear-solver-4">
+<span class="eqno">(5)<a class="headerlink" href="#equation-src-nonlinear-solver-4" title="Link to this equation">#</a></span>\[d_i = \sum_j |J_{ij}|s_j.\]</div>
+<p>The scaled residual <span class="math notranslate nohighlight">\(R_i/d_i\)</span> is then a weighted relative state error.
+This is true only if each <span class="math notranslate nohighlight">\(s_j\)</span> is the size of the quantity that the
+physics depends on. The gas energy is therefore scaled by the specific
+internal energy. The gas columns are measured in
+<span class="math notranslate nohighlight">\((u, e_{\mathrm{int}})\)</span>: the velocity column is
+<span class="math notranslate nohighlight">\(\partial R/\partial u + u\,\partial R/\partial E\)</span>.
+The Newton correction is measured in the same variables, with
+<span class="math notranslate nohighlight">\(\delta e_{\mathrm{int}} = \delta E - u\,\delta u\)</span>.</p>
+<p>The inner convergence metric is the root-mean-square of <span class="math notranslate nohighlight">\(R_i/d_i\)</span>. The
+outer tests use the maximum of <span class="math notranslate nohighlight">\(|R_i/d_i|\)</span>. The inner solve uses
+<code class="docutils literal notranslate"><span class="pre">inner.rtol</span></code> and <code class="docutils literal notranslate"><span class="pre">inner.atol</span></code>. The inner tolerance starts at
+<code class="docutils literal notranslate"><span class="pre">inner.rtol_max</span></code>. After each outer sweep, the solver sets the inner
+tolerance to <code class="docutils literal notranslate"><span class="pre">forcing_factor</span></code> times the RMS full residual of the outer check,
+limited to the interval from <code class="docutils literal notranslate"><span class="pre">inner.rtol</span></code> to <code class="docutils literal notranslate"><span class="pre">inner.rtol_max</span></code>. The
+tolerance does not increase.</p>
+</section>
+<section id="order-reduction">
+<h2>Order reduction<a class="headerlink" href="#order-reduction" title="Link to this heading">#</a></h2>
+<p>At an unresolved front, the P1 implicit system can have no admissible root. A
+typical case is the first cell ahead of a steep radiation front. Its linear
+profile must undershoot to fill the cell, so the Newton correction drives one
+control coefficient below zero. The Newton line then jams in one cell. The
+solver selects that cell in one of three ways:</p>
+<ol class="arabic simple">
+<li><p><strong>Energy floor.</strong> On two consecutive Newton iterations, the feasible or
+accepted step is less than <span class="math notranslate nohighlight">\(10^{-3}\)</span>, and the same cell clips it.
+The solver stops the inner solve at once with the reason <code class="docutils literal notranslate"><span class="pre">jammed</span></code>.</p></li>
+<li><p><strong>Flux cone.</strong> The closure clamps <span class="math notranslate nohighlight">\(|F_r|/(cE_r)\)</span> at one, so the
+residual has a kink on the cone. A Newton line that crosses the kink is not
+a descent direction, and the line search fails. When an inner solve fails
+without a floor jam, the solver selects the cell with a node or control
+point within <span class="math notranslate nohighlight">\(10^{-3}\)</span> of the cone.</p></li>
+<li><p><strong>Residual.</strong> The energy floor can also stop Newton before the feasible
+step collapses, for example at a breakout front. When the line search
+fails, the inner iteration limit is reached, or the outer iteration limit
+is reached, and no cell is selected above, the solver selects the cell
+with the largest scaled residual.</p></li>
+</ol>
+<p>The solver then solves the implicit system again with the jammed cell
+reduced to a
+finite-volume (P0) cell, as a safety fallback. In a P0 cell:</p>
+<ul class="simple">
+<li><p>The radiation energy, the radiation flux, the velocity and the total
+energy are constant across the cell. Row 0 of each equation carries the
+cell sum, so the cell conserves momentum and energy.</p></li>
+<li><p>During the solve, the specific volume in the evolved field is the cell mean
+at every node. The density, the ionization data, the temperature, the
+opacities and the minimum internal energy are then constant across the
+cell, and the internal energy can reach equilibrium with the radiation
+energy.</p></li>
+<li><p>The cell mean keeps the cell volume. The solve commits only the implicit
+variables, and the solver restores the specific volume after the solve.
+The hydro keeps its own specific volume.</p></li>
+</ul>
+<p>A reduced cell stays P0 for <code class="docutils literal notranslate"><span class="pre">radiation.newton.p0_lifetime</span></code> implicit
+stages (default 32). One stage does at most
+<code class="docutils literal notranslate"><span class="pre">radiation.newton.p0_max_resolves</span></code> such re-solves (default 4; 0 disables
+order reduction). If a failed solve names a cell that is already P0, from
+this stage or an earlier one, the implicit solve fails and the timestepper
+retries the step.</p>
+<p>The remaining P0 stages of each cell are in the field <code class="docutils literal notranslate"><span class="pre">radiation_p0</span></code>. A
+checkpoint keeps them, so a restart continues the same P0 cells. A rejected
+step restores them, so the retry starts from the P0 cells at step entry.</p>
+</section>
+<section id="code-structure">
+<h2>Code structure<a class="headerlink" href="#code-structure" title="Link to this heading">#</a></h2>
+<p>Two parts make the solve:</p>
+<ul class="simple">
+<li><p>The <strong>stage solver</strong> (<code class="docutils literal notranslate"><span class="pre">implicit::ImplicitStageSolver</span></code>,
+<code class="docutils literal notranslate"><span class="pre">src/solvers/implicit_stage_solver.cpp</span></code>). The timestepper owns it. It
+runs the order-reduction re-solves, the outer iteration, the inner Newton
+iteration, the line search, and the block-tridiagonal linear solve. It also
+classifies failures, restores the shared arrays after a failed solve, and
+prints the diagnostics.</p></li>
+<li><p>An <strong>implicit system</strong> (<code class="docutils literal notranslate"><span class="pre">implicit::ImplicitSystem</span></code>,
+<code class="docutils literal notranslate"><span class="pre">src/solvers/implicit_system.hpp</span></code>). A package implements this interface.
+The system supplies the physics: the unknowns and their Newton coordinates,
+the residual and the Jacobian, the feasible step of its admissible set, its
+lagged constitutive data, and its order reduction.</p></li>
+</ul>
+<p>The implicit radiation moments package is the only implicit system. The
+stage solver supports one system. A package that solves a local implicit
+problem by itself, for example the explicit-transport radiation-hydrodynamics
+package, keeps its own <code class="docutils literal notranslate"><span class="pre">update_implicit</span></code> method. The timestepper calls those
+methods first, and then the stage solver.</p>
+</section>
+<section id="configuration">
+<h2>Configuration<a class="headerlink" href="#configuration" title="Link to this heading">#</a></h2>
+<p>All controls are in <code class="docutils literal notranslate"><span class="pre">radiation.newton</span></code>:</p>
+<div class="highlight-lua notranslate"><div class="highlight"><pre><span></span><span class="nv">radiation</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nv">newton</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">    </span><span class="nv">report_statistics</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+<span class="w">    </span><span class="nv">check_jacobian</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+<span class="w">    </span><span class="nv">outer</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="nv">max_iter</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">16</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">rtol</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">5.0e-3</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">atol</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">    </span><span class="nv">inner</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">      </span><span class="nv">max_iter</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">16</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">rtol</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.0e-6</span><span class="p">,</span>
+<span class="w">      </span><span class="c1">-- rtol_max = 1.0e-3, -- optional; defaults to rtol (no forcing)</span>
+<span class="w">      </span><span class="nv">forcing_factor</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.5</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">atol</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.0</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">step_tol</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.0e-12</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">max_line_search</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">18</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">armijo</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.0e-4</span><span class="p">,</span>
+<span class="w">      </span><span class="nv">fraction_to_boundary</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.99</span><span class="p">,</span>
+<span class="w">    </span><span class="p">},</span>
+<span class="w">  </span><span class="p">},</span>
+<span class="p">}</span>
+</pre></div>
+</div>
+<p>The values shown are the defaults. <code class="docutils literal notranslate"><span class="pre">report_statistics</span></code> prints the solver
+diagnostics to stderr. It does not change the converged solution, but it adds
+host copies and is slow. Set <code class="docutils literal notranslate"><span class="pre">check_jacobian</span> <span class="pre">=</span> <span class="pre">true</span></code> to run the
+finite-difference Jacobian diagnostic. That diagnostic adds residual
+evaluations and is not suitable for production runs.</p>
+<p>See <a class="reference internal" href="schema_reference.html"><span class="doc">Input Deck Reference</span></a> for the generated input reference.</p>
+</section>
+</section>
+
+
+                </article>
+              
+
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="time_integration.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Time integration</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="limiters.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Limiters</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item"><div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> Contents
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#implicit-system">Implicit system</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#equation-rows">Equation rows</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#newton-coordinates">Newton coordinates</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#inner-newton-iteration">Inner Newton iteration</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#outer-constitutive-iteration">Outer constitutive iteration</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#scaling-and-convergence">Scaling and convergence</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#order-reduction">Order reduction</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#code-structure">Code structure</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#configuration">Configuration</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+<div class="bd-footer-content__inner container">
+  
+  <div class="footer-item">
+    
+<p class="component-author">
+By Brandon L. Barker
+</p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+
+  <p class="copyright">
+    
+      © Copyright 2024-2026, Brandon L. Barker.
+      <br/>
+    
+  </p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+</div>
+          </footer>
+        
+
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9"></script>
+
+  <footer class="bd-footer">
+  </footer>
+  </body>
+</html>
