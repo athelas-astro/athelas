@@ -8,6 +8,7 @@
 #include "geometry/mesh.hpp"
 #include "gravity/gravity_package.hpp"
 #include "gravity/gravity_potential.hpp"
+#include "gravity/gravity_pressure.hpp"
 #include "kokkos_abstraction.hpp"
 #include "loop_layout.hpp"
 #include "pgen/problem_in.hpp"
@@ -85,13 +86,7 @@ auto GravityPackage::update_explicit(const StageData &stage_data,
   // interior mesh velocity used by the gravity-pressure energy companion.
   compute_mesh_velocity(mesh, interface, dtau_dt, idx_vstar);
 
-  if (model_ == GravityModel::Spherical) {
-    gravity_update<GravityModel::Spherical>(mesh, basis, interface, dtau_dt,
-                                            stage, idx_vstar);
-  } else [[unlikely]] {
-    gravity_update<GravityModel::Constant>(mesh, basis, interface, dtau_dt,
-                                           stage, idx_vstar);
-  }
+  gravity_update(mesh, basis, interface, dtau_dt, stage, idx_vstar);
 
   return UpdateStatus::Success;
 }
@@ -125,6 +120,42 @@ void GravityPackage::update_split(const Mesh &mesh,
 }
 
 template <GravityModel Model>
+void GravityPackage::compute_gravity_pressure(const Mesh &mesh) const {
+  gravity_pressure<Model>(mesh, gval_, gravity_pressure_);
+}
+
+void GravityPackage::reconstruct_face_pressure(StageData &stage_data) const {
+  const auto &mesh = stage_data.mesh();
+  const int nNodes = mesh.n_nodes();
+  const IndexRange ib(mesh.domain<Domain::Interior>());
+
+  auto derived = stage_data.get_field("derived");
+  auto offset =
+      stage_data.get_field<AthelasArray2D<double>>("face_pressure_offset");
+  const int idx_pre = stage_data.var_index("derived", "pressure");
+  auto phi = stage_data.basis().phi();
+  auto pi_g = gravity_pressure_;
+
+  athelas::par_for(
+      DEFAULT_FLAT_LOOP_PATTERN, "Gravity :: Hydrostatic face pressure",
+      DevExecSpace(), ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
+        for (int side = 0; side < 2; ++side) {
+          const int face = (side == 0) ? 0 : nNodes + 1;
+          double trace = pi_g(i, face);
+          for (int q = 0; q < nNodes; ++q) {
+            trace +=
+                phi(i, face, q) * (derived(i, q + 1, idx_pre) - pi_g(i, q + 1));
+          }
+          const bool admissible = trace > 0.0 && Kokkos::isfinite(trace);
+          offset(i, side) =
+              admissible ? trace - derived(i, face, idx_pre) : 0.0;
+          if (admissible) {
+            derived(i, face, idx_pre) = trace;
+          }
+        }
+      });
+}
+
 void GravityPackage::gravity_update(const Mesh &mesh, const NodalBasis &basis,
                                     AthelasArray2D<double> interface,
                                     AthelasArray2D<double> dtau_dt,
@@ -134,79 +165,14 @@ void GravityPackage::gravity_update(const Mesh &mesh, const NodalBasis &basis,
   static const IndexRange ib(mesh.domain<Domain::Interior>());
   static const IndexRange qb(nNodes);
 
-  auto r = mesh.nodal_grid();
   auto sqrt_gm = mesh.sqrt_gm();
   auto dm_deta = mesh.dm_deta();
-  auto enclosed_mass = mesh.enclosed_mass();
   auto weights = mesh.weights();
   auto phi = basis.phi();
   auto dphi = basis.dphi();
   auto inv_mkk = basis.inv_mass_matrix();
   auto pi_g = gravity_pressure_;
   auto velocity = tau_dot_mesh_velocity_;
-
-  const double gval = gval_;
-  // Gravity pressure Pi: the discrete variational derivative of the
-  // gravitational potential energy W_h w.r.t. the specific volume,
-  //   M Pi = J^T M (-g/A),
-  // where J is the tangent of Mesh::reconstruct_mesh (tau -> spherical volume
-  // coordinate). It is built as the reverse-mode sweep of that reconstruction:
-  // an inward (outer -> inner) prefix scan whose face accumulator lambda_right
-  // is the potential of all exterior cells, plus the transpose of the
-  // within-cell placement (high-order integration matrix, or the frozen
-  // mass-fraction fallback). Anchoring lambda = 0 at the surface gives the
-  // well-conditioned gauge P = Pi + p_surface for a star. Making Pi the exact
-  // adjoint of the reconstruction is what lets the weak energy source conserve
-  // hydrodynamic + gravitational energy at P1; see docs/src/gravity.rst.
-  const auto high_order = mesh.node_placement_high_order();
-  athelas::par_scan(
-      DEFAULT_FLAT_LOOP_PATTERN, "Gravity :: Adjoint pressure", DevExecSpace(),
-      ib.s, ib.e,
-      KOKKOS_CLASS_LAMBDA(const int k, double &lambda_right,
-                          const bool is_final) {
-        const int i = ib.e - (k - ib.s);
-        Kokkos::Array<double, MAX_ORDER> a;
-        double cell_adjoint = 0.0;
-        for (int q = 0; q < nNodes; ++q) {
-          double accel = -gval;
-          if constexpr (Model == GravityModel::Spherical) {
-            const double radius = r(i, q + 1);
-            accel = -constants::G_GRAV * enclosed_mass(i, q + 1) /
-                    (radius * radius);
-          }
-          a[q] = -weights(q) * dm_deta(i, q) * accel / sqrt_gm(i, q + 1);
-          cell_adjoint += a[q];
-        }
-
-        if (is_final) {
-          const bool ho = high_order(i) != 0;
-          const double mass_left = enclosed_mass(i, 0);
-          const double mass_width = enclosed_mass(i, nNodes + 1) - mass_left;
-          pi_g(i, nNodes + 1) = lambda_right;
-          for (int p = 0; p < nNodes; ++p) {
-            double local_adjoint = 0.0;
-            if (ho) {
-              for (int q = 0; q < nNodes; ++q) {
-                local_adjoint += mesh.integration_matrix(q, p) * a[q];
-              }
-              pi_g(i, p + 1) = lambda_right + local_adjoint / weights(p);
-            } else {
-              for (int q = 0; q < nNodes; ++q) {
-                const double theta =
-                    (mass_width > 0.0)
-                        ? Kokkos::clamp((enclosed_mass(i, q + 1) - mass_left) /
-                                            mass_width,
-                                        0.0, 1.0)
-                        : 0.5;
-                local_adjoint += theta * a[q];
-              }
-              pi_g(i, p + 1) = lambda_right + local_adjoint;
-            }
-          }
-          pi_g(i, 0) = lambda_right + cell_adjoint;
-        }
-        lambda_right += cell_adjoint;
-      });
 
   // Gravity updates
   athelas::par_for(
@@ -231,8 +197,9 @@ void GravityPackage::gravity_update(const Mesh &mesh, const NodalBasis &basis,
 
         // Momentum: the weak pressure operator (interior - boundary +
         // curvature) applied to pi_g.  The hydro pressure flux applies the same
-        // operator to P, so a hydrostatic state P = pi_g + const cancels
-        // through it exactly.
+        // operator to P. With the hydrostatic face traces of fill_derived, a
+        // state P = pi_g + const has p* = pi_g + const at every face, so it
+        // cancels through the operator to roundoff.
         const double curvature =
             pi_g(i, q + 1) * geometric_weak_eta_derivative(
                                  phi, dphi, sqrt_gm, weights, i, q, nNodes);
@@ -581,8 +548,19 @@ auto GravityPackage::min_timestep(const StageData &stage_data,
   return dt_out;
 }
 
-void GravityPackage::fill_derived(StageData & /*stage_data*/,
-                                  const TimeStepInfo & /*dt_info*/) const {}
+void GravityPackage::fill_derived(StageData &stage_data,
+                                  const TimeStepInfo & /*dt_info*/) const {
+  if (split_) {
+    return;
+  }
+  const auto &mesh = stage_data.mesh();
+  if (model_ == GravityModel::Spherical) {
+    compute_gravity_pressure<GravityModel::Spherical>(mesh);
+  } else [[unlikely]] {
+    compute_gravity_pressure<GravityModel::Constant>(mesh);
+  }
+  reconstruct_face_pressure(stage_data);
+}
 
 [[nodiscard]] KOKKOS_FUNCTION auto GravityPackage::name() const noexcept
     -> std::string_view {

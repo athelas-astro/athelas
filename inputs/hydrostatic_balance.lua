@@ -1,9 +1,11 @@
 local config = {}
 
--- Polytrope parameters
+-- Polytrope structure P = K rho^(1 + 1/n) of an ideal gas with adiabatic
+-- index gamma. gamma = 1 + 1/n makes the star isentropic.
 local rho_c = 150.0
 local poly_k = 1.0e15
 local poly_n = 1.5
+local gamma = 5.0 / 3.0
 
 -- Central pressure of a polytrope, P = K rho^(1 + 1/n).
 local function central_pressure(k, n, rho)
@@ -26,6 +28,8 @@ config.problem = {
   params = {
     rho_c = rho_c,
     p_threshold = p_threshold,
+    k = poly_k,
+    n = poly_n,
   },
 }
 
@@ -81,18 +85,20 @@ config.gravity = {
   model = "spherical",
   gval = 1000.0,
   limiter_energy_correction = true,
+  -- Start from the discrete equilibrium of the scheme, so the star stays still
+  -- to roundoff.
+  discrete_equilibrium = true,
 }
 
 config.time = {
-  t_end = 300.0,
+  t_end = 600.0,
   nlim = -1,
   integrator = "EX_SSPRK54",
 }
 
 config.eos = {
-  type = "polytropic",
-  k = poly_k,
-  n = poly_n,
+  type = "ideal",
+  gamma = gamma,
 }
 
 return config

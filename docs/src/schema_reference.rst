@@ -354,6 +354,11 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - Default
      - Required
      - Description
+   * - ``discrete_equilibrium``
+     - bool
+     - ``false``
+     - No
+     - Correct the initial state to the discrete hydrostatic equilibrium of coupled gravity, P = Pi + c at every node. Sets the specific internal energy at fixed density, with the Saha pressure inversion when ionization is on. With radiation (requires ionization), the M1 closure radiation pressure supports the star and the radiation is kept in LTE with the gas. Not supported with the polytropic EOS.
    * - ``gval``
      - double
      - —

@@ -694,6 +694,8 @@ ProblemIn::ProblemIn(
         gravity.get_or("limiter_energy_correction", false);
     params_->add("gravity.limiter_energy_correction",
                  limiter_energy_correction);
+    params_->add("gravity.discrete_equilibrium",
+                 gravity.get_or("discrete_equilibrium", false));
     if (gmodel == "constant" && gval <= 0.0) {
       throw_athelas_error(
           "Constant gravitational potential requested but g <= 0.0!");

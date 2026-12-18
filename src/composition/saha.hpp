@@ -2,7 +2,9 @@
 
 #include <cmath>
 #include <expected>
+#include <functional>
 #include <limits>
+#include <vector>
 
 #include "Kokkos_Macros.hpp"
 #include "atom/atom.hpp"
@@ -1041,5 +1043,24 @@ void compute_temperature_with_saha(StageData &stage_data, const Mesh &mesh,
 // energy inversion, and the face internal energy is not used. Domain
 // boundary faces are skipped. The nodal temperatures must be current.
 void compute_face_saha_states(StageData &stage_data, const Mesh &mesh);
+
+// At every interior node: set the specific total energy from the gas
+// temperature in `derived` and the Saha state of the last solve, and keep the
+// velocity. Use after compute_temperature_with_saha<EOSInversion::Pressure>.
+// Requires ionization.
+void set_energy_from_saha_temperature(StageData &stage_data, const Mesh &mesh);
+
+// At every interior node, split the total pressure between the gas and an
+// extra pressure that depends on the gas temperature: solve
+//   P_gas(rho, T) + extra_pressure(i, q, T) = total
+// for the gas pressure, with T from the coupled Saha pressure inversion, by
+// bisection on [0, total]. The bracket holds when extra_pressure does not
+// decrease with T. total is indexed (i - ilo) * nnodes + q and must be
+// positive. The solution is left in the nodal derived pressure and gas
+// temperature and in the Saha state. Requires ionization. A residual above
+// 1e-6 of the total (no root in the bracket) is an error.
+void split_total_pressure(
+    StageData &stage_data, const Mesh &mesh, const std::vector<double> &total,
+    const std::function<double(int, int, double)> &extra_pressure);
 
 } // namespace athelas::atom

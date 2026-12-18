@@ -51,9 +51,13 @@ auto ImplicitRadiationMomentsPackage::refresh_frame_velocity(
   const auto &eos = stage.eos();
   auto eos_lambda = scratch_.eos_lambda;
   auto lagged_contact = lagged_contact_;
+  auto pressure_offset =
+      stage.get_field<AthelasArray2D<double>>("face_pressure_offset");
 
-  // Gas pressure and sound speed at trace q of interior cell i. A trace
-  // without a valid gas state keeps the stage value.
+  // Gas pressure and sound speed at trace q (0 or nq + 1) of interior cell i.
+  // The pressure is the EOS trace plus the face pressure offset of the stage,
+  // as Hydro sees it. A trace without a valid gas state keeps the stage value,
+  // which already includes the offset.
   const auto trace_thermodynamics =
       KOKKOS_LAMBDA(const int i, const int q)->Kokkos::pair<double, double> {
     const auto gas =
@@ -61,7 +65,8 @@ auto ImplicitRadiationMomentsPackage::refresh_frame_velocity(
     if (!gas.valid) {
       return {derived(i, q, idx_pressure), derived(i, q, idx_sound_speed)};
     }
-    return {gas.pressure, gas.sound_speed};
+    const int side = (q == 0) ? 0 : 1;
+    return {gas.pressure + pressure_offset(i, side), gas.sound_speed};
   };
 
   bc::ghost_fill(state, stage, bcs_);

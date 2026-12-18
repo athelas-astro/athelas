@@ -14,8 +14,13 @@ namespace athelas::pgen::hydrostatic_balance {
  * @brief Initialize hydrostatic balance self gravity test
  **/
 void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
-  athelas_requires(pin->param()->get<std::string>("eos.type") == "polytropic",
-                   "Hydrostatic balance requires polytropic eos!");
+  // The structure is a polytrope P = K rho^(1 + 1/n). With the polytropic EOS
+  // K and n are the EOS parameters. With the ideal EOS, K is problem.params.k
+  // and n is problem.params.n, by default 1 / (gamma - 1) (an isentropic
+  // star).
+  const auto eos_type = pin->param()->get<std::string>("eos.type");
+  athelas_requires(eos_type == "polytropic" || eos_type == "ideal",
+                   "Hydrostatic balance requires the polytropic or ideal EOS!");
 
   auto evolved = mesh_state(0).get_field("evolved");
   auto derived = mesh_state(0).get_field("derived");
@@ -39,8 +44,18 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
       pin->param()->get<double>("problem.params.velocity_amplitude", 0.0);
   const double r_outer = mesh->get_x_r();
 
-  const auto polytropic_k = pin->param()->get<double>("eos.k");
-  const auto polytropic_n = pin->param()->get<double>("eos.n");
+  const bool ideal = eos_type == "ideal";
+  athelas_requires(!ideal || pin->param()->contains("problem.params.k"),
+                   "Hydrostatic balance with the ideal EOS requires "
+                   "problem.params.k!");
+  const auto polytropic_k = ideal
+                                ? pin->param()->get<double>("problem.params.k")
+                                : pin->param()->get<double>("eos.k");
+  const auto polytropic_n =
+      ideal ? pin->param()->get<double>(
+                  "problem.params.n",
+                  1.0 / (pin->param()->get<double>("eos.gamma") - 1.0))
+            : pin->param()->get<double>("eos.n");
 
   const auto &eos = mesh_state.eos();
   const double gamma = gamma1(eos);
@@ -50,9 +65,8 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
     return std::pow(p / polytropic_k, polytropic_n / (polytropic_n + 1.0));
   };
 
-  auto solver = HydrostaticEquilibrium(rho_c, p_thresh,
-                                       pin->param()->get<double>("eos.k"),
-                                       pin->param()->get<double>("eos.n"));
+  auto solver =
+      HydrostaticEquilibrium(rho_c, p_thresh, polytropic_k, polytropic_n);
   solver.solve(mesh_state, mesh, pin);
 
   athelas::par_for(

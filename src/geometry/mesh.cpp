@@ -532,6 +532,18 @@ auto Mesh::enclosed_mass(const int ix, const int q) const noexcept -> double {
   return mass_r_(ix, q);
 }
 
+void Mesh::offset_enclosed_mass(const double mass) {
+  const int nNodes = nNodes_;
+  auto mass_r = mass_r_;
+  athelas::par_for(
+      DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: Offset enclosed mass", DevExecSpace(),
+      get_ilo(), get_ihi(), KOKKOS_LAMBDA(const int i) {
+        for (int q = 0; q < nNodes + 2; ++q) {
+          mass_r(i, q) += mass;
+        }
+      });
+}
+
 /**
  * Compute cell centers of masses reference coordinates
  **/

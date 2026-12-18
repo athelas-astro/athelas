@@ -34,10 +34,13 @@ using detail::newton_index;
 constexpr double equilibrium_speed_smoothing = 1.0e-3;
 
 // The gas pressure at a face trace of the iterate u, and its derivative with
-// respect to the specific internal energy (with_derivative). A trace without
-// a valid gas state (face_gas_state) takes the lagged pressure of the last
-// refresh, with zero derivative: the residual and the Jacobian take the same
-// branch at the same state.
+// respect to the specific internal energy (with_derivative). The pressure is
+// the EOS trace plus the face pressure offset of the stage (the hydrostatic
+// face reconstruction of coupled gravity, zero otherwise); the offset is fixed
+// over the solve, so it does not change the derivative. A trace without a
+// valid gas state (face_gas_state) takes the lagged pressure of the last
+// refresh, which already includes the offset, with zero derivative: the
+// residual and the Jacobian take the same branch at the same state.
 struct FacePressure {
   double pressure;
   double d_pressure_d_sie;
@@ -47,14 +50,15 @@ template <typename Phi, typename State, typename Lambda>
 KOKKOS_INLINE_FUNCTION auto
 face_pressure(const eos::EOS &eos, const Phi &phi, const State &u,
               const Lambda &eos_lambda, const int i, const int q, const int nq,
-              const double lagged_pressure, const bool with_derivative)
-    -> FacePressure {
+              const double pressure_offset, const double lagged_pressure,
+              const bool with_derivative) -> FacePressure {
   const auto gas = detail::face_gas_state(eos, phi, u, eos_lambda, i, q, nq,
                                           with_derivative);
   if (!gas.valid) {
     return {.pressure = lagged_pressure, .d_pressure_d_sie = 0.0};
   }
-  return {.pressure = gas.pressure, .d_pressure_d_sie = gas.d_pressure_d_sie};
+  return {.pressure = gas.pressure + pressure_offset,
+          .d_pressure_d_sie = gas.d_pressure_d_sie};
 }
 
 // The traces on both sides of face i: density, fluid velocity and the
@@ -321,6 +325,8 @@ void ImplicitRadiationMomentsPackage::evaluate_residual(
 
   auto evolved = stage_data.get_field("evolved");
   auto interface = stage_data.get_field<AthelasArray2D<double>>("interface");
+  auto pressure_offset =
+      stage_data.get_field<AthelasArray2D<double>>("face_pressure_offset");
   const auto &eos = stage_data.eos();
   const auto &opac = stage_data.opac();
   const bool spherical = spherical_;
@@ -414,10 +420,12 @@ void ImplicitRadiationMomentsPackage::evaluate_residual(
         if (iterate_frame) {
           const double p_l =
               face_pressure(eos, phi, state, eos_lambda, i - 1, nq + 1, nq,
+                            pressure_offset(i - 1, 1),
                             lagged_contact.pressure_left(i), false)
                   .pressure;
           const double p_r =
               face_pressure(eos, phi, state, eos_lambda, i, 0, nq,
+                            pressure_offset(i, 0),
                             lagged_contact.pressure_right(i), false)
                   .pressure;
           vstar = fluid::contact_velocity(lagged_contact.z_left(i),
@@ -607,6 +615,8 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
 
   auto evolved = stage_data.get_field("evolved");
   auto interface = stage_data.get_field<AthelasArray2D<double>>("interface");
+  auto pressure_offset =
+      stage_data.get_field<AthelasArray2D<double>>("face_pressure_offset");
   const int idx_tau = stage_data.var_index("evolved", "specific_volume");
   const int idx_vstar = stage_data.var_index("interface", "interface_velocity");
 
@@ -660,8 +670,10 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
         FacePressure gas_r{};
         if (interior) {
           gas_l = face_pressure(eos, phi, work, eos_lambda, i - 1, nq + 1, nq,
+                                pressure_offset(i - 1, 1),
                                 lagged_contact.pressure_left(i), true);
           gas_r = face_pressure(eos, phi, work, eos_lambda, i, 0, nq,
+                                pressure_offset(i, 0),
                                 lagged_contact.pressure_right(i), true);
           vstar = fluid::contact_velocity(
               lagged_contact.z_left(i), lagged_contact.z_right(i), face.v_left,

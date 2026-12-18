@@ -522,8 +522,9 @@ class HDF5Writer {
     create_group(base_group);
 
     for (const auto &field_name : mesh_state.list_fields()) {
-      // skip list
-      if (field_name == "dtau_dt") {
+      // skip list: stage work fields that fill_derived and the hydro update
+      // regenerate
+      if (field_name == "dtau_dt" || field_name == "face_pressure_offset") {
         continue;
       }
       write_field(mesh_state, field_name, base_group, stage);

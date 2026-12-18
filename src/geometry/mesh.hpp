@@ -73,6 +73,9 @@ class Mesh {
   void compute_mass_measure(AthelasArray3D<double> evolved);
   void compute_mass_r(AthelasArray3D<double> evolved);
   [[nodiscard]] auto enclosed_mass(int ix, int iN) const noexcept -> double;
+  // Add a mass interior to the domain (for example the mass removed by a mass
+  // cut) to the enclosed mass of every interior face and node.
+  void offset_enclosed_mass(double mass);
   void compute_center_of_mass(AthelasArray3D<double> evolved);
   void compute_center_of_mass_radius(AthelasArray3D<double> derived);
 
