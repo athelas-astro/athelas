@@ -103,8 +103,27 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
     *mesh = Mesh(pin, mass_coordinate);
   }
 
+  // The CSM cells use the volume map (X = r^3 / 3 affine in the reference
+  // coordinate).
+  // The ejecta keep the radius map, which holds the homologous velocity
+  // exactly.
+  const auto x_l_h =
+      Kokkos::create_mirror_view_and_copy(HostMemSpace(), mesh->x_l());
+  constexpr double FACE_TOL = 1.0e-10;
+  int i_csm = ib.e + 1;
+  for (int i = ib.s; i <= ib.e; ++i) {
+    if (x_l_h(i) >= rstar * (1.0 - FACE_TOL)) {
+      i_csm = i;
+      break;
+    }
+  }
+  if (i_csm <= ib.e) {
+    mesh->set_cell_map(i_csm, ib.e, CellMap::Volume);
+  }
+
   // We use cell centers for setting up the profile to avoid intense gradients.
   auto r = mesh->centers();
+  auto r_node = mesh->nodal_grid();
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "Pgen :: EjectaCSM (1)", DevExecSpace(), ib.s,
       ib.e, KOKKOS_LAMBDA(const int i) {
@@ -131,7 +150,7 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
           // exactly at the nodes. A cell-center value would be a velocity
           // jump at every face, and an outward velocity at the reflecting
           // center.
-          const double vel = vmax * (mesh->node_coordinate(i, q) / rstar);
+          const double vel = vmax * (r_node(i, q + 1) / rstar);
           evolved(i, q, idx_tau) = 1.0 / rho;
           evolved(i, q, idx_vel) = vel;
           evolved(i, q, idx_ener) = (pressure / gm1 / rho) + 0.5 * vel * vel;

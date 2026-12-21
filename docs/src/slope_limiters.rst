@@ -45,10 +45,7 @@ Boundary elements
 
 A limiter compares an element with its neighbor elements. An element at a
 boundary has a neighbor element on one side only.
-The limiters are one-sided at every boundary. Each limiter forms
-the slopes from an element to its two neighbors, and at a boundary element
-the slope toward the boundary takes the value of the slope toward the
-interior neighbor.
+Each limiter forms the slopes from an element to its two neighbors.
 
 Fluid limiter variables
 -----------------------
@@ -214,6 +211,14 @@ coefficient with the local width :math:`h_i`. The limiter does not limit the
 cell average (:math:`k = 0`). The conservative correction then resets it to
 keep the mass-weighted average (see `Conservation on the reference-mass
 mesh`_).
+
+At a reflecting boundary the ghost element is the mirror image of the boundary
+element. Mode :math:`k` of the ghost is :math:`s(-1)^k u_i^{(k)}`, with
+:math:`s = -1` for the velocity and the radiation flux and :math:`s = 1` for
+the other variables. For the velocity and the radiation flux at an even
+:math:`k`, the difference of mode :math:`k-1` across the wall is therefore
+zero by symmetry. It is not a bound, and the limiter does not use that side
+for these modes.
 
 
 The Fu--Shu troubled-cell indicator

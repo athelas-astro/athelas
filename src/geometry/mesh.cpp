@@ -47,7 +47,9 @@ Mesh::Mesh(const ProblemIn *pin, const grid::CoordinateProvider &provider,
       sqrt_gm_("Sqrt Gamma", mSize_, nNodes_ + 2),
       integration_matrix_("Integration matrix", nNodes_, nNodes_),
       grid_("Mesh", mSize_, nNodes_ + 2),
-      node_placement_high_order_("Node placement high order", mSize_) {
+      node_placement_high_order_("Node placement high order", mSize_),
+      cell_map_("Cell map", mSize_) {
+  spherical_ = geometry_ == "spherical";
   std::vector<double> tmp_nodes(nNodes_);
   std::vector<double> tmp_weights(nNodes_);
 
@@ -242,6 +244,7 @@ void Mesh::copy_from(const Mesh &other) {
   xL_ = other.xL_;
   xR_ = other.xR_;
   geometry_ = other.geometry_;
+  spherical_ = other.spherical_;
 
   Kokkos::deep_copy(nodes_, other.nodes_);
   Kokkos::deep_copy(weights_, other.weights_);
@@ -257,6 +260,39 @@ void Mesh::copy_from(const Mesh &other) {
   Kokkos::deep_copy(grid_, other.grid_);
   Kokkos::deep_copy(node_placement_high_order_,
                     other.node_placement_high_order_);
+  Kokkos::deep_copy(cell_map_, other.cell_map_);
+}
+
+void Mesh::set_cell_map(const int start, const int end, const CellMap map) {
+  const int ilo = get_ilo();
+  const int ihi = get_ihi();
+  athelas_requires(ilo <= start && start <= end && end <= ihi,
+                   "Mesh::set_cell_map: the range must be interior cells.");
+  const auto range = Kokkos::make_pair(start, end + 1);
+  Kokkos::deep_copy(Kokkos::subview(cell_map_, range), static_cast<int>(map));
+
+  // The volume-map nodes are not affine in r, so the operators must use the
+  // mapped Jacobian from dm_deta, as they do after reconstruct_mesh.
+  Kokkos::deep_copy(Kokkos::subview(node_placement_high_order_, range),
+                    map == CellMap::Volume ? 1 : 0);
+  place_nodes(start, end);
+}
+
+auto Mesh::cell_map() const -> AthelasArray1D<int> { return cell_map_; }
+
+void Mesh::place_nodes(const int start, const int end) {
+  athelas::par_for(
+      DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: Place nodes", DevExecSpace(), start,
+      end, KOKKOS_CLASS_LAMBDA(const int i) {
+        grid_(i, 0) = x_l_(i);
+        sqrt_gm_(i, 0) = get_sqrt_gm(x_l_(i));
+        for (int q = 1; q < nNodes_ + 1; q++) {
+          grid_(i, q) = node_coordinate(i, q - 1);
+          sqrt_gm_(i, q) = get_sqrt_gm(grid_(i, q));
+        }
+        grid_(i, nNodes_ + 1) = x_l_(i + 1);
+        sqrt_gm_(i, nNodes_ + 1) = get_sqrt_gm(x_l_(i + 1));
+      });
 }
 
 /**
@@ -339,18 +375,7 @@ void Mesh::finalize_from_edges(HostArray1D<double> x_l_h,
   Kokkos::deep_copy(centers_, centers_h);
   Kokkos::deep_copy(x_l_, x_l_h);
 
-  athelas::par_for(
-      DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: Finalize grid", DevExecSpace(),
-      ilo - 1, ihi + 1, KOKKOS_CLASS_LAMBDA(const int i) {
-        grid_(i, 0) = x_l_(i);
-        sqrt_gm_(i, 0) = get_sqrt_gm(x_l_(i));
-        for (int q = 1; q < nNodes_ + 1; q++) {
-          grid_(i, q) = node_coordinate(i, q - 1);
-          sqrt_gm_(i, q) = get_sqrt_gm(grid_(i, q));
-        }
-        grid_(i, nNodes_ + 1) = x_l_(i + 1);
-        sqrt_gm_(i, nNodes_ + 1) = get_sqrt_gm(x_l_(i + 1));
-      });
+  place_nodes(ilo - 1, ihi + 1);
 }
 
 /**
@@ -393,7 +418,9 @@ void Mesh::create_log_grid() {
 
 /**
  * Compute the fixed reference mass measure from the initial geometry and
- * density.
+ * density: dm/deta = rho dX/deta at each node, with X the volume coordinate.
+ * The cell map sets dX/deta: r_q^2 (r_R - r_L) for CellMap::Radius, and the
+ * constant X_R - X_L for CellMap::Volume.
  *
  * NOTE: dm_deta_ (and mass_r_ in compute_mass_r) are computed once at init and
  * are assumed time-invariant thereafter -- reconstruct_mesh never recomputes
@@ -411,10 +438,15 @@ void Mesh::compute_mass_measure(AthelasArray3D<double> evolved) {
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: Compute mass", DevExecSpace(), ilo,
       ihi, KOKKOS_CLASS_LAMBDA(const int i) {
+        const bool volume_map =
+            cell_map_(i) == static_cast<int>(CellMap::Volume);
+        const double dX_cell =
+            coordinate_volume(x_l_(i + 1)) - coordinate_volume(x_l_(i));
         double mass = 0.0;
         for (int q = 0; q < nNodes_; q++) {
           const double rho = 1.0 / evolved(i, q, idx_tau);
-          dm_deta_(i, q) = sqrt_gm_(i, q + 1) * rho * widths_(i);
+          dm_deta_(i, q) = volume_map ? rho * dX_cell
+                                      : sqrt_gm_(i, q + 1) * rho * widths_(i);
           mass += weights_(q) * dm_deta_(i, q);
         }
         mass_(i) = mass;
@@ -690,9 +722,9 @@ void Mesh::reconstruct_mesh(AthelasArray3D<double> evolved,
         }
         grid_(i, nNodes_ + 1) = x_l_(i + 1);
         sqrt_gm_(i, nNodes_ + 1) = get_sqrt_gm(grid_(i, nNodes_ + 1));
-        // Ghost interior nodes are placed affinely (node_coordinate), i.e. the
-        // fallback style. Gravity never sources ghosts, but keep the flag
-        // consistent.
+        // Ghost interior nodes are placed affinely (node_coordinate; ghosts
+        // always use the radius map), i.e. the fallback style. Gravity never
+        // sources ghosts, but keep the flag consistent.
         node_placement_high_order_(i) = 0;
       });
 }

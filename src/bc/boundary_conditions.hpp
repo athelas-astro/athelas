@@ -17,6 +17,20 @@ class StageData;
 
 namespace athelas::bc {
 
+// The sides (inner, outer) of one system whose ghost holds a neighbor element:
+// the wrapped element (periodic) or the mirror image (reflecting). The ghost
+// of an open side is a copy of the edge element, not a neighbor.
+// Used by the limiter to denote when to use the ghost for limiting.
+auto ghost_neighbors(const Kokkos::Array<BoundaryConditionData, 2> &bcs)
+    -> Kokkos::Array<bool, 2>;
+
+// The sides (inner, outer) of one system whose ghost is the mirror image of
+// the edge element.
+auto reflecting_sides(const Kokkos::Array<BoundaryConditionData, 2> &bcs)
+    -> Kokkos::Array<bool, 2>;
+
+// Fill the ghosts. A reflecting side holds the mirror image of the edge
+// element, any other side a copy of it (periodic: of the opposite edge).
 void ghost_fill(const MeshState &mesh_state, BoundaryConditions *bcs);
 void ghost_fill(const StageData &stage_data, BoundaryConditions *bcs);
 void ghost_fill(AthelasArray3D<double> U, const StageData &stage_data,

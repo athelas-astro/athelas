@@ -8,6 +8,9 @@ namespace athelas {
 
 class Mesh;
 class ProblemIn;
+namespace bc {
+struct BoundaryConditions;
+} // namespace bc
 
 /**
  * @brief Owns limiter configurations for slope and bound enforcing limiters.
@@ -15,7 +18,8 @@ class ProblemIn;
 class LimiterSuite {
  public:
   LimiterSuite() = default;
-  LimiterSuite(const Mesh *mesh, const ProblemIn *pin);
+  LimiterSuite(const Mesh *mesh, const ProblemIn *pin,
+               bc::BoundaryConditions *bcs);
 
   void limit_slopes(StageData &stage_data);
   void apply_fluid_bounds(StageData &stage_data) const;
@@ -34,6 +38,8 @@ class LimiterSuite {
   bool radiation_bel_enabled_{true};
 
   bel::BoundLimiterConfig bel_config_{};
+
+  bc::BoundaryConditions *bcs_{};
 
   SlopeLimiter fluid_slope_limiter_{Unlimited()};
   SlopeLimiter radiation_slope_limiter_{Unlimited()};

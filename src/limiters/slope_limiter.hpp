@@ -32,12 +32,13 @@ class WENO {
   WENO(const bool enabled, const Mesh *mesh, IndexRange &vb, const int order,
        const double gamma_i, const double gamma_l, const double gamma_r,
        const double weno_p, const bool characteristic, const bool tci_opt,
-       const double tci_val)
+       const double tci_val, const Kokkos::Array<bool, 2> &two_sided)
       : enabled_(enabled), order_(order), nvars_(vb.size()), gamma_i_(gamma_i),
         gamma_l_(gamma_l), gamma_r_(gamma_r), weno_p_(weno_p),
         characteristic_(characteristic), tci_opt_(tci_opt), tci_val_(tci_val),
-        vb_(vb), modified_polynomial_("modified_polynomial",
-                                      mesh->n_elements() + 2, 3, order),
+        two_sided_(two_sided), vb_(vb),
+        modified_polynomial_("modified_polynomial", mesh->n_elements() + 2, 3,
+                             order),
         u_k_("modal coefficients", mesh->n_elements() + 2, order, vb.size()),
         u_k_unlimited_("unlimited modal coefficients", mesh->n_elements() + 2,
                        order, vb.size()),
@@ -74,6 +75,8 @@ class WENO {
   bool characteristic_{};
   bool tci_opt_{};
   double tci_val_{};
+  // Inner, outer: the ghost is a neighbor element there (bc::ghost_neighbors).
+  Kokkos::Array<bool, 2> two_sided_{};
   IndexRange vb_;
 
   AthelasArray3D<double> modified_polynomial_;
@@ -98,10 +101,11 @@ class TVDMinmod {
   TVDMinmod() = default;
   TVDMinmod(const bool enabled, const Mesh *mesh, IndexRange &vb,
             const int order, const double b_tvd, const double m_tvb,
-            const bool characteristic, const bool tci_opt, const double tci_val)
+            const bool characteristic, const bool tci_opt, const double tci_val,
+            const Kokkos::Array<bool, 2> &two_sided)
       : enabled_(enabled), order_(order), nvars_(vb.size()), b_tvd_(b_tvd),
         m_tvb_(m_tvb), characteristic_(characteristic), tci_opt_(tci_opt),
-        tci_val_(tci_val), vb_(vb),
+        tci_val_(tci_val), two_sided_(two_sided), vb_(vb),
         u_k_("modal coefficients", mesh->n_elements() + 2, order, nvars_),
         D_("TCI", mesh->n_elements() + 2),
         limited_cell_("LimitedCell", mesh->n_elements() + 2) {
@@ -134,6 +138,8 @@ class TVDMinmod {
   bool characteristic_{};
   bool tci_opt_{};
   double tci_val_{};
+  // Inner, outer: the ghost is a neighbor element there (bc::ghost_neighbors).
+  Kokkos::Array<bool, 2> two_sided_{};
   IndexRange vb_;
 
   AthelasArray3D<double> R_;
@@ -160,10 +166,11 @@ class MomentLimiter {
   MomentLimiter(const bool enabled, const Mesh *mesh, IndexRange &vb,
                 const int order, const double b_tvd, const double m_tvb,
                 const bool characteristic, const bool tci_opt,
-                const double tci_val)
+                const double tci_val, const Kokkos::Array<bool, 2> &two_sided,
+                const Kokkos::Array<bool, 2> &mirror)
       : enabled_(enabled), order_(order), nvars_(vb.size()), b_tvd_(b_tvd),
         m_tvb_(m_tvb), characteristic_(characteristic), tci_opt_(tci_opt),
-        tci_val_(tci_val), vb_(vb),
+        tci_val_(tci_val), two_sided_(two_sided), mirror_(mirror), vb_(vb),
         u_k_("modal coefficients", mesh->n_elements() + 2, order, nvars_),
         u_k_unlimited_("unlimited modal coefficients", mesh->n_elements() + 2,
                        order, nvars_),
@@ -198,6 +205,10 @@ class MomentLimiter {
   bool characteristic_{};
   bool tci_opt_{};
   double tci_val_{};
+  // Inner, outer: the ghost is a neighbor element there (bc::ghost_neighbors).
+  Kokkos::Array<bool, 2> two_sided_{};
+  // Inner, outer: the ghost is the mirror image there (bc::reflecting_sides).
+  Kokkos::Array<bool, 2> mirror_{};
   IndexRange vb_;
 
   AthelasArray3D<double> R_;

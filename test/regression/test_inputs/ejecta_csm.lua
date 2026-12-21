@@ -8,7 +8,8 @@ config.problem = {
     vmax = math.sqrt(10.0 / 3.0),
     -- The problem defines the grid: n_ejecta cells linear in radius in the
     -- ejecta, the rest linear in enclosed mass in the CSM. mesh.variable is
-    -- not used.
+    -- not used. The CSM cells use the volume map, so their nodes have equal
+    -- masses.
     mesh_override = true,
     n_ejecta = 256,
   },

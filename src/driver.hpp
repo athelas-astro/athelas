@@ -39,7 +39,7 @@ class Driver {
         time_(0.0), dt_(pin_->param()->get<double>("output.dt_init")),
         t_end_(pin->param()->get<double>("time.t_end")), ssprk_(pin.get()),
         mesh_state_(pin.get(), ssprk_.n_stages()),
-        limiters_(&mesh_state_.mesh(), pin.get()),
+        limiters_(&mesh_state_.mesh(), pin.get(), bcs_.get()),
         history_(std::make_unique<HistoryOutput>(
             pin->param()->get<std::string>("output.hist_fn"),
             pin->param()->get<std::string>("output.dir"),

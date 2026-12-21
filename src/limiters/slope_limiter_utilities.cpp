@@ -18,7 +18,10 @@ namespace athelas {
  * Build the configured slope limiter for the variables vb.
  */
 auto initialize_slope_limiter(const Mesh *mesh, const ProblemIn *pin,
-                              IndexRange vb) -> SlopeLimiter {
+                              IndexRange vb,
+                              const Kokkos::Array<bool, 2> &two_sided,
+                              const Kokkos::Array<bool, 2> &mirror)
+    -> SlopeLimiter {
   const auto *const params = pin->param();
   const int order = params->get<int>("basis.nnodes");
   const bool characteristic = params->get<bool>("limiter.slope.characteristic");
@@ -33,14 +36,15 @@ auto initialize_slope_limiter(const Mesh *mesh, const ProblemIn *pin,
     return TVDMinmod(true, mesh, vb, order,
                      params->get<double>("limiter.slope.minmod.b_tvd"),
                      params->get<double>("limiter.slope.minmod.m_tvb"),
-                     characteristic, tci_enabled, tci_threshold);
+                     characteristic, tci_enabled, tci_threshold, two_sided);
   }
 
   if (method == "moment") {
     return MomentLimiter(true, mesh, vb, order,
                          params->get<double>("limiter.slope.moment.b_tvd"),
                          params->get<double>("limiter.slope.moment.m_tvb"),
-                         characteristic, tci_enabled, tci_threshold);
+                         characteristic, tci_enabled, tci_threshold, two_sided,
+                         mirror);
   }
 
   return WENO(true, mesh, vb, order,
@@ -48,7 +52,7 @@ auto initialize_slope_limiter(const Mesh *mesh, const ProblemIn *pin,
               params->get<double>("limiter.slope.weno.gamma_l"),
               params->get<double>("limiter.slope.weno.gamma_r"),
               params->get<double>("limiter.slope.weno.exponent"),
-              characteristic, tci_enabled, tci_threshold);
+              characteristic, tci_enabled, tci_threshold, two_sided);
 }
 
 void conservative_correction(AthelasArray3D<double> u_k,

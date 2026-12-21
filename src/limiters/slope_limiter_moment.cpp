@@ -45,6 +45,9 @@ void MomentLimiter::apply_slope_limiter(AthelasArray3D<double> U,
   const int ihi = mesh.get_ihi();
 
   const int nvars = nvars_;
+  // The velocity and the radiation flux are the second variable of their
+  // range. They change sign at a reflecting wall.
+  constexpr int odd_var = 1;
 
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "SlopeLimiter :: Moment :: Reset indicator",
@@ -82,9 +85,12 @@ void MomentLimiter::apply_slope_limiter(AthelasArray3D<double> U,
         // slopes (divide by inter-centroid distance) and scaled by the half
         // width, which keeps the limiter correct on the Lagrangian mesh.
         const double scale = 0.5 * dr(i);
-        // An edge element has no neighbor element on its boundary side.
-        const bool no_minus = i == ilo;
-        const bool no_plus = i == ihi;
+        // An edge element has no neighbor element on its boundary side,
+        // unless its ghost is a neighbor element.
+        const bool no_minus = i == ilo && !two_sided_[0];
+        const bool no_plus = i == ihi && !two_sided_[1];
+        const bool mirror_minus = i == ilo && mirror_[0];
+        const bool mirror_plus = i == ihi && mirror_[1];
 
         // --- Component-wise cascade (no characteristic transform) --- //
         if (!characteristic) {
@@ -96,9 +102,15 @@ void MomentLimiter::apply_slope_limiter(AthelasArray3D<double> U,
               const double am1_p = u_k_unlimited_(i + 1, k - 1, v);
               const double am1_m = u_k_unlimited_(i - 1, k - 1, v);
 
-              const auto d =
-                  neighbor_slopes(am1_m, am1_i, am1_p, dr(i - 1), dr(i),
-                                  dr(i + 1), no_minus, no_plus);
+              // Mode k - 1 of a mirror ghost is s (-1)^(k-1) times that of
+              // the element. For the odd variable and an even k it is the
+              // same mode, so the jump across the wall is zero by symmetry
+              // and is no bound: that side is one-sided.
+              const bool symmetric = v == odd_var && k % 2 == 0;
+              const auto d = neighbor_slopes(
+                  am1_m, am1_i, am1_p, dr(i - 1), dr(i), dr(i + 1),
+                  no_minus || (symmetric && mirror_minus),
+                  no_plus || (symmetric && mirror_plus));
 
               const double inv = 1.0 / ((2.0 * k) - 1.0);
               const double new_mode =

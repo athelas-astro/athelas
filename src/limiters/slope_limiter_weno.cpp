@@ -52,10 +52,11 @@ void WENO::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
       DEFAULT_FLAT_LOOP_PATTERN, "SlopeLimiter :: WENO", DevExecSpace(), ib.s,
       ib.e, KOKKOS_CLASS_LAMBDA(const int i) {
         limited_cell_(i) = 0;
-        // An edge element has no neighbor element on its boundary side. That
-        // side's candidate polynomial takes the slope of the interior side.
-        const bool no_minus = i == ib.s;
-        const bool no_plus = i == ib.e;
+        // An edge element has no neighbor element on its boundary side,
+        // unless its ghost is a neighbor element. That side's candidate
+        // polynomial takes the slope of the interior side.
+        const bool no_minus = i == ib.s && !two_sided_[0];
+        const bool no_plus = i == ib.e && !two_sided_[1];
 
         // Do nothing we don't need to limit slopes
         if (!tci_opt_ || D_(i) > tci_val_) {
