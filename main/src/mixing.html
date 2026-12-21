@@ -1,0 +1,1063 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>Mixing &#8212; Athelas v0.10.0 documentation</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../_static/styles/theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+<link href="../_static/styles/pydata-sphinx-theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=8f2a1f02" />
+    <link rel="stylesheet" type="text/css" href="../_static/styles/sphinx-book-theme.css?v=4418a689" />
+    <link rel="stylesheet" type="text/css" href="../_static/copybutton.css?v=76b2166b" />
+    <link rel="stylesheet" type="text/css" href="../_static/css/custom.css?v=a0fb6060" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../_static/scripts/fontawesome.js?digest=90905a2f556bf617f1a9"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9" />
+<link rel="preload" as="script" href="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9" />
+
+    <script src="../_static/documentation_options.js?v=63349871"></script>
+    <script src="../_static/doctools.js?v=9bcbadda"></script>
+    <script src="../_static/sphinx_highlight.js?v=dc90522c"></script>
+    <script src="../_static/clipboard.min.js?v=a7894cd8"></script>
+    <script src="../_static/copybutton.js?v=f281be69"></script>
+    <script src="../_static/scripts/sphinx-book-theme.js?v=fab101a9"></script>
+    <script async="async" src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'src/mixing';</script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="canonical" href="https://athelas-astro.github.io/athelas/src/mixing.html" />
+    <link rel="index" title="Index" href="../genindex.html" />
+    <link rel="search" title="Search" href="../search.html" />
+    <link rel="next" title="Numerical Methods" href="numerical_methods.html" />
+    <link rel="prev" title="Tracers" href="tracers.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="" />
+  
+    
+    <script src="../_static/searchtools.js"></script>
+    <script src="../_static/language_data.js"></script>
+    <script src="../searchindex.js"></script>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">Athelas v0.10.0 documentation</p>
+  
+</a></div>
+        <div class="sidebar-primary-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        <div class="sidebar-primary-item"><nav class="bd-links bd-docs-nav" aria-label="Main">
+    <div class="bd-toc-item navbar-nav active">
+        <ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="introduction.html">Introduction</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="getting_started.html">Getting Started</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="building.html">Building</a></li>
+<li class="toctree-l2"><a class="reference internal" href="configuration.html">Configuration</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="physics.html">Physics</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="hydro.html">Lagrangian Hydrodynamics Equations</a></li>
+<li class="toctree-l2"><a class="reference internal" href="radiation.html">Radiation Transport</a></li>
+<li class="toctree-l2"><a class="reference internal" href="gravity.html">Gravity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="saha.html">Saha Ionization Model</a></li>
+<li class="toctree-l2"><a class="reference internal" href="engines.html">Engines</a></li>
+<li class="toctree-l2"><a class="reference internal" href="tracers.html">Tracers</a></li>
+<li class="toctree-l2 current active"><a class="current reference internal" href="#">Mixing</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="numerical_methods.html">Numerical Methods</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="hydro_numerics.html">Discontinuous Galerkin Lagrangian Hydrodynamics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="radiation_numerics.html">Radiation Discretization</a></li>
+<li class="toctree-l2"><a class="reference internal" href="time_integration.html">Time integration</a></li>
+<li class="toctree-l2"><a class="reference internal" href="nonlinear_solver.html">Nonlinear Solver</a></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="limiters.html">Limiters</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="slope_limiters.html">Slope Limiters</a></li>
+<li class="toctree-l3"><a class="reference internal" href="bound_enforcing_limiters.html">Bound-Enforcing Limiters</a></li>
+</ul>
+</details></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="problem_setup.html">Problem Setup</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="progenitor.html">Progenitor Problem Generator</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="output.html">Output</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="history.html">History Output</a></li>
+<li class="toctree-l2"><a class="reference internal" href="diagnostics.html">Diagnostics</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="developer_guide.html">Developer Guide</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="contributing.html">Contributing</a></li>
+<li class="toctree-l2"><a class="reference internal" href="sphinx-doc.html">How to Use Sphinx for Writing Docs</a></li>
+</ul>
+</details></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="reference.html">Reference</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2"><a class="reference internal" href="schema_reference.html">Input Deck Reference</a></li>
+</ul>
+</details></li>
+</ul>
+
+    </div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+
+<div class="sbt-scroll-pixel-helper"></div>
+
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item"><button class="sidebar-toggle primary-toggle btn btn-sm" title="Toggle primary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <span class="fa-solid fa-bars"></span>
+</button></div>
+      
+    </div>
+  
+  
+    <div class="header-article-items__end">
+      
+        <div class="header-article-item">
+
+<div class="article-header-buttons">
+
+
+
+
+
+<div class="dropdown dropdown-download-buttons">
+  <button class="btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Download this page">
+    <i class="fas fa-download"></i>
+  </button>
+  <ul class="dropdown-menu">
+      
+      
+      
+      <li><a href="../_sources/src/mixing.rst" target="_blank"
+   class="btn btn-sm btn-download-source-button dropdown-item"
+   title="Download source file"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-file"></i>
+  </span>
+<span class="btn__text-container">.rst</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li>
+<button onclick="window.print()"
+  class="btn btn-sm btn-download-pdf-button dropdown-item"
+  title="Print to PDF"
+  data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-file-pdf"></i>
+  </span>
+<span class="btn__text-container">.pdf</span>
+</button>
+</li>
+      
+  </ul>
+</div>
+
+
+
+
+<button onclick="toggleFullScreen()"
+  class="btn btn-sm btn-fullscreen-button pst-navbar-icon"
+  title="Fullscreen mode"
+  data-bs-placement="bottom" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-expand"></i>
+  </span>
+
+</button>
+
+
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div>
+
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+<button class="sidebar-toggle secondary-toggle btn btn-sm pst-navbar-icon" title="Toggle secondary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <span class="fa-solid fa-list"></span>
+</button>
+</div></div>
+      
+    </div>
+  
+</div>
+</div>
+              
+              
+
+<div id="jb-print-docs-body" class="onlyprint">
+    <h1>Mixing</h1>
+    <!-- Table of contents -->
+    <div id="print-main-content">
+        <div id="jb-print-toc">
+            
+            <div>
+                <h2> Contents </h2>
+            </div>
+            <nav aria-label="Page">
+                <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#overview">Overview</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#active-mixing-prescriptions">Active mixing prescriptions</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#duffell-2016-rayleigh-taylor-model">Duffell (2016) Rayleigh–Taylor model</a><ul class="nav section-nav flex-column">
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#physical-model">Physical model</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#momentum-and-energy-the-deviatoric-stress">Momentum and energy: the deviatoric stress</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#realizability-of-the-stress">Realizability of the stress</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#radiation">Radiation</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#numerical-model">Numerical model</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#timestep">Timestep</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#source-time-step">Source time step</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#constants">Constants</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#configuration">Configuration</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#boxcar-smoothing">Boxcar smoothing</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#motivation">Motivation</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id1">Physical model</a><ul class="nav section-nav flex-column">
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#centered">Centered</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#sweep">Sweep</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#properties">Properties</a></li>
+</ul>
+</li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id2">Numerical model</a><ul class="nav section-nav flex-column">
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#conservation">Conservation</a></li>
+</ul>
+</li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#limitations">Limitations</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#boxcar-configuration">Configuration</a></li>
+</ul>
+</li>
+</ul>
+            </nav>
+        </div>
+    </div>
+</div>
+
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="mixing">
+<h1>Mixing<a class="headerlink" href="#mixing" title="Link to this heading">#</a></h1>
+<section id="overview">
+<h2>Overview<a class="headerlink" href="#overview" title="Link to this heading">#</a></h2>
+<p>A 1D Lagrangian code cannot produce the three-dimensional hydrodynamic
+instabilities that mix a real star. Rayleigh–Taylor and Richtmyer–Meshkov
+growth at composition interfaces is intrinsically multi-dimensional. In one
+dimension a composition interface stays as sharp as the initial profile makes
+it, frequently one cell wide, for the full duration of the simulation.</p>
+<p>Athelas therefore provides <em>mixing models</em>: prescriptions that stand in for the
+mixing a 1D calculation cannot produce.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>In these docs we use “mixing” as an umbrella to refer to two different
+approaches for mimicing mixing – a smoothing applied in the problem
+generator and an active, diffusive model for incorporating mixing effects.</p>
+</div>
+<p>Two prescriptions are implemented: the one-shot boxcar smoothing of the
+initial composition, and the active Duffell (2016) Rayleigh–Taylor model.</p>
+<div class="admonition warning">
+<p class="admonition-title">Warning</p>
+<p>The two mixing prescriptions may, in principle, be used in tandem.
+You probably should not do so unless you have good reason, lest you
+over mix your star!</p>
+</div>
+</section>
+<section id="active-mixing-prescriptions">
+<h2>Active mixing prescriptions<a class="headerlink" href="#active-mixing-prescriptions" title="Link to this heading">#</a></h2>
+<section id="duffell-2016-rayleigh-taylor-model">
+<h3>Duffell (2016) Rayleigh–Taylor model<a class="headerlink" href="#duffell-2016-rayleigh-taylor-model" title="Link to this heading">#</a></h3>
+<section id="physical-model">
+<h4>Physical model<a class="headerlink" href="#physical-model" title="Link to this heading">#</a></h4>
+<p>The model of <a class="reference external" href="https://iopscience.iop.org/article/10.3847/0004-637X/821/2/76">Duffell 2016</a> adds one scalar, the turbulent strength</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-0">
+<span class="eqno">(1)<a class="headerlink" href="#equation-src-mixing-0" title="Link to this equation">#</a></span>\[\kappa = \frac{\langle \delta u^2 \rangle}{c_s^2},\]</div>
+<p>and mixes every evolved quantity with the diffusivity</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-1">
+<span class="eqno">(2)<a class="headerlink" href="#equation-src-mixing-1" title="Link to this equation">#</a></span>\[\eta = C \kappa c_s r .\]</div>
+<p><span class="math notranslate nohighlight">\(\kappa\)</span> has the source per unit mass</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-2">
+<span class="eqno">(3)<a class="headerlink" href="#equation-src-mixing-2" title="Link to this equation">#</a></span>\[\frac{S_\kappa}{\rho} = (A + B\kappa) \frac{\sqrt{\max(0, -\partial_r P\,
+\partial_r \rho)}}{\rho} - D \kappa \frac{c_s}{r} .\]</div>
+<p>The growth term is active only where the pressure and density gradients have
+opposite signs, the Rayleigh–Taylor unstable configuration.</p>
+<p>The radius in <span class="math notranslate nohighlight">\(\eta\)</span> and in the decay term comes from the largest
+coherent scale of the turbulence, <span class="math notranslate nohighlight">\(\lambda = \sqrt{\kappa}\, r\)</span>, which
+is derived for a spherical flow that expands at about the sound speed.
+Planar geometry has no radius – there the model
+uses a fixed length <span class="math notranslate nohighlight">\(l\)</span> (<code class="docutils literal notranslate"><span class="pre">mix.length_scale</span></code>) in place of <span class="math notranslate nohighlight">\(r\)</span>:
+<span class="math notranslate nohighlight">\(\eta = C \kappa c_s l\)</span> and a decay rate <span class="math notranslate nohighlight">\(D \kappa c_s / l\)</span>.</p>
+<p>Each <code class="docutils literal notranslate"><span class="pre">Athelas</span></code> cell keeps its mass, and every specific quantity <span class="math notranslate nohighlight">\(f\)</span>
+gets the same diffusive source</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-3">
+<span class="eqno">(4)<a class="headerlink" href="#equation-src-mixing-3" title="Link to this equation">#</a></span>\[S_f = \frac{1}{\rho r^2} \frac{\partial}{\partial r}
+      \left( r^2 \rho \eta \frac{\partial f}{\partial r} \right),\]</div>
+<p>for <span class="math notranslate nohighlight">\(f\)</span> in</p>
+<ul class="simple">
+<li><p><span class="math notranslate nohighlight">\(\tau = 1/\rho\)</span>, the specific volume,</p></li>
+<li><p><span class="math notranslate nohighlight">\(X_e\)</span>, the mass fractions,</p></li>
+<li><p>every tracer, and the turbulent strength <span class="math notranslate nohighlight">\(\kappa\)</span>,</p></li>
+<li><p>with radiation, the specific radiation energy (see <a class="reference internal" href="#radiation">Radiation</a>).</p></li>
+</ul>
+<p>The velocity and the energy do not use this scalar form. They use a turbulent
+viscous stress (see <a class="reference internal" href="#momentum-and-energy-the-deviatoric-stress">Momentum and energy: the deviatoric stress</a>).</p>
+</section>
+<section id="momentum-and-energy-the-deviatoric-stress">
+<h4>Momentum and energy: the deviatoric stress<a class="headerlink" href="#momentum-and-energy-the-deviatoric-stress" title="Link to this heading">#</a></h4>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>In this document <span class="math notranslate nohighlight">\(tau\)</span> is used to refer to a stress tensor,
+not the specific volume.</p>
+</div>
+<p>Duffell’s model diffuses the momentum like the other conserved quantities: a
+scalar diffusion of <span class="math notranslate nohighlight">\(v\)</span> with the coefficient <span class="math notranslate nohighlight">\(\eta\)</span>. In planar
+geometry this is a turbulent viscosity. In spherical geometry it is not. A
+scalar diffusion of <span class="math notranslate nohighlight">\(v\)</span> acts on any radial velocity gradient, also in a
+homologous flow <span class="math notranslate nohighlight">\(v = r/t\)</span>, which has no shear. There it moves momentum
+and heats the gas although no turbulence can do so. <code class="docutils literal notranslate"><span class="pre">Athelas</span></code> therefore
+mixes the momentum and the energy with a turbulent stress that acts
+on the deviatoric (trace-free) strain rate only.</p>
+<p>For a spherical radial flow the strain rate has the
+components <span class="math notranslate nohighlight">\(\partial_r v\)</span> and <span class="math notranslate nohighlight">\(v/r\)</span> (twice). Its trace-free part
+has one degree of freedom,</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-4">
+<span class="eqno">(5)<a class="headerlink" href="#equation-src-mixing-4" title="Link to this equation">#</a></span>\[D = \frac{\partial v}{\partial r} - \frac{v}{r}
+  = r \frac{\partial}{\partial r}\left(\frac{v}{r}\right),\]</div>
+<p>and the deviatoric stress is <span class="math notranslate nohighlight">\(\tau_{rr} = \sigma\)</span>,
+<span class="math notranslate nohighlight">\(\tau_{\theta\theta} = \tau_{\phi\phi} = -\sigma/2\)</span>, with</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-5">
+<span class="eqno">(6)<a class="headerlink" href="#equation-src-mixing-5" title="Link to this equation">#</a></span>\[\sigma = \tfrac{4}{3}\, \rho \nu D, \qquad \nu = \tfrac{3}{4}\, \eta .\]</div>
+<p>Per unit mass,</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-6">
+<span class="eqno">(7)<a class="headerlink" href="#equation-src-mixing-6" title="Link to this equation">#</a></span>\[S_v = \frac{1}{\rho r^3} \frac{\partial}{\partial r}
+      \left( r^3 \sigma \right), \qquad
+S_E = \frac{1}{\rho r^2} \frac{\partial}{\partial r}
+      \left( r^2 \left[ \rho \eta \frac{\partial e}{\partial r}
+      + v \sigma \right] \right),\]</div>
+<p>with <span class="math notranslate nohighlight">\(e\)</span> the specific internal energy and <span class="math notranslate nohighlight">\(E = e + v^2/2\)</span>. The
+energy flux has two parts: the turbulent heat flux
+<span class="math notranslate nohighlight">\(\rho\eta\, \partial_r e\)</span> and the work of the stress <span class="math notranslate nohighlight">\(v\sigma\)</span>.
+The internal energy gets</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-7">
+<span class="eqno">(8)<a class="headerlink" href="#equation-src-mixing-7" title="Link to this equation">#</a></span>\[S_E - v\, S_v = \frac{1}{\rho r^2} \frac{\partial}{\partial r}
+\left( r^2 \rho \eta \frac{\partial e}{\partial r} \right)
++ \frac{\sigma D}{\rho}, \qquad
+\frac{\sigma D}{\rho} = \eta D^2 \ge 0 :\]</div>
+<p>its own diffusion and a heating that is never negative and vanishes.</p>
+<div class="admonition-planar-limit admonition">
+<p class="admonition-title">Planar limit</p>
+<p>In planar geometry <span class="math notranslate nohighlight">\(D = \partial_x v\)</span>, so
+<span class="math notranslate nohighlight">\(\sigma = \rho\eta\, \partial_x v\)</span>, and the energy flux is
+<span class="math notranslate nohighlight">\(\rho\eta\, \partial_x e + v \rho\eta\, \partial_x v = \rho\eta\,
+\partial_x E\)</span>, matching the original form.</p>
+</div>
+<div class="admonition-homologous-flow admonition">
+<p class="admonition-title">Homologous flow</p>
+<p>In a homologous flow <span class="math notranslate nohighlight">\(v/r\)</span> is uniform, so
+<span class="math notranslate nohighlight">\(D = 0\)</span>, <span class="math notranslate nohighlight">\(\sigma = 0\)</span>, and the mixing adds no force and no heat.
+The scalar form adds the force <span class="math notranslate nohighlight">\(S_v = (3 - n)\, C\kappa c_s/t\)</span> (for
+<span class="math notranslate nohighlight">\(\rho \propto r^{-n}\)</span>) and the heating <span class="math notranslate nohighlight">\(\eta/t^2\)</span>. Relative to the
+kinetic energy, the heating per dynamical time is <span class="math notranslate nohighlight">\(2C\kappa\,
+c_s/v\)</span>. Supernova ejecta expand almost homologously, so the scalar form heats
+them where the deviatoric form adds only the heating of the departures from
+homologous flow.</p>
+</div>
+</section>
+<section id="realizability-of-the-stress">
+<h4>Realizability of the stress<a class="headerlink" href="#realizability-of-the-stress" title="Link to this heading">#</a></h4>
+<p>An eddy viscosity assumes that the mean flow changes slowly over an eddy.
+Across a shock this fails: <span class="math notranslate nohighlight">\(D \approx \Delta v / h\)</span> at the grid scale,
+and <span class="math notranslate nohighlight">\(\sigma = \rho\eta D\)</span> grows without bound. The stress then
+broadens the shock to the width <span class="math notranslate nohighlight">\(\eta / \Delta v\)</span> and heats the gas
+ahead of it. The Reynolds stress has an exact limit, which <code class="docutils literal notranslate"><span class="pre">Athelas</span></code>
+applies.</p>
+<p>With <span class="math notranslate nohighlight">\(k = \kappa c_s^2 / 2\)</span> the turbulent kinetic energy per unit mass
+(<span class="math notranslate nohighlight">\(\kappa = \langle \delta u^2 \rangle / c_s^2\)</span>), the Reynolds stress is
+<span class="math notranslate nohighlight">\(R = \langle u u \rangle = \tfrac23 k\, I - \tau/\rho\)</span>. Its normal
+components cannot be negative:</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-8">
+<span class="eqno">(9)<a class="headerlink" href="#equation-src-mixing-8" title="Link to this equation">#</a></span>\[\langle u_r^2 \rangle = \tfrac23 k - \frac{\sigma}{\rho} \ge 0, \qquad
+\langle u_\theta^2 \rangle = \tfrac23 k + \frac{\sigma}{2\rho} \ge 0,\]</div>
+<p>so</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-9">
+<span class="eqno">(10)<a class="headerlink" href="#equation-src-mixing-9" title="Link to this equation">#</a></span>\[-\tfrac23\, \rho \kappa c_s^2 \;\le\; \sigma \;\le\;
+\tfrac13\, \rho \kappa c_s^2 .\]</div>
+<p>The stress is <span class="math notranslate nohighlight">\(\sigma = f K D\)</span> with the factor
+<span class="math notranslate nohighlight">\(f = \min(1, \sigma_{\rm bound} / |K D|)\)</span>,
+evaluated at the nodes and the face traces from the stage state, like
+<span class="math notranslate nohighlight">\(K\)</span>. With <span class="math notranslate nohighlight">\(K = \rho C \kappa c_s l\)</span>, the bound acts where
+<span class="math notranslate nohighlight">\(C l |D| &gt; c_s/3\)</span> (<span class="math notranslate nohighlight">\(D &gt; 0\)</span>) or <span class="math notranslate nohighlight">\(2c_s/3\)</span> (<span class="math notranslate nohighlight">\(D &lt; 0\)</span>):
+where the strain rate is larger than the rate of the turbulence. This is the
+realizability bound on eddy viscosities (<a class="reference external" href="https://doi.org/10.1016/0142-727X(95)00073-Y">Durbin 1996</a>), here exact and without a free constant.</p>
+<p>Properties:</p>
+<ul class="simple">
+<li><p>In a homologous flow <span class="math notranslate nohighlight">\(D = 0\)</span> and <span class="math notranslate nohighlight">\(f = 1\)</span>.</p></li>
+<li><p>In a smooth mixing layer <span class="math notranslate nohighlight">\(f = 1\)</span> unless the strain rate is larger
+than the turbulence can follow.</p></li>
+<li><p>Across a shock the stress is at most of the order of the turbulent
+pressure: the shock keeps the width of the hydro.</p></li>
+<li><p>The heating <span class="math notranslate nohighlight">\(f K D^2\)</span> stays <span class="math notranslate nohighlight">\(\ge 0\)</span>, and the total energy stays
+conserved: <span class="math notranslate nohighlight">\(f\)</span> only changes the coefficient of the stress.</p></li>
+<li><p><span class="math notranslate nohighlight">\(f\)</span> applies only to the stress (the momentum and the work of the
+energy). The scalar mixing, the heat flux of <span class="math notranslate nohighlight">\(e\)</span> and the mixing of
+the composition keep the full <span class="math notranslate nohighlight">\(K\)</span>.</p></li>
+</ul>
+<p>Output files contain <span class="math notranslate nohighlight">\(f\)</span> at the nodes as the <code class="docutils literal notranslate"><span class="pre">mix</span></code> variable
+<code class="docutils literal notranslate"><span class="pre">mix.stress_factor</span></code>.</p>
+</section>
+<section id="radiation">
+<h4>Radiation<a class="headerlink" href="#radiation" title="Link to this heading">#</a></h4>
+<p>In optically thick material the radiation moves with the gas. Its pressure
+gradient accelerates the gas like a gas pressure (the diffusion limit of the
+radiation force), and turbulent eddies carry its energy, because the
+radiation diffuses through the gas far more slowly than the eddies turn over.
+Trapped radiation is mixed along with the fluid.</p>
+<p>The trapping weight</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-10">
+<span class="eqno">(11)<a class="headerlink" href="#equation-src-mixing-10" title="Link to this equation">#</a></span>\[w = 1 - \min\left(1, \frac{|F|}{c E}\right)\]</div>
+<p>is 1 where the radiation is trapped (<span class="math notranslate nohighlight">\(|F| \ll cE\)</span>) and 0 where it streams
+freely. With radiation:</p>
+<ul class="simple">
+<li><p>The instability uses the pressure <span class="math notranslate nohighlight">\(P = P_{\rm gas} + w P_{\rm rad}\)</span>,
+with <span class="math notranslate nohighlight">\(P_{\rm rad}\)</span> from the M1 closure.</p></li>
+<li><p><span class="math notranslate nohighlight">\(\eta\)</span>, the decay term, and the time step use the effective sound speed
+<span class="math notranslate nohighlight">\(c_{\rm eff}^2 = c_s^2 + w\, \tfrac43 P_{\rm rad} / \rho\)</span>.</p></li>
+<li><p>The specific radiation energy <span class="math notranslate nohighlight">\(E/\rho\)</span> is mixed with the coefficient
+<span class="math notranslate nohighlight">\(w \rho \eta\)</span>. This is a flux form, so the total energy (gas and
+radiation) is conserved. The radiation flux is not mixed.</p></li>
+</ul>
+</section>
+<section id="numerical-model">
+<span id="mix-numerical-model"></span><h4>Numerical model<a class="headerlink" href="#numerical-model" title="Link to this heading">#</a></h4>
+<p>The operator <span class="math notranslate nohighlight">\((1/\mu)\, \partial_r (r^2 K\, \partial_r f)\)</span> with
+<span class="math notranslate nohighlight">\(K = \rho \eta\)</span> is discretized with the symmetric interior penalty
+Galerkin (SIPG) method of <code class="docutils literal notranslate"><span class="pre">math/sipg.hpp</span></code>, with the arithmetic face
+average (<code class="docutils literal notranslate"><span class="pre">sipg::ArithmeticAverage</span></code>). <span class="math notranslate nohighlight">\(K\)</span> is evaluated at
+the nodes and at the face traces from the stage state. At a face the operator
+uses the arithmetic mean of the two sides: the average flux
+<span class="math notranslate nohighlight">\(\{K \partial_r f\} = \tfrac12 (K_L \partial_r f_L + K_R \partial_r f_R)\)</span>
+and the penalty conductance <span class="math notranslate nohighlight">\(\max(K_L/h_L,\, K_R/h_R)\)</span> for
+<code class="docutils literal notranslate"><span class="pre">nnodes</span> <span class="pre">&gt;</span> <span class="pre">1</span></code>.</p>
+<p>The SIPG face terms are zero at the two physical faces (homogeneous Neumann
+closure).</p>
+<p>The growth term uses the instability growth rate written as an effective
+gravity times a logarithmic density gradient,</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-11">
+<span class="eqno">(12)<a class="headerlink" href="#equation-src-mixing-11" title="Link to this equation">#</a></span>\[\Gamma = \frac{\sqrt{\max(0, -\partial_r P\, \partial_r \rho)}}{\rho}
+       = \sqrt{\max\left(0,\; g\, \partial_r \ln\rho\right)},
+\qquad g = -\frac{1}{\rho}\frac{\partial P}{\partial r}
+         = -A\, \frac{\partial P}{\partial m},\]</div>
+<p>with <span class="math notranslate nohighlight">\(A\)</span> the area factor.
+The two forms are equal in the continuum. The second form
+suits a contact discontinuity. A Lagrangian contact sits at a face. Across it
+<span class="math notranslate nohighlight">\(P\)</span> is continuous but has a kink: on each side
+<span class="math notranslate nohighlight">\(\partial_r P = -\rho a\)</span>, with <span class="math notranslate nohighlight">\(a\)</span> the acceleration of the
+interface, so <span class="math notranslate nohighlight">\(\partial_r P\)</span> changes with the density ratio. The mass
+derivative <span class="math notranslate nohighlight">\(\partial_m P = -a/A\)</span> and so <span class="math notranslate nohighlight">\(g\)</span> are continuous
+across the contact. The logarithm makes the density jump a bounded quantity,
+<span class="math notranslate nohighlight">\(\ln(\rho_1/\rho_2)\)</span>, which both sides see the same.</p>
+<p>Each gradient is the DG gradient inside the cell plus a lifted secant face term,</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-12">
+<span class="eqno">(13)<a class="headerlink" href="#equation-src-mixing-12" title="Link to this equation">#</a></span>\[\partial_r \ln\rho \big|_q = \left(\partial_r \ln\rho\right)_q^{\rm DG}
+  + \frac{\Delta_L + \Delta_R}{\tfrac12 h_{i-1} + h_i + \tfrac12 h_{i+1}},\]</div>
+<p>where <span class="math notranslate nohighlight">\(\Delta\)</span> is the trace of the neighbor minus the trace of cell
+<span class="math notranslate nohighlight">\(i\)</span> at that face. <span class="math notranslate nohighlight">\(\partial_m P\)</span> uses the same form, with the cell
+masses in place of the widths. Properties:</p>
+<ul class="simple">
+<li><p>In smooth flow the face jumps are <span class="math notranslate nohighlight">\(O(h^{p+1})\)</span>, so <span class="math notranslate nohighlight">\(\Gamma\)</span> has
+the <span class="math notranslate nohighlight">\(O(h^p)\)</span> accuracy of the DG gradient.</p></li>
+<li><p>With <code class="docutils literal notranslate"><span class="pre">nnodes</span> <span class="pre">=</span> <span class="pre">1</span></code> the gradients are central differences of the cell values.</p></li>
+<li><p>At a contact with <span class="math notranslate nohighlight">\(P\)</span> linear in mass, <span class="math notranslate nohighlight">\(g\)</span> is exact in every cell,
+and the log density jump counts in the two cells next to the face over the
+span of three cells.</p></li>
+</ul>
+<p>The diffusion and the <span class="math notranslate nohighlight">\(\kappa\)</span> source are explicit. The bound
+limiters keep <span class="math notranslate nohighlight">\(\tau &gt; 0\)</span>, the internal energy above its floor, every
+tracer and <span class="math notranslate nohighlight">\(\kappa\)</span> <span class="math notranslate nohighlight">\(\ge 0\)</span>, and the mass fractions
+<span class="math notranslate nohighlight">\(\ge 0\)</span> (<a class="reference internal" href="bound_enforcing_limiters.html"><span class="doc">Bound-Enforcing Limiters</span></a>).</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>For <code class="docutils literal notranslate"><span class="pre">nnodes</span> <span class="pre">&gt;</span> <span class="pre">1</span></code> the DG diffusion operator has no maximum principle. A
+tracer that marks material with values in <span class="math notranslate nohighlight">\([0, 1]\)</span> can exceed 1 by a
+few percent near a sharp front. The mass fractions stay on the simplex
+because the limiter keeps them <span class="math notranslate nohighlight">\(\ge 0\)</span> and the mixing keeps their
+sum.</p>
+</div>
+</section>
+<section id="timestep">
+<h4>Timestep<a class="headerlink" href="#timestep" title="Link to this heading">#</a></h4>
+<p>The explicit update has the diffusive limit</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-13">
+<span class="eqno">(14)<a class="headerlink" href="#equation-src-mixing-13" title="Link to this equation">#</a></span>\[\Delta t_{\rm mix} = {\rm cfl}_{\rm mix}\, \frac{2}{\lambda_G},
+\qquad
+\lambda_G = \max_i \sum_j \frac{|A_{ij}|}{\sqrt{M_i M_j}} ,\]</div>
+<p>where <span class="math notranslate nohighlight">\({\rm cfl}_{\rm mix}\)</span> is <code class="docutils literal notranslate"><span class="pre">mix.cfl</span></code> (in <span class="math notranslate nohighlight">\((0, 1]\)</span>),
+<span class="math notranslate nohighlight">\(A\)</span> is the SIPG matrix of the mixing operator with the coefficient
+<span class="math notranslate nohighlight">\(K = \rho\eta\)</span> of the current state, and <span class="math notranslate nohighlight">\(M\)</span> is the mass
+matrix. <span class="math notranslate nohighlight">\(\Delta t \le 2/\lambda_{\max}\)</span> is the stability limit of
+<span class="math notranslate nohighlight">\(M^{-1} A\)</span>. The factor 2 is the length of the real stability interval of
+forward Euler and a lower bound for every explicit integrator. <span class="math notranslate nohighlight">\(M^{-1} A\)</span>
+has the eigenvalues of <span class="math notranslate nohighlight">\(M^{-1/2} A M^{-1/2}\)</span>, so by the Gershgorin circle
+theorem <span class="math notranslate nohighlight">\(\lambda_{\max} \le \lambda_G\)</span>.</p>
+<p>The bound uses the entries of the operator itself, so it holds on any mesh,
+for any penalty constant, and for cell maps that are not affine.</p>
+</section>
+<section id="source-time-step">
+<h4>Source time step<a class="headerlink" href="#source-time-step" title="Link to this heading">#</a></h4>
+<p>Linear in <span class="math notranslate nohighlight">\(\kappa\)</span>, the source is</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-14">
+<span class="eqno">(15)<a class="headerlink" href="#equation-src-mixing-14" title="Link to this equation">#</a></span>\[\frac{d\kappa}{dt} = A\Gamma + \left(B\Gamma - D\frac{c_s}{l}\right)\kappa .\]</div>
+<p><span class="math notranslate nohighlight">\(\Gamma\)</span> is the linear Rayleigh–Taylor growth rate (the inverse
+buoyancy time). <span class="math notranslate nohighlight">\(A\Gamma\)</span> seeds <span class="math notranslate nohighlight">\(\kappa\)</span> from zero.
+<span class="math notranslate nohighlight">\(B\Gamma\)</span> is the e-folding rate of <span class="math notranslate nohighlight">\(\kappa\)</span> under the
+instability: <span class="math notranslate nohighlight">\(\kappa\)</span> is quadratic in the perturbation amplitude, so
+linear growth alone gives <span class="math notranslate nohighlight">\(2\Gamma\)</span>. <span class="math notranslate nohighlight">\(D c_s/l\)</span> is the decay rate:
+the turbulence dissipates on the sound-crossing time of <span class="math notranslate nohighlight">\(l\)</span>. Where the
+decay wins, <span class="math notranslate nohighlight">\(\kappa\)</span> relaxes to
+<span class="math notranslate nohighlight">\(A\Gamma/(D c_s/l - B\Gamma)\)</span>. Where the growth wins, <span class="math notranslate nohighlight">\(\kappa\)</span>
+grows until the mixing flattens the density gradient and <span class="math notranslate nohighlight">\(\Gamma\)</span>
+falls.</p>
+<p>The source is explicit. The package limits the step to</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-15">
+<span class="eqno">(16)<a class="headerlink" href="#equation-src-mixing-15" title="Link to this equation">#</a></span>\[\Delta t_{\rm source} = \frac{{\rm cfl}_{\rm mix}}
+  {\max_q \left(B\Gamma + D c_s/l\right)} ,\]</div>
+<p>with the rates of the last stage. The limit rarely binds: in a supernova
+<span class="math notranslate nohighlight">\(B\Gamma \lesssim 0.5\ {\rm s^{-1}}\)</span> while the hydro step is far
+shorter.</p>
+</section>
+<section id="constants">
+<h4>Constants<a class="headerlink" href="#constants" title="Link to this heading">#</a></h4>
+<p>The deck sets <span class="math notranslate nohighlight">\(A\)</span>, <span class="math notranslate nohighlight">\(B\)</span>, <span class="math notranslate nohighlight">\(C\)</span> and <span class="math notranslate nohighlight">\(D\)</span> directly. The
+defaults are the 3D calibration of <a class="reference external" href="https://iopscience.iop.org/article/10.3847/1538-4365/aaa5a8">Paxton et al. 2018</a>. The 2D calibration
+of <a class="reference external" href="https://iopscience.iop.org/article/10.3847/0004-637X/821/2/76">Duffell 2016</a> is used only to verify the implementation against that
+paper (<code class="docutils literal notranslate"><span class="pre">inputs/ejecta_csm.lua</span></code> and the regression test
+<code class="docutils literal notranslate"><span class="pre">test_ejecta_csm_mix</span></code>).</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Calibration</p></th>
+<th class="head"><p><span class="math notranslate nohighlight">\(A\)</span></p></th>
+<th class="head"><p><span class="math notranslate nohighlight">\(B\)</span></p></th>
+<th class="head"><p><span class="math notranslate nohighlight">\(C\)</span></p></th>
+<th class="head"><p><span class="math notranslate nohighlight">\(D\)</span></p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>3D (default)</p></td>
+<td><p><span class="math notranslate nohighlight">\(10^{-3}\)</span></p></td>
+<td><p>2.5</p></td>
+<td><p>0.2</p></td>
+<td><p>2</p></td>
+</tr>
+<tr class="row-odd"><td><p>2D (verification only)</p></td>
+<td><p><span class="math notranslate nohighlight">\(1.18 \times 10^{-5}\)</span></p></td>
+<td><p>1.2</p></td>
+<td><p>0.102</p></td>
+<td><p>0</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+</section>
+<section id="configuration">
+<h4>Configuration<a class="headerlink" href="#configuration" title="Link to this heading">#</a></h4>
+<div class="highlight-lua notranslate"><div class="highlight"><pre><span></span><span class="nv">config</span><span class="p">.</span><span class="py">physics</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nv">mix</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w"> </span><span class="p">}</span>
+<span class="nv">config</span><span class="p">.</span><span class="py">mix</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nv">A</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.0e-3</span><span class="p">,</span><span class="w">          </span><span class="c1">-- growth seed</span>
+<span class="w">  </span><span class="nv">B</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">2.5</span><span class="p">,</span><span class="w">             </span><span class="c1">-- growth rate</span>
+<span class="w">  </span><span class="nv">C</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.2</span><span class="p">,</span><span class="w">             </span><span class="c1">-- diffusivity, eta = C kappa c_s r</span>
+<span class="w">  </span><span class="nv">D</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">2.0</span><span class="p">,</span><span class="w">             </span><span class="c1">-- decay</span>
+<span class="w">  </span><span class="nv">penalty</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.0</span><span class="p">,</span><span class="w">       </span><span class="c1">-- SIPG penalty constant</span>
+<span class="w">  </span><span class="nv">cfl</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.0</span><span class="p">,</span><span class="w">           </span><span class="c1">-- CFL number of the mixing step, in (0, 1]</span>
+<span class="w">  </span><span class="c1">-- length_scale = 1.0e9, -- planar geometry only [cm]</span>
+<span class="p">}</span>
+</pre></div>
+</div>
+<p>In planar geometry also set <code class="docutils literal notranslate"><span class="pre">length_scale</span></code> (in cm). The model owns the
+package scalar <code class="docutils literal notranslate"><span class="pre">mix.kappa</span></code> (<a class="reference internal" href="tracers.html"><span class="doc">Tracers</span></a>), which starts at 0. Output files
+also contain the field <code class="docutils literal notranslate"><span class="pre">mix</span></code> at the nodes, with the diffusivity
+<code class="docutils literal notranslate"><span class="pre">mix.eta</span></code>, the instability rate <code class="docutils literal notranslate"><span class="pre">mix.growth_rate</span></code> <span class="math notranslate nohighlight">\(\Gamma\)</span>, the
+turbulent kinetic energy per unit mass
+<code class="docutils literal notranslate"><span class="pre">mix.specific_turbulent_kinetic_energy</span></code> (<span class="math notranslate nohighlight">\(\kappa c_s^2/2\)</span>), and the
+realizability factor <code class="docutils literal notranslate"><span class="pre">mix.stress_factor</span></code> of the stress. The history file has the largest <span class="math notranslate nohighlight">\(\Gamma\)</span> and
+the total turbulent kinetic energy (<a class="reference internal" href="history.html"><span class="doc">History Output</span></a>).</p>
+<p>See <a class="reference internal" href="schema_reference.html"><span class="doc">Input Deck Reference</span></a> for the complete option table.</p>
+</section>
+</section>
+</section>
+<section id="boxcar-smoothing">
+<h2>Boxcar smoothing<a class="headerlink" href="#boxcar-smoothing" title="Link to this heading">#</a></h2>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>The boxcar smoothing approach is simple and intended primarily for
+comparison to other results.</p>
+</div>
+<section id="motivation">
+<h3>Motivation<a class="headerlink" href="#motivation" title="Link to this heading">#</a></h3>
+<p>A typical, simple 1D substitute for mixing is a so-called <em>boxcar</em>: move a
+window of fixed width through the star in mass coordinate, and replace the
+composition with the average over that window. The method is common in the
+supernova light-curve literature (for example <a class="reference external" href="https://iopscience.iop.org/article/10.1088/0004-637X/703/2/2205">Kasen &amp; Woosley 2009</a> and
+<a class="reference external" href="https://iopscience.iop.org/article/10.1088/0004-637X/814/1/63">Morozova et al. 2015</a>). <code class="docutils literal notranslate"><span class="pre">Athelas</span></code> provides two implementations of boxcar
+smoothing:</p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">centered</span></code></dt><dd><p>Each cell takes the average over a window centered on it. All cells use
+the values of the previous pass. One pass is a symmetric top hat.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">sweep</span></code></dt><dd><p>The window starts at the inner edge of each cell and moves outward. Each
+window uses the values that the windows before it already changed.
+This acts to dredge up material from the inner
+core and mix it outwards an dprovides less inwards mixing.</p>
+</dd>
+</dl>
+</section>
+<section id="id1">
+<h3>Physical model<a class="headerlink" href="#id1" title="Link to this heading">#</a></h3>
+<p>The operator changes mass fractions only. It does not change density or
+velocity. The progenitor problem generator then rebuilds the energy for the
+new composition (see <a class="reference internal" href="#limitations">Limitations</a>).</p>
+<p>Let <span class="math notranslate nohighlight">\(\bar X_{i,e}\)</span> be the mass-weighted average of species <span class="math notranslate nohighlight">\(e\)</span> in
+cell <span class="math notranslate nohighlight">\(i\)</span>, and let <span class="math notranslate nohighlight">\(m_i\)</span> be the mass of cell <span class="math notranslate nohighlight">\(i\)</span>. Write
+<span class="math notranslate nohighlight">\(M_i^{L}\)</span> and <span class="math notranslate nohighlight">\(M_i^{R}\)</span> for the cumulative mass at the cell edges,
+and <span class="math notranslate nohighlight">\(c_i = \tfrac12(M_i^{L} + M_i^{R})\)</span> for the cell mass midpoint.</p>
+<section id="centered">
+<h4>Centered<a class="headerlink" href="#centered" title="Link to this heading">#</a></h4>
+<p>One centered pass replaces each cell average with</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-16">
+<span class="eqno">(17)<a class="headerlink" href="#equation-src-mixing-16" title="Link to this equation">#</a></span>\[X_{i,e}^{\rm new}
+  = \frac{\sum_j o_{ij}\,\bar X_{j,e}}{\sum_j o_{ij}} ,\]</div>
+<p>where the weight <span class="math notranslate nohighlight">\(o_{ij}\)</span> is the mass of cell <span class="math notranslate nohighlight">\(j\)</span> that lies inside
+the window centered on cell <span class="math notranslate nohighlight">\(i\)</span>:</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-17">
+<span class="eqno">(18)<a class="headerlink" href="#equation-src-mixing-17" title="Link to this equation">#</a></span>\[o_{ij} = \left| \left[M_j^{L},\, M_j^{R}\right]
+  \cap \left[c_i - \tfrac{\Delta M}{2},\,
+             c_i + \tfrac{\Delta M}{2}\right] \right| .\]</div>
+<p>Applying <span class="math notranslate nohighlight">\(n\)</span> successive passes converges toward a Gaussian. One pass is
+the top hat itself.</p>
+</section>
+<section id="sweep">
+<h4>Sweep<a class="headerlink" href="#sweep" title="Link to this heading">#</a></h4>
+<p>The sweep visits the cells from the inner edge outward and updates the mass
+fractions in place. For cell <span class="math notranslate nohighlight">\(i\)</span> the window starts at the inner edge of
+the cell, <span class="math notranslate nohighlight">\([M_i^{L},\, M_i^{L} + \Delta M]\)</span>. With <span class="math notranslate nohighlight">\(w_j\)</span> the mass
+of cell <span class="math notranslate nohighlight">\(j\)</span> inside the window, the window mean is</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-18">
+<span class="eqno">(19)<a class="headerlink" href="#equation-src-mixing-18" title="Link to this equation">#</a></span>\[\tilde X_e = \frac{\sum_j w_j\, X_{j,e}}{\sum_j w_j},\]</div>
+<p>and each cell in the window moves toward it:</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-19">
+<span class="eqno">(20)<a class="headerlink" href="#equation-src-mixing-19" title="Link to this equation">#</a></span>\[X_{j,e} \leftarrow X_{j,e} + s\,\frac{w_j}{m_j}
+  \left(\tilde X_e - X_{j,e}\right),
+\qquad s = \min\!\left(1,\; \frac{1}{\max_j (w_j / m_j)}\right).\]</div>
+<p>A cell inside the window takes the window mean. A cell that the window covers
+in part moves by that fraction. The next window then uses these new values,
+so material from the inner cells is carried outward. For a fine grid, one
+sweep is an exponential filter with memory <span class="math notranslate nohighlight">\(\Delta M\)</span> that reads
+<span class="math notranslate nohighlight">\(\Delta M\)</span> ahead.</p>
+<p>Because the update uses the weights of the mean, each update conserves every
+species exactly. The factor <span class="math notranslate nohighlight">\(s\)</span> is 1 except where a
+reflected window counts a cell twice (see below). There it keeps the update a
+convex combination.</p>
+</section>
+<section id="properties">
+<h4>Properties<a class="headerlink" href="#properties" title="Link to this heading">#</a></h4>
+<p><strong>Partial overlap.</strong> A cell is weighted by how much of its mass falls inside
+the window, not by whether its center falls inside. A window that grows by half
+a cell then changes the result by half a cell of material, instead of by a
+whole cell at once. This makes the result smooth and largely independent of the
+grid resolution.</p>
+<p><strong>Reflection at the boundaries.</strong> At the edges of the domain the window is
+reflected, not clipped. A clipped window is narrower than <span class="math notranslate nohighlight">\(\Delta M\)</span>, so
+near-edge cells over-weight their outward neighbours and species concentrated
+at an edge drain steadily outward. Reflection keeps every window exactly
+<span class="math notranslate nohighlight">\(\Delta M\)</span> wide. A <code class="docutils literal notranslate"><span class="pre">sweep</span></code> window starts at a cell edge and looks
+outward, so only the outer boundary reflects it.</p>
+</section>
+</section>
+<section id="id2">
+<h3>Numerical model<a class="headerlink" href="#id2" title="Link to this heading">#</a></h3>
+<p>The cell average is the mass-weighted average over the volume nodes,</p>
+<div class="math notranslate nohighlight" id="equation-src-mixing-20">
+<span class="eqno">(21)<a class="headerlink" href="#equation-src-mixing-20" title="Link to this equation">#</a></span>\[\bar X_{i,e} = \frac{\sum_q w_q \,
+  \left(\partial m / \partial\eta\right)_{i,q} X_{i,q,e}}
+  {\sum_q w_q \left(\partial m / \partial\eta\right)_{i,q}} ,\]</div>
+<p>which is the quantity the DG mass matrix conserves.</p>
+<p>After smoothing, every volume node in a cell takes the mixed cell average. The
+composition is flat within each cell. The mass fractions are then renormalized
+so that <span class="math notranslate nohighlight">\(\sum_e X_{i,e} = 1\)</span>. A convex combination of points on the
+simplex is already on the simplex, so this step only absorbs roundoff, unless
+<code class="docutils literal notranslate"><span class="pre">renormalize_totals</span></code> is enabled.</p>
+<section id="conservation">
+<h4>Conservation<a class="headerlink" href="#conservation" title="Link to this heading">#</a></h4>
+<p>The <code class="docutils literal notranslate"><span class="pre">sweep</span></code> method conserves species mass exactly on any mesh.</p>
+<p>The <code class="docutils literal notranslate"><span class="pre">centered</span></code> method conserves species mass exactly on a mesh that is
+uniform in mass. On a nonuniform mass mesh, such as the tanh supernova grid,
+the species totals drift slightly.</p>
+<p>Set <code class="docutils literal notranslate"><span class="pre">renormalize_totals</span> <span class="pre">=</span> <span class="pre">true</span></code> to rescale each species to its total before
+smoothing, then renormalize the simplex again. The default is off.</p>
+</section>
+</section>
+<section id="limitations">
+<h3>Limitations<a class="headerlink" href="#limitations" title="Link to this heading">#</a></h3>
+<p><strong>The energy changes at mixed interfaces.</strong> The progenitor problem generator
+mixes the composition after it projects the density and pressure, and before
+it solves the EOS. It keeps the projected density and pressure, and it
+rebuilds the temperature, the fluid energy, and the equilibrium radiation
+energy for the mixed composition. The star stays in hydrostatic balance, but
+the temperature and the internal energy change wherever the mean molecular
+weight changed.</p>
+<p><strong>It is one-shot.</strong> The model runs once, in the problem generator, and never
+again.</p>
+</section>
+<section id="boxcar-configuration">
+<span id="id3"></span><h3>Configuration<a class="headerlink" href="#boxcar-configuration" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">delta_m</span></code> is a width in grams. You may define a local <code class="docutils literal notranslate"><span class="pre">msun</span></code> and
+write the window as a multiple of it:</p>
+<div class="highlight-lua notranslate"><div class="highlight"><pre><span></span><span class="kd">local</span><span class="w"> </span><span class="nv">msun</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">1.989e33</span><span class="w"> </span><span class="c1">-- g</span>
+
+<span class="nv">config</span><span class="p">.</span><span class="py">physics</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nv">composition</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="w"> </span><span class="p">}</span>
+<span class="nv">config</span><span class="p">.</span><span class="py">boxcar</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span>
+<span class="w">  </span><span class="nv">enabled</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span><span class="p">,</span>
+<span class="w">  </span><span class="nv">method</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"sweep"</span><span class="p">,</span><span class="w">         </span><span class="c1">-- or "centered" (the default)</span>
+<span class="w">  </span><span class="nv">delta_m</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">0.4</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="nv">msun</span><span class="p">,</span><span class="w">     </span><span class="c1">-- window width [g]</span>
+<span class="w">  </span><span class="nv">passes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mi">4</span><span class="p">,</span><span class="w">               </span><span class="c1">-- the default</span>
+<span class="w">  </span><span class="nv">renormalize_totals</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span><span class="p">,</span>
+<span class="p">}</span>
+</pre></div>
+</div>
+<p>See <a class="reference internal" href="schema_reference.html"><span class="doc">Input Deck Reference</span></a> for the complete option table.</p>
+</section>
+</section>
+</section>
+
+
+                </article>
+              
+
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="tracers.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">Tracers</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="numerical_methods.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Numerical Methods</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item"><div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> Contents
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#overview">Overview</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#active-mixing-prescriptions">Active mixing prescriptions</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#duffell-2016-rayleigh-taylor-model">Duffell (2016) Rayleigh–Taylor model</a><ul class="nav section-nav flex-column">
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#physical-model">Physical model</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#momentum-and-energy-the-deviatoric-stress">Momentum and energy: the deviatoric stress</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#realizability-of-the-stress">Realizability of the stress</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#radiation">Radiation</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#numerical-model">Numerical model</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#timestep">Timestep</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#source-time-step">Source time step</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#constants">Constants</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#configuration">Configuration</a></li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#boxcar-smoothing">Boxcar smoothing</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#motivation">Motivation</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id1">Physical model</a><ul class="nav section-nav flex-column">
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#centered">Centered</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#sweep">Sweep</a></li>
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#properties">Properties</a></li>
+</ul>
+</li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id2">Numerical model</a><ul class="nav section-nav flex-column">
+<li class="toc-h4 nav-item toc-entry"><a class="reference internal nav-link" href="#conservation">Conservation</a></li>
+</ul>
+</li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#limitations">Limitations</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#boxcar-configuration">Configuration</a></li>
+</ul>
+</li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+<div class="bd-footer-content__inner container">
+  
+  <div class="footer-item">
+    
+<p class="component-author">
+By Brandon L. Barker
+</p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+
+  <p class="copyright">
+    
+      © Copyright 2024-2026, Brandon L. Barker.
+      <br/>
+    
+  </p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+</div>
+          </footer>
+        
+
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9"></script>
+<script defer src="../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9"></script>
+
+  <footer class="bd-footer">
+  </footer>
+  </body>
+</html>
