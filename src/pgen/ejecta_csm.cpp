@@ -105,7 +105,8 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
 
   // The CSM cells use the volume map (X = r^3 / 3 affine in the reference
   // coordinate).
-  // The ejecta keep the radius map, which holds the homologous velocity exactly.
+  // The ejecta keep the radius map, which holds the homologous velocity
+  // exactly.
   const auto x_l_h =
       Kokkos::create_mirror_view_and_copy(HostMemSpace(), mesh->x_l());
   constexpr double FACE_TOL = 1.0e-10;
