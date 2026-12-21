@@ -31,12 +31,14 @@ LimiterSuite::LimiterSuite(const Mesh *const mesh, const ProblemIn *const pin,
   const IndexRange radiation_variables{3, 4};
   if (fluid_slopes_enabled_) {
     fluid_slope_limiter_ = initialize_slope_limiter(
-        mesh, pin, fluid_variables, bc::ghost_neighbors(bcs->fluid_bc));
+        mesh, pin, fluid_variables, bc::ghost_neighbors(bcs->fluid_bc),
+        bc::reflecting_sides(bcs->fluid_bc));
   }
 
   if (radiation_slopes_enabled_) {
     radiation_slope_limiter_ = initialize_slope_limiter(
-        mesh, pin, radiation_variables, bc::ghost_neighbors(bcs->rad_bc));
+        mesh, pin, radiation_variables, bc::ghost_neighbors(bcs->rad_bc),
+        bc::reflecting_sides(bcs->rad_bc));
   }
 
   if (fluid_slopes_enabled_ || radiation_slopes_enabled_) {

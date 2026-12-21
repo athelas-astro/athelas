@@ -24,6 +24,11 @@ namespace athelas::bc {
 auto ghost_neighbors(const Kokkos::Array<BoundaryConditionData, 2> &bcs)
     -> Kokkos::Array<bool, 2>;
 
+// The sides (inner, outer) of one system whose ghost is the mirror image of
+// the edge element.
+auto reflecting_sides(const Kokkos::Array<BoundaryConditionData, 2> &bcs)
+    -> Kokkos::Array<bool, 2>;
+
 // Fill the ghosts. A reflecting side holds the mirror image of the edge
 // element, any other side a copy of it (periodic: of the opposite edge).
 void ghost_fill(const MeshState &mesh_state, BoundaryConditions *bcs);

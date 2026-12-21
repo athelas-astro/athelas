@@ -212,6 +212,14 @@ cell average (:math:`k = 0`). The conservative correction then resets it to
 keep the mass-weighted average (see `Conservation on the reference-mass
 mesh`_).
 
+At a reflecting boundary the ghost element is the mirror image of the boundary
+element. Mode :math:`k` of the ghost is :math:`s(-1)^k u_i^{(k)}`, with
+:math:`s = -1` for the velocity and the radiation flux and :math:`s = 1` for
+the other variables. For the velocity and the radiation flux at an even
+:math:`k`, the difference of mode :math:`k-1` across the wall is therefore
+zero by symmetry. It is not a bound, and the limiter does not use that side
+for these modes.
+
 
 The Fu--Shu troubled-cell indicator
 -----------------------------------

@@ -19,7 +19,8 @@ namespace athelas {
  */
 auto initialize_slope_limiter(const Mesh *mesh, const ProblemIn *pin,
                               IndexRange vb,
-                              const Kokkos::Array<bool, 2> &two_sided)
+                              const Kokkos::Array<bool, 2> &two_sided,
+                              const Kokkos::Array<bool, 2> &mirror)
     -> SlopeLimiter {
   const auto *const params = pin->param();
   const int order = params->get<int>("basis.nnodes");
@@ -42,7 +43,8 @@ auto initialize_slope_limiter(const Mesh *mesh, const ProblemIn *pin,
     return MomentLimiter(true, mesh, vb, order,
                          params->get<double>("limiter.slope.moment.b_tvd"),
                          params->get<double>("limiter.slope.moment.m_tvb"),
-                         characteristic, tci_enabled, tci_threshold, two_sided);
+                         characteristic, tci_enabled, tci_threshold, two_sided,
+                         mirror);
   }
 
   return WENO(true, mesh, vb, order,

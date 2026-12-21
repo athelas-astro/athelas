@@ -166,10 +166,11 @@ class MomentLimiter {
   MomentLimiter(const bool enabled, const Mesh *mesh, IndexRange &vb,
                 const int order, const double b_tvd, const double m_tvb,
                 const bool characteristic, const bool tci_opt,
-                const double tci_val, const Kokkos::Array<bool, 2> &two_sided)
+                const double tci_val, const Kokkos::Array<bool, 2> &two_sided,
+                const Kokkos::Array<bool, 2> &mirror)
       : enabled_(enabled), order_(order), nvars_(vb.size()), b_tvd_(b_tvd),
         m_tvb_(m_tvb), characteristic_(characteristic), tci_opt_(tci_opt),
-        tci_val_(tci_val), two_sided_(two_sided), vb_(vb),
+        tci_val_(tci_val), two_sided_(two_sided), mirror_(mirror), vb_(vb),
         u_k_("modal coefficients", mesh->n_elements() + 2, order, nvars_),
         u_k_unlimited_("unlimited modal coefficients", mesh->n_elements() + 2,
                        order, nvars_),
@@ -206,6 +207,8 @@ class MomentLimiter {
   double tci_val_{};
   // Inner, outer: the ghost is a neighbor element there (bc::ghost_neighbors).
   Kokkos::Array<bool, 2> two_sided_{};
+  // Inner, outer: the ghost is the mirror image there (bc::reflecting_sides).
+  Kokkos::Array<bool, 2> mirror_{};
   IndexRange vb_;
 
   AthelasArray3D<double> R_;

@@ -40,11 +40,6 @@ void fill_ghost_zone_range(AthelasArray3D<double> U, const IndexRange &vars,
       });
 }
 
-auto reflecting_sides(const Kokkos::Array<BoundaryConditionData, 2> &bcs)
-    -> Kokkos::Array<bool, 2> {
-  return {bcs[0].type == BcType::Reflecting, bcs[1].type == BcType::Reflecting};
-}
-
 // U has the columns of the evolved field (EvolvedLayout), or its leading
 // columns (for example the state of the radiation solve).
 void ghost_fill_array(AthelasArray3D<double> U, BoundaryConditions *bcs,
@@ -79,6 +74,11 @@ auto ghost_neighbors(const Kokkos::Array<BoundaryConditionData, 2> &bcs)
     return side.type == BcType::Periodic || side.type == BcType::Reflecting;
   };
   return {neighbor(bcs[0]), neighbor(bcs[1])};
+}
+
+auto reflecting_sides(const Kokkos::Array<BoundaryConditionData, 2> &bcs)
+    -> Kokkos::Array<bool, 2> {
+  return {bcs[0].type == BcType::Reflecting, bcs[1].type == BcType::Reflecting};
 }
 
 void ghost_fill(const MeshState &mesh_state, BoundaryConditions *bcs) {

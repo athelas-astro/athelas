@@ -16,7 +16,8 @@ void conservative_correction(AthelasArray3D<double> u_k,
 
 auto initialize_slope_limiter(const Mesh *mesh, const ProblemIn *pin,
                               IndexRange vb,
-                              const Kokkos::Array<bool, 2> &two_sided)
+                              const Kokkos::Array<bool, 2> &two_sided,
+                              const Kokkos::Array<bool, 2> &mirror)
     -> SlopeLimiter;
 
 // Standard MINMOD function
