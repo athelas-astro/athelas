@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "Kokkos_Macros.hpp"
+#include "Kokkos_MathematicalFunctions.hpp"
 #include "basic_types.hpp"
 #include "geometry/coordinate_provider.hpp"
 #include "geometry/grid_spacing.hpp"
@@ -16,6 +17,19 @@ namespace athelas {
 enum class Geometry { Planar, Spherical };
 
 enum class Domain { Interior, Entire };
+
+/**
+ * @brief The initial map from the reference coordinate eta to radius in a cell.
+ *
+ * Radius: r is affine in eta. A field linear in r is
+ * exact in the basis, and the node masses grow as r_q^2 rho_q.
+ * Volume: X = r^3 / 3 is affine in eta. At uniform density every node has the
+ * same mass per quadrature weight, but a field linear in r is only
+ * approximated. In planar geometry the two maps are the same.
+ *
+ * The map is used only to place the initial nodes and to set dm_deta.
+ */
+enum class CellMap : int { Radius = 0, Volume = 1 };
 
 class Mesh {
  public:
@@ -67,6 +81,12 @@ class Mesh {
                            HostArray1D<double> widths_h,
                            HostArray1D<double> centers_h,
                            const std::string &what);
+
+  // Set the initial map of the interior cells start .. end and place
+  // their nodes again. Ghost cells always use the radius map. Call before the
+  // state is set, at initialization only.
+  void set_cell_map(int start, int end, CellMap map);
+  [[nodiscard]] auto cell_map() const -> AthelasArray1D<int>;
 
   void copy_from(const Mesh &other);
   void reconstruct_mesh(AthelasArray3D<double> evolved, double x_inner);
@@ -120,17 +140,23 @@ class Mesh {
     }
   }
 
-  // Give physical grid coordinate from a node.
+  // Initial radius of node q of cell iC, from the faces and the cell map.
   [[nodiscard]] KOKKOS_INLINE_FUNCTION auto node_coordinate(const int iC,
                                                             const int q) const
       -> double {
-    return x_l_(iC) * shape_function(0, nodes_(q)) +
-           x_l_(iC + 1) * shape_function(1, nodes_(q));
+    const double s_l = shape_function(0, nodes_(q));
+    const double s_r = shape_function(1, nodes_(q));
+    if (spherical_ && cell_map_(iC) == static_cast<int>(CellMap::Volume)) {
+      const double r_l = x_l_(iC);
+      const double r_r = x_l_(iC + 1);
+      return Kokkos::cbrt((r_l * r_l * r_l * s_l) + (r_r * r_r * r_r * s_r));
+    }
+    return (x_l_(iC) * s_l) + (x_l_(iC + 1) * s_r);
   }
 
   // Linear shape function on the reference element [-1/2, 1/2]. Public so that
   // callers can interpolate face-defined quantities (e.g. interface velocity)
-  // onto interior nodes with the same map node_coordinate() uses, e.g.
+  // onto interior nodes, e.g.
   //   v_node(q) = vstar_l * shape_function(0, nodes(q))
   //             + vstar_r * shape_function(1, nodes(q));
   KOKKOS_INLINE_FUNCTION
@@ -158,6 +184,7 @@ class Mesh {
   double xR_;
 
   std::string geometry_;
+  bool spherical_ = false;
 
   grid::SpacingType spacing_type_ = grid::SpacingType::Uniform;
   grid::MeshVariable grid_variable_ = grid::MeshVariable::Radius;
@@ -182,8 +209,13 @@ class Mesh {
   AthelasArray2D<double> integration_matrix_;
   AthelasArray2D<double> grid_;
   AthelasArray1D<int> node_placement_high_order_;
+  AthelasArray1D<int> cell_map_; // CellMap of each cell, used at init only
 
   void build_integration_matrix();
+
+  // Place the interior nodes of cells start .. end from the faces and the
+  // cell map, and set sqrt_gm.
+  void place_nodes(int start, int end);
 };
 
 } // namespace athelas

@@ -40,14 +40,15 @@ config.basis = {
   nnodes = 3,
 }
 
+-- A closed box: reflecting walls keep the total energy of the zone.
 config.bc = {
   fluid = {
-    bc_i = "outflow",
-    bc_o = "outflow",
+    bc_i = "reflecting",
+    bc_o = "reflecting",
   },
   radiation = {
-    bc_i = "interior",
-    bc_o = "interior",
+    bc_i = "reflecting",
+    bc_o = "reflecting",
   },
 }
 

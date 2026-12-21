@@ -2,6 +2,7 @@
 
 #include <cmath>
 
+#include "bc/boundary_conditions.hpp"
 #include "geometry/mesh.hpp"
 #include "kokkos_abstraction.hpp"
 #include "limiters/slope_limiter_utilities.hpp"
@@ -10,7 +11,9 @@
 
 namespace athelas {
 
-LimiterSuite::LimiterSuite(const Mesh *const mesh, const ProblemIn *const pin) {
+LimiterSuite::LimiterSuite(const Mesh *const mesh, const ProblemIn *const pin,
+                           bc::BoundaryConditions *bcs)
+    : bcs_(bcs) {
   const auto *const params = pin->param();
   fluid_slopes_enabled_ = params->get<bool>("limiter.slope.fluid.enabled");
   radiation_slopes_enabled_ =
@@ -27,12 +30,13 @@ LimiterSuite::LimiterSuite(const Mesh *const mesh, const ProblemIn *const pin) {
   const IndexRange fluid_variables{0, 2};
   const IndexRange radiation_variables{3, 4};
   if (fluid_slopes_enabled_) {
-    fluid_slope_limiter_ = initialize_slope_limiter(mesh, pin, fluid_variables);
+    fluid_slope_limiter_ = initialize_slope_limiter(
+        mesh, pin, fluid_variables, bc::ghost_neighbors(bcs->fluid_bc));
   }
 
   if (radiation_slopes_enabled_) {
-    radiation_slope_limiter_ =
-        initialize_slope_limiter(mesh, pin, radiation_variables);
+    radiation_slope_limiter_ = initialize_slope_limiter(
+        mesh, pin, radiation_variables, bc::ghost_neighbors(bcs->rad_bc));
   }
 
   if (fluid_slopes_enabled_ || radiation_slopes_enabled_) {
@@ -86,10 +90,14 @@ auto LimiterSuite::troubled_cells() const -> AthelasArray1D<double> {
 }
 
 void LimiterSuite::limit_slopes(StageData &stage_data) {
-  if (!fluid_slopes_enabled_ && !radiation_slopes_enabled_) {
+  // A single element has no neighbor element to limit against.
+  if ((!fluid_slopes_enabled_ && !radiation_slopes_enabled_) ||
+      stage_data.mesh().n_elements() < 2) {
     return;
   }
 
+  // At a periodic or reflecting side the ghost is a neighbor element.
+  bc::ghost_fill(stage_data, bcs_);
   flag_troubled_cells(stage_data);
   if (fluid_slopes_enabled_) {
     limit_fluid_slopes(stage_data);

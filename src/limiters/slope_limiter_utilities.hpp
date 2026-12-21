@@ -15,7 +15,9 @@ void conservative_correction(AthelasArray3D<double> u_k,
                              const IndexRange &vb);
 
 auto initialize_slope_limiter(const Mesh *mesh, const ProblemIn *pin,
-                              IndexRange vb) -> SlopeLimiter;
+                              IndexRange vb,
+                              const Kokkos::Array<bool, 2> &two_sided)
+    -> SlopeLimiter;
 
 // Standard MINMOD function
 template <typename T>
@@ -40,10 +42,11 @@ constexpr auto MINMOD_B(T a, T b, T c, T dx, T M) -> T {
  * @brief Physical slopes from a cell to its two neighbors, on a (possibly
  *        non-uniform) stencil.
  *
- * A side without a neighbor element (the boundary side of an edge element,
- * at every boundary, periodic included) takes the slope of the other side.
- * The element is then limited against its interior neighbor only, and the
- * ghost value on that side is not used.
+ * A side without a neighbor element (the boundary side of an edge element at
+ * an open boundary) takes the slope of the other side. The element is then
+ * limited against its interior neighbor only, and the ghost value on that
+ * side is not used. At a periodic or reflecting boundary the ghost is the
+ * neighbor element (bc::ghost_neighbors).
  */
 struct NeighborSlopes {
   double minus;

@@ -1,7 +1,7 @@
 -- Duffell (2016) Test 1 with the Rayleigh-Taylor mixing model: cold ejecta
 -- (M = 1, E = 1) inside r = 0.01 expand into a uniform CSM (rho = 1). The
 -- tracer "ejecta" marks the ejecta. The CSM cells are uniform in enclosed
--- mass.
+-- mass and use the volume map, so their nodes have equal masses.
 local config = {}
 
 config.problem = {

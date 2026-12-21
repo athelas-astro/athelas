@@ -64,9 +64,10 @@ void TVDMinmod::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
         if (tci_opt_ && D_(i) <= tci_val_) {
           return;
         }
-        // An edge element has no neighbor element on its boundary side.
-        const bool no_minus = i == ilo;
-        const bool no_plus = i == ihi;
+        // An edge element has no neighbor element on its boundary side,
+        // unless its ghost is a neighbor element.
+        const bool no_minus = i == ilo && !two_sided_[0];
+        const bool no_plus = i == ihi && !two_sided_[1];
 
         // --- Component-wise limiting (no characteristic transform) --- //
         if (!characteristic) {

@@ -45,10 +45,7 @@ Boundary elements
 
 A limiter compares an element with its neighbor elements. An element at a
 boundary has a neighbor element on one side only.
-The limiters are one-sided at every boundary. Each limiter forms
-the slopes from an element to its two neighbors, and at a boundary element
-the slope toward the boundary takes the value of the slope toward the
-interior neighbor.
+Each limiter forms the slopes from an element to its two neighbors.
 
 Fluid limiter variables
 -----------------------

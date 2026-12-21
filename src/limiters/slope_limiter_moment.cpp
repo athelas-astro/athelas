@@ -82,9 +82,10 @@ void MomentLimiter::apply_slope_limiter(AthelasArray3D<double> U,
         // slopes (divide by inter-centroid distance) and scaled by the half
         // width, which keeps the limiter correct on the Lagrangian mesh.
         const double scale = 0.5 * dr(i);
-        // An edge element has no neighbor element on its boundary side.
-        const bool no_minus = i == ilo;
-        const bool no_plus = i == ihi;
+        // An edge element has no neighbor element on its boundary side,
+        // unless its ghost is a neighbor element.
+        const bool no_minus = i == ilo && !two_sided_[0];
+        const bool no_plus = i == ihi && !two_sided_[1];
 
         // --- Component-wise cascade (no characteristic transform) --- //
         if (!characteristic) {
