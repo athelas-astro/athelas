@@ -91,8 +91,9 @@ with a fraction-to-boundary step.
 Inner Newton iteration
 ----------------------
 
-The inner iteration holds the Planck and Rosseland opacity means and the
-thick-limit flux limiter fixed. When ionization is enabled, the ionization
+The inner iteration holds the Planck and Rosseland opacity means fixed. The
+flux limiter is a function of the iterate, and the residual and the Jacobian
+include it. When ionization is enabled, the ionization
 is part of the inner iteration: each decoded state gets a coupled
 temperature and Saha solve. At each Newton iterate, the solver does these
 operations:
@@ -139,15 +140,13 @@ Outer constitutive iteration
 ----------------------------
 
 After the inner solve converges, the solver evaluates the raw constitutive
-data at the candidate state. The outer iteration converges the opacities. The
-flux limiter is fixed for the implicit solve. The solver accepts the
-candidate when the largest scaled
-full residual with the raw data is within the outer tolerance. The max norm
-is used, so one point that is not converged keeps the candidate from
-acceptance. The solver does not test the constitutive data directly. The
-accepted candidate
-keeps the raw data, and the residual test measures the effect of the data on
-the solution.
+data at the candidate state. The outer iteration converges the opacities.
+The solver accepts the candidate when the largest scaled full residual with
+the raw data is within the outer tolerance. The max norm is used, so one
+point that is not converged keeps the candidate from acceptance. The solver
+does not test the constitutive data directly. The accepted candidate keeps
+the raw data, and the residual test measures the effect of the data on the
+solution.
 
 If the candidate is not accepted, the solver does a Picard update and a new
 inner solve.

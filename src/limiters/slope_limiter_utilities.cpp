@@ -5,6 +5,7 @@
 #include "basic_types.hpp"
 #include "basis/polynomial_basis.hpp"
 #include "composition/compdata.hpp"
+#include "geometry/cell_geometry.hpp"
 #include "geometry/mesh.hpp"
 #include "kokkos_abstraction.hpp"
 #include "kokkos_types.hpp"
@@ -13,6 +14,8 @@
 #include "loop_layout.hpp"
 
 namespace athelas {
+
+using geometry::cell_average_mass;
 
 /**
  * Build the configured slope limiter for the variables vb.
@@ -241,9 +244,8 @@ void fill_cell_average_lambda(AthelasArray2D<double> lambda_cell,
   const auto derived = stage_data.get_field("derived");
   const int idx_tgas = stage_data.var_index("derived", "gas_temperature");
 
-  const auto sqrt_gm = mesh.sqrt_gm();
+  const auto dm_deta = mesh.dm_deta();
   const auto weights = mesh.weights();
-  const auto widths = mesh.widths();
 
   const IndexRange ib(mesh.domain<Domain::Interior>());
   const bool ionization_enabled = stage_data.enabled("ionization");
@@ -251,12 +253,11 @@ void fill_cell_average_lambda(AthelasArray2D<double> lambda_cell,
     athelas::par_for(
         DEFAULT_FLAT_LOOP_PATTERN, "SlopeLimiter :: fill cell-average lambda",
         DevExecSpace(), ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
-          const double dr = widths(i);
           for (int l = 0; l < eos::EOS_LAMBDA_SIZE; ++l) {
             lambda_cell(i, l) = 0.0;
           }
           lambda_cell(i, eos::EOS_LAMBDA_TEMPERATURE) =
-              cell_average(derived, sqrt_gm, weights, dr, idx_tgas, i);
+              cell_average_mass(derived, dm_deta, weights, idx_tgas, i);
         });
     return;
   }
@@ -275,23 +276,22 @@ void fill_cell_average_lambda(AthelasArray2D<double> lambda_cell,
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "SlopeLimiter :: fill cell-average lambda",
       DevExecSpace(), ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
-        const double dr = widths(i);
         lambda_cell(i, eos::paczynski_lambda::number_density) =
-            cell_average(number_density, sqrt_gm, weights, dr, i);
+            cell_average_mass(number_density, dm_deta, weights, i);
         lambda_cell(i, eos::paczynski_lambda::free_ye) =
-            cell_average(free_ye, sqrt_gm, weights, dr, i);
+            cell_average_mass(free_ye, dm_deta, weights, i);
         lambda_cell(i, eos::paczynski_lambda::ybar) =
-            cell_average(ybar, sqrt_gm, weights, dr, i);
+            cell_average_mass(ybar, dm_deta, weights, i);
         lambda_cell(i, eos::paczynski_lambda::sigma1) =
-            cell_average(sigma1, sqrt_gm, weights, dr, i);
+            cell_average_mass(sigma1, dm_deta, weights, i);
         lambda_cell(i, eos::paczynski_lambda::sigma2) =
-            cell_average(sigma2, sqrt_gm, weights, dr, i);
+            cell_average_mass(sigma2, dm_deta, weights, i);
         lambda_cell(i, eos::paczynski_lambda::sigma3) =
-            cell_average(sigma3, sqrt_gm, weights, dr, i);
+            cell_average_mass(sigma3, dm_deta, weights, i);
         lambda_cell(i, eos::paczynski_lambda::e_ion_corr) =
-            cell_average(e_ion_corr, sqrt_gm, weights, dr, i);
+            cell_average_mass(e_ion_corr, dm_deta, weights, i);
         lambda_cell(i, eos::EOS_LAMBDA_TEMPERATURE) =
-            cell_average(derived, sqrt_gm, weights, dr, idx_tgas, i);
+            cell_average_mass(derived, dm_deta, weights, idx_tgas, i);
       });
 }
 

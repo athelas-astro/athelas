@@ -375,24 +375,72 @@ For frozen coefficients, :math:`a_h` is linear in :math:`E_r`.
    :math:`\max(D_{\theta,L}/h_L, D_{\theta,R}/h_R)` would set the wrong
    diffusivity at :math:`k = 0`.
 
-Thick flux limiter
-------------------
+Flux limiter
+------------
 
-The M1-SIPG model recovers Fick's law in the stiff limit. Across an
-unresolved front, Fick's law exceeds free streaming. The limiter
-(``radiation.sipg.flux_limiter``, usually on, ``m1_sipg`` only) adds the
-opacity :math:`\theta\,|\partial_r E_r|/(3\rho E_r)` to :math:`\kappa_R` in
-the radiation-matter source. At :math:`\theta = 1` this gives the Wilson form
+Where :math:`\theta` is near one, the SIPG operator sets :math:`E_r`, and the
+flux moment relaxes to Fick's law. This exceeds free streaming where
+:math:`E_r` changes on a length shorter than a mean free path: in cells with an
+optical depth near one, and at unresolved fronts in thick cells. In thin cells
+the limiter goes to zero with :math:`\theta`, and the M1 equations keep the
+flux causal. The limiter
+(``radiation.sipg.flux_limiter``, usually on, ``m1_sipg`` only) replaces the
+Rosseland extinction :math:`\sigma = \kappa_R\rho` in the radiation-matter
+source with the Larsen (:math:`n = 2`) extinction
 
 .. math::
-   :label: rad_wilson
+   :label: rad_larsen
 
-   F_r = -\frac{c\,\partial_r E_r}{3\kappa_R\rho + |\partial_r E_r|/E_r},
+   \sigma_\text{eff} = \sqrt{\sigma^2 + L^2},
+   \qquad L = \frac{\theta\,|\partial_r E_r|}{3E_r}.
+
+At :math:`\theta = 1` this gives
+
+.. math::
+
+   F_r = -\frac{c\,\partial_r E_r}
+   {\sqrt{(3\kappa_R\rho)^2 + (|\partial_r E_r|/E_r)^2}},
    \qquad |F_r| \le cE_r.
 
-The gradient is the larger one-sided jump of the cell-mean radiation energy.
-The limiter is evaluated once per implicit solve and held fixed. The SIPG
-coefficients and :math:`\theta` keep the true Rosseland mean, so the energy
-transport sees the limiter only through the M1 part :math:`(1-\theta)F_0`.
+For :math:`R = |\partial_r E_r|/(\sigma E_r)`, the diffusion coefficient is
+smaller than the Fick value by the fraction :math:`R^2/18` at small
+:math:`R`. Thus the limiter does not change resolved diffusive flow to first
+order in :math:`R`, and it acts only where :math:`E_r` changes on a length
+near a mean free path.
+
+The solver evaluates :math:`\sigma_\text{eff}` at each node from the frozen
+Rosseland extinction :math:`\sigma` of the node. :math:`L` is constant in a
+cell. Thus :math:`\sigma_\text{eff} \ge L` at every node, also where the
+opacity changes steeply in a cell. :math:`L = \theta\,G/(3\bar E)`, where
+:math:`\bar E` is the volume average of the radiation energy of the cell, and
+:math:`G` is a smooth form of the larger one-sided difference of the volume
+averages:
+
+.. math::
+
+   G = \left(g_L^4 + g_R^4 + s^4\right)^{1/4} - s,
+   \qquad g_{L,R} = \frac{\Delta \bar E}{\Delta r_V},
+   \qquad s = 10^{-3}\,\frac{\bar E}{\Delta r}.
+
+:math:`\Delta r_V` is the distance between the volume centroids of the two
+cells. For a linear profile, the volume average is the value at the volume
+centroid, so each difference is exact for a linear profile. In planar
+geometry the centroid is the midpoint of the cell.
+
+:math:`G` is at least the larger one-sided difference less :math:`s`, and at
+most :math:`2^{1/4}` times it. At a front one cell wide, :math:`G` is the
+full jump. A central difference gives about half of it, and the flux at the
+front nodes then comes near :math:`|F_r| = cE_r`. Where :math:`\bar E` is
+constant, :math:`G = 0`.
+
+:math:`G` is a smooth function of the volume averages of the cell and its
+two neighbors. :math:`\sigma` is frozen in the implicit solve. Thus the
+limiter is part of the residual and the Jacobian of the implicit solve, and
+it couples only neighbor cells. It is not lagged data, and the time
+integration keeps its order.
+
+The SIPG coefficients and :math:`\theta` keep the true Rosseland mean. Thus the
+limiter bounds the flux moment and the radiation force, and the energy
+transport sees it only through the M1 part :math:`(1-\theta)F_0`.
 
 .. _1999: https://doi.org/10.1137/S1064827598334599

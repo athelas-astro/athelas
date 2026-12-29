@@ -380,7 +380,7 @@ schema.radiation = {
     flux_limiter = {
       type = "bool",
       required = { when = "radiation.model", equals = "m1_sipg" },
-      doc = "Thick-limit flux limiter: adds the opacity theta |dE/dr| / (3 rho E) to kappa_R in the radiation-matter source, so the diffusive flux does not exceed free streaming across an unresolved front. The usual value is true.",
+      doc = "Apply a flux limiter to the right hand side of the radiation flux equation. The usual value is true.",
     },
   },
   timestep = {

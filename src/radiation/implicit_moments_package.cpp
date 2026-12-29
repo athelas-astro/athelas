@@ -107,8 +107,7 @@ ImplicitRadiationMomentsPackage::ImplicitRadiationMomentsPackage(
   controls_ = {
       .floor = p->get<double>("limiter.bound.radiation.specific_energy_floor"),
       .fmax = p->get<double>("limiter.bound.radiation.flux_factor_max"),
-      .thick_flux_limiter =
-          hybrid_ && p->get<bool>("radiation.sipg.flux_limiter"),
+      .flux_limiter = hybrid_ && p->get<bool>("radiation.sipg.flux_limiter"),
       .p0_lifetime = p->get<int>("radiation.newton.p0_lifetime"),
   };
 
@@ -131,8 +130,7 @@ ImplicitRadiationMomentsPackage::ImplicitRadiationMomentsPackage(
       .max_reduction_resolves = p->get<int>("radiation.newton.p0_max_resolves"),
   };
 
-  scratch_ = SolveScratch(nx, nq, controls_.thick_flux_limiter && hybrid_,
-                          p->get<bool>("physics.ionization.enabled"));
+  scratch_ = SolveScratch(nx, nq, p->get<bool>("physics.ionization.enabled"));
 }
 
 // Evaluate the implicit rates at U^n for an ESDIRK tableau whose explicit

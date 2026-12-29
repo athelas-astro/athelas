@@ -65,6 +65,8 @@ add_executable( unit_tests
   test_newton_coordinates.cpp
   test_sipg_operator.cpp
   test_sipg_average.cpp
+  test_flux_limiter.cpp
+  test_cell_geometry.cpp
   test_tracers.cpp
   test_progenitor_profile.cpp
   test_tableau.cpp

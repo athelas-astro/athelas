@@ -122,7 +122,7 @@ struct SipgScratch {
 struct SolverControls {
   double floor = 0.0; // specific radiation energy floor
   double fmax = 0.0; // flux factor maximum
-  bool thick_flux_limiter = false;
+  bool flux_limiter = false;
 
   // Order reduction: the number of stages that a flagged cell stays P0.
   int p0_lifetime = 0;
@@ -135,22 +135,15 @@ struct SolverControls {
 // include both face traces. state and temperature are the Jacobian iterate.
 struct FrozenRadiationPhysics {
   AthelasArray2D<double> planck, rosseland;
-
-  // Optional opacity (cm^2 / g) of the thick-limit flux limiter. It is added
-  // to kappa_R in the radiation-matter sources only: the momentum exchange
-  // and the work of the radiation force in the energy source. SIPG and theta
-  // keep the true Rosseland mean.
-  AthelasArray2D<double> limiter_opacity;
   AthelasArray3D<double> state;
   AthelasArray2D<double> temperature;
 };
 
 struct SolveScratch {
   SolveScratch() = default;
-  // Allocate the views for nx interior cells with nq nodes. flux_limiter:
-  // allocate the thick flux limiter data. ionization: allocate the coupled
-  // temperature/Saha data.
-  SolveScratch(int nx, int nq, bool flux_limiter, bool ionization);
+  // Allocate the views for nx interior cells with nq nodes. ionization:
+  // allocate the coupled temperature/Saha data.
+  SolveScratch(int nx, int nq, bool ionization);
 
   AthelasArray3D<double> state, trial;
 
@@ -210,9 +203,9 @@ struct SolveScratch {
  *
  * The package is an implicit::ImplicitSystem: the stage solver
  * (solvers/implicit_stage_solver.hpp) runs an outer Picard iteration on the
- * lagged constitutive data (opacities, flux limiter, frame velocity) around an
- * inner Newton solve in Bernstein coordinates. The package supplies the
- * physics through the hooks (implicit_moments_solver.cpp,
+ * lagged constitutive data (opacities, frame velocity) around an inner Newton
+ * solve in Bernstein coordinates. The package supplies the physics through the
+ * hooks (implicit_moments_solver.cpp,
  * implicit_moments_outer.cpp). A cell where the stage has no admissible root
  * is reduced to P0 and the stage is solved again.
  */
@@ -224,9 +217,11 @@ class ImplicitRadiationMomentsPackage : public implicit::ImplicitSystem {
 
   // ImplicitSystem: the unknowns per node are (Er, Fr, total momentum, total
   // energy) in Bernstein and total energy/momentum coordinates. Each inner
-  // solve freezes the opacities and the flux limiter. With ionization it
-  // solves the temperature/Saha state at every decoded state. Outer
-  // acceptance uses the complete residual with raw constitutive data.
+  // solve freezes the opacities, and the outer iteration converges them. The
+  // flux limiter is part of the residual and the Jacobian
+  // (flux_limiter.hpp). With ionization the package solves the
+  // temperature/Saha state at every decoded state. Outer acceptance uses the
+  // complete residual with raw constitutive data.
   [[nodiscard]] auto newton_controls() const
       -> const implicit::NewtonControls & override;
   [[nodiscard]] auto vars_per_node() const -> int override;
@@ -374,10 +369,9 @@ class ImplicitRadiationMomentsPackage : public implicit::ImplicitSystem {
   auto freeze_constitutive_at(StageData &stage_data, AthelasArray3D<double> U)
       -> bool;
 
-  // Refresh the raw constitutive data at scratch_.state. flux_limiter: also
-  // evaluate the thick flux limiter (once per implicit solve).
-  bool refresh_raw_constitutive(StageData &stage_data,
-                                bool flux_limiter = false);
+  // Refresh the raw constitutive data at scratch_.state: the opacities and
+  // the EOS data.
+  bool refresh_raw_constitutive(StageData &stage_data);
   void report_invalid_constitutive(StageData &stage, int invalid) const;
 
   // Freeze the raw constitutive data of the last refresh (a copy).

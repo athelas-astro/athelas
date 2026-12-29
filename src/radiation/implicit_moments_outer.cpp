@@ -276,8 +276,8 @@ auto ImplicitRadiationMomentsPackage::compute_candidate_saha_state(
 
 // Capture the raw opacities and EOS lambda at a candidate, after a coupled
 // temperature/Saha solve when ionization is enabled.
-auto ImplicitRadiationMomentsPackage::refresh_raw_constitutive(
-    StageData &stage, const bool flux_limiter) -> bool {
+auto ImplicitRadiationMomentsPackage::refresh_raw_constitutive(StageData &stage)
+    -> bool {
   const auto &mesh = stage.mesh();
   const int nq = mesh.n_nodes();
   const IndexRange ib(mesh.domain<Domain::Interior>());
@@ -367,58 +367,6 @@ auto ImplicitRadiationMomentsPackage::refresh_raw_constitutive(
       Kokkos::Sum<int>(invalid_faces));
   const int invalid = invalid_nodes + invalid_faces;
 
-  // Thick-limit flux limiter.
-  if (flux_limiter && raw.limiter_opacity.extent(0) != 0 && invalid == 0) {
-    compute_sipg_coefficients(stage, raw.rosseland);
-    auto limiter_opacity = raw.limiter_opacity;
-    auto theta = sipg_.theta_cell;
-    auto width = mesh.widths();
-    auto weight = mesh.weights();
-
-    // Cell means of the density and the volumetric radiation energy. Divide
-    // by the weight sum: the computed weights sum to one only to rounding.
-    const auto cell_mean = [=] KOKKOS_FUNCTION(auto value) -> double {
-      double sum = 0.0;
-      double total = 0.0;
-      for (int q = 0; q < nq; ++q) {
-        sum += weight(q) * value(q);
-        total += weight(q);
-      }
-      return sum / total;
-    };
-
-    const auto mean_density = [=] KOKKOS_FUNCTION(int i) -> double {
-      return cell_mean(
-          [=](int q) { return 1.0 / u(i, q, state_var::specific_volume); });
-    };
-
-    const auto mean_energy = [=] KOKKOS_FUNCTION(int i) -> double {
-      return cell_mean([=](int q) -> double {
-        return u(i, q, state_var::rad_energy) /
-               u(i, q, state_var::specific_volume);
-      });
-    };
-
-    athelas::par_for(
-        DEFAULT_FLAT_LOOP_PATTERN, "Thick flux limiter", DevExecSpace(), ib.s,
-        ib.e, KOKKOS_LAMBDA(int i) {
-          const double e = mean_energy(i);
-          double gradient = 0.0;
-          for (int side = -1; side <= 1; side += 2) {
-            const int n = i + side;
-            if (n < ib.s || n > ib.e) {
-              continue;
-            }
-            gradient = std::max(gradient, std::abs(mean_energy(n) - e) /
-                                              (0.5 * (width(i) + width(n))));
-          }
-          const double value =
-              e > 0.0 ? theta(i) * gradient / (3.0 * mean_density(i) * e) : 0.0;
-          for (int q = 0; q < nq + 2; ++q) {
-            limiter_opacity(i, q) = value;
-          }
-        });
-  }
   if (invalid > 0 && controls_.newton.report) {
     report_invalid_constitutive(stage, invalid);
   }
@@ -486,9 +434,6 @@ void ImplicitRadiationMomentsPackage::freeze_raw_constitutive() {
   auto raw = scratch_.raw;
   Kokkos::deep_copy(frozen.planck, raw.planck);
   Kokkos::deep_copy(frozen.rosseland, raw.rosseland);
-  if (raw.limiter_opacity.extent(0) != 0) {
-    Kokkos::deep_copy(frozen.limiter_opacity, raw.limiter_opacity);
-  }
 }
 
 // Freeze the constitutive data and the transport coefficients at the state U
@@ -510,7 +455,7 @@ auto ImplicitRadiationMomentsPackage::freeze_constitutive_at(
           u(i, q, k) = U(i, q, indices[k]);
         }
       });
-  if (!refresh_raw_constitutive(stage, true)) {
+  if (!refresh_raw_constitutive(stage)) {
     return false;
   }
   freeze_raw_constitutive();
