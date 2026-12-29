@@ -24,10 +24,7 @@ TEST_CASE("P1 bound limiters repair invalid faces", "[radiation][limiter]") {
   athelas::AthelasArray3D<double> state("face limiter state", nx + 2, nq, nvar);
   athelas::AthelasArray3D<double> phi("face limiter basis", nx + 2, nq + 2, nq);
   athelas::AthelasArray2D<double> dm_deta("face limiter dm", nx + 2, nq);
-  athelas::AthelasArray2D<double> sqrt_gm("face limiter metric", nx + 2,
-                                          nq + 2);
   athelas::AthelasArray1D<double> weights("face limiter weights", nq);
-  athelas::AthelasArray1D<double> widths("face limiter widths", nx + 2);
   athelas::AthelasArray2D<double> nodal_to_bernstein("face limiter n2b", nq,
                                                      nq);
 
@@ -100,9 +97,7 @@ TEST_CASE("P1 bound limiters repair invalid faces", "[radiation][limiter]") {
       .phi = phi,
       .nodal_to_bernstein = nodal_to_bernstein,
       .dm_deta = dm_deta,
-      .sqrt_gm = sqrt_gm,
       .weights = weights,
-      .widths = widths,
       .n_nodes = nq,
       .config = {.specific_volume_floor = 0.2,
                  .specific_radiation_energy_floor = radiation_floor}};
@@ -292,10 +287,7 @@ TEST_CASE("Internal energy limiter keeps a cell admissible at every point",
   athelas::AthelasArray3D<double> phi("energy limiter basis", nx + 2, nq + 2,
                                       nq);
   athelas::AthelasArray2D<double> dm_deta("energy limiter dm", nx + 2, nq);
-  athelas::AthelasArray2D<double> sqrt_gm("energy limiter metric", nx + 2,
-                                          nq + 2);
   athelas::AthelasArray1D<double> weights("energy limiter weights", nq);
-  athelas::AthelasArray1D<double> widths("energy limiter widths", nx + 2);
   athelas::AthelasArray2D<double> unused("energy limiter unused", nx + 2,
                                          nq + 2);
 
@@ -324,12 +316,8 @@ TEST_CASE("Internal energy limiter keeps a cell admissible at every point",
   Kokkos::deep_copy(weights, weights_h);
 
   const athelas::eos::EOS eos = athelas::eos::IdealGas(5.0 / 3.0);
-  const athelas::bel::LimiterContext context{.phi = phi,
-                                             .dm_deta = dm_deta,
-                                             .sqrt_gm = sqrt_gm,
-                                             .weights = weights,
-                                             .widths = widths,
-                                             .n_nodes = nq};
+  const athelas::bel::LimiterContext context{
+      .phi = phi, .dm_deta = dm_deta, .weights = weights, .n_nodes = nq};
 
   const double velocity[nq] = {0.00301, 0.01125};
   const auto set_state = [&](const double e_inner, const double e_outer) {
@@ -377,11 +365,12 @@ TEST_CASE("Internal energy limiter keeps a cell admissible at every point",
     REQUIRE(c0 + c1 + c2 == Catch::Approx(e));
     REQUIRE(c0 - (c1 * c1 / (4.0 * c2)) < 0.0);
 
+    const double energy[nq] = {state_h(cell, 0, idx_ener),
+                               state_h(cell, 1, idx_ener)};
     limit();
     for (int q = 0; q < nq; ++q) {
       REQUIRE(state_h(cell, q, idx_vel) == velocity[q]);
-      REQUIRE(state_h(cell, q, idx_ener) ==
-              e + (0.5 * velocity[q] * velocity[q]));
+      REQUIRE(state_h(cell, q, idx_ener) == energy[q]);
     }
   }
 
@@ -409,10 +398,7 @@ TEST_CASE("Tracer limiter keeps each tracer nonnegative",
   athelas::AthelasArray3D<double> phi("tracer limiter basis", nx + 2, nq + 2,
                                       nq);
   athelas::AthelasArray2D<double> dm_deta("tracer limiter dm", nx + 2, nq);
-  athelas::AthelasArray2D<double> sqrt_gm("tracer limiter metric", nx + 2,
-                                          nq + 2);
   athelas::AthelasArray1D<double> weights("tracer limiter weights", nq);
-  athelas::AthelasArray1D<double> widths("tracer limiter widths", nx + 2);
 
   auto phi_h = Kokkos::create_mirror_view(phi);
   auto dm_h = Kokkos::create_mirror_view(dm_deta);
@@ -463,12 +449,8 @@ TEST_CASE("Tracer limiter keeps each tracer nonnegative",
   }
   Kokkos::deep_copy(tracers, tracers_h);
 
-  const athelas::bel::LimiterContext context{.phi = phi,
-                                             .dm_deta = dm_deta,
-                                             .sqrt_gm = sqrt_gm,
-                                             .weights = weights,
-                                             .widths = widths,
-                                             .n_nodes = nq};
+  const athelas::bel::LimiterContext context{
+      .phi = phi, .dm_deta = dm_deta, .weights = weights, .n_nodes = nq};
   athelas::bel::limit_nonnegative_scalars(tracers, context);
   Kokkos::deep_copy(tracers_h, tracers);
 

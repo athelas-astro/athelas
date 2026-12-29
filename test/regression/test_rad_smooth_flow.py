@@ -5,6 +5,7 @@ import numpy as np
 
 from regression_test import (
   A_RAD,
+  C_LIGHT,
   K_B,
   M_E,
   M_P,
@@ -30,6 +31,14 @@ def time_step(degree: int, nx: int) -> float:
 TIME_STEPS = (128, 256, 512)
 T_END = 200.0  # time.t_end of the deck
 TIME_ORDER = {"IMEX_ARS222": (2, 1.8), "IMEX_ARS443": (3, 2.7)}
+
+# Time order with the flux limiter active (rad_limiter_time_order.lua): step
+# counts, the smallest accepted order, and the smallest accepted relative
+# change of E_r by the limiter.
+LIMITER_TIME_STEPS = (256, 512, 1024)
+LIMITER_T_END = 8.0 / (16.0 * C_LIGHT)  # time.t_end of the deck
+LIMITER_MIN_ORDER = 2.6
+LIMITER_MIN_EFFECT = 1.0e-5
 
 # An opacity of 100 cm^2/g keeps tau_h above 1e3 at every nx here,
 # so theta ~ 1, while radiative diffusion acts on the cell scale.
@@ -327,6 +336,86 @@ class RadSmoothFlowTimeOrderTest(RadSmoothFlowTestBase):
           )
 
 
+class RadLimiterTimeOrderTest(RadSmoothFlowTestBase):
+  """Third-order convergence in time with the flux limiter active.
+
+  The limiter is a function of the iterate. A limiter that is held fixed in
+  the implicit solve makes the scheme first order in time. The mesh is fixed,
+  as in RadSmoothFlowTimeOrderTest. A run without the limiter makes sure that
+  the limiter is active: it must change E_r by much more than the time error.
+  """
+
+  def __init__(
+    self, methodName="test_rad_limiter_time_order", executable_path=None
+  ):
+    super().__init__(
+      methodName=methodName,
+      executable_path=executable_path,
+      degree=1,
+      name="rad_limiter_time_order",
+    )
+    self.infile = os.path.join(
+      os.path.dirname(self.infile), "rad_limiter_time_order.lua"
+    )
+
+  def run_steps(self, executable: str, steps: int, limiter: bool = True):
+    """Run with the fixed step t_end / steps. Return the final E_r and F_r."""
+    basename = f"limiter_{'on' if limiter else 'off'}_n{steps}"
+    args = [
+      "-i",
+      os.path.abspath(self.infile),
+      f"--output.dt_fixed={LIMITER_T_END / steps:.17g}",
+      f"--radiation.sipg.flux_limiter={str(limiter).lower()}",
+      f'--output.basename="{basename}"',
+    ]
+    run_athelas(self, executable, args, ".", f"out_{basename}.dat")
+    final = Athelas(f"{basename}_rad_diffusion_final.ath")
+    flux = final.get("specific_radiation_flux", average=False) / final.get(
+      "specific_volume", average=False
+    )
+    return radiation_energy_density(final), flux
+
+  def test_rad_limiter_time_order(self):
+    runtime_executable = self.runtime_executable()
+    os.mkdir(self.run_dir)
+    os.chdir(self.run_dir)
+
+    def difference(values, reference) -> float:
+      return float(
+        np.sqrt(np.mean((values - reference) ** 2) / np.mean(reference**2))
+      )
+
+    finals = [
+      self.run_steps(runtime_executable, steps) for steps in LIMITER_TIME_STEPS
+    ]
+    unlimited = self.run_steps(
+      runtime_executable, LIMITER_TIME_STEPS[-1], limiter=False
+    )
+
+    effect = difference(finals[-1][0], unlimited[0])
+    print(f"Limiter effect on E_r: {effect:.4e}")
+    with self.subTest(check="limiter active"):
+      self.assertGreater(effect, LIMITER_MIN_EFFECT)
+
+    for k, name in enumerate(("E_r", "F_r")):
+      differences = [
+        difference(coarse[k], fine[k])
+        for coarse, fine in zip(finals[:-1], finals[1:])
+      ]
+      order = np.log2(differences[0] / differences[1])
+      print(
+        f"Limiter {name}: |u_N - u_2N| "
+        + "  ".join(f"{d:.4e}" for d in differences)
+        + f"  order {order:.2f}"
+      )
+      with self.subTest(check="order", variable=name):
+        self.assertGreater(
+          order,
+          LIMITER_MIN_ORDER,
+          f"{name} converges in time at order {order:.2f}, expected 3",
+        )
+
+
 def create_test_suite(executable_path=None):
   suite = unittest.TestSuite()
   for degree in RESOLUTIONS:
@@ -335,6 +424,7 @@ def create_test_suite(executable_path=None):
     )
   suite.addTest(RadSmoothFlowDiffusionTest(executable_path=executable_path))
   suite.addTest(RadSmoothFlowTimeOrderTest(executable_path=executable_path))
+  suite.addTest(RadLimiterTimeOrderTest(executable_path=executable_path))
   return suite
 
 

@@ -32,9 +32,7 @@ struct LimiterContext {
   // Nodal -> Bernstein control coefficients on the reference cell.
   AthelasArray2D<double> nodal_to_bernstein;
   AthelasArray2D<double> dm_deta;
-  AthelasArray2D<double> sqrt_gm;
   AthelasArray1D<double> weights;
-  AthelasArray1D<double> widths;
   int n_nodes;
   BoundLimiterConfig config{};
 

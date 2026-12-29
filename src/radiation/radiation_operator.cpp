@@ -14,6 +14,7 @@
 #include "loop_layout.hpp"
 #include "math/sipg.hpp"
 #include "math/utils.hpp"
+#include "radiation/flux_limiter.hpp"
 #include "radiation/implicit_moments_package.hpp"
 #include "radiation/implicit_moments_solver.hpp"
 #include "radiation/newton_coordinates.hpp"
@@ -101,6 +102,27 @@ void add_transport(const AthelasArray3D<double> &matrix, const int blk,
   }
 }
 
+// Add the flux limiter terms of one node to its radiation rows in a Jacobian
+// block. The columns are the radiation energies of cell k. e_row, f_row: the
+// derivatives of the two rows with respect to the limit. d_limit_d_energy: the
+// derivative of the limit with respect to the radiation energy of cell k,
+// integrated over the cell mass.
+KOKKOS_INLINE_FUNCTION
+void add_limiter_block(const AthelasArray3D<double> &matrix, const int blk,
+                       const int q, const int k, const int nq,
+                       const AthelasArray1D<double> &weights,
+                       const AthelasArray2D<double> &dm_deta,
+                       const double e_row, const double f_row,
+                       const double d_limit_d_energy) {
+  for (int p = 0; p < nq; ++p) {
+    const int col = newton_index(p, newton_var::rad_energy);
+    const double d_limit = d_limit_d_energy * weights(p) * dm_deta(k, p);
+    matrix(blk, newton_index(q, newton_var::rad_energy), col) +=
+        e_row * d_limit;
+    matrix(blk, newton_index(q, newton_var::rad_flux), col) += f_row * d_limit;
+  }
+}
+
 // The data of the radiation-matter sources at the nodes. Copy by value into
 // kernels.
 struct SourceData {
@@ -113,11 +135,14 @@ struct SourceData {
   double dt_aii = 0.0;
 
   // The source inputs at node q of cell i for the given state and
-  // temperature. Fills lambda with the EOS lambda of the node.
+  // temperature. limiter_opacity: the flux limiter opacity of the node, added
+  // to the frozen Rosseland mean. Fills lambda with the EOS lambda of the
+  // node.
   KOKKOS_INLINE_FUNCTION
   auto inputs(const int i, const int q, const AthelasArray3D<double> &state,
               const double temperature, const eos::EOS *eos,
-              const Opacity *opac, double *lambda) const -> RadSourceInputs {
+              const Opacity *opac, double *lambda,
+              const double limiter_opacity) const -> RadSourceInputs {
     double X = 0.0;
     double Z = 0.0;
     if (ionization) {
@@ -145,10 +170,7 @@ struct SourceData {
         .use_temperature_override = true,
         .temperature_override = temperature,
         .kappa_planck = frozen.planck(i, q + 1),
-        .kappa_rosseland =
-            frozen.rosseland(i, q + 1) + (frozen.limiter_opacity.extent(0) != 0
-                                              ? frozen.limiter_opacity(i, q + 1)
-                                              : 0.0),
+        .kappa_rosseland = frozen.rosseland(i, q + 1) + limiter_opacity,
     };
   }
 };
@@ -165,6 +187,23 @@ auto make_source_data(const StageData &stage, const double dt_aii,
           .frozen = frozen,
           .ionization = ionization,
           .dt_aii = dt_aii};
+}
+
+// The flux limiter of the stage.
+auto make_flux_limiter(const StageData &stage,
+                       const AthelasArray1D<double> theta, const bool enabled)
+    -> flux_limiter::FluxLimiter {
+  const auto &mesh = stage.mesh();
+  return {.enabled = enabled,
+          .spherical = mesh.do_geometry(),
+          .ib = IndexRange(mesh.domain<Domain::Interior>()),
+          .idx_tau = stage.var_index("evolved", "specific_volume"),
+          .idx_rad_energy = state_var::rad_energy,
+          .evolved = stage.get_field("evolved"),
+          .theta = theta,
+          .weights = mesh.weights(),
+          .dm_deta = mesh.dm_deta(),
+          .x_l = mesh.x_l()};
 }
 } // namespace
 
@@ -336,6 +375,8 @@ void ImplicitRadiationMomentsPackage::evaluate_residual(
       make_source_data(stage_data, dt_aii, scratch_.eos_lambda, frozen);
   auto faces = faces_;
   auto sipg = sipg_;
+  const auto limiter = make_flux_limiter(stage_data, sipg_.theta_cell,
+                                         controls_.flux_limiter && hybrid);
 
   auto phi = basis.phi();
   auto dphi = basis.dphi();
@@ -466,6 +507,8 @@ void ImplicitRadiationMomentsPackage::evaluate_residual(
       DevExecSpace(), ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
         const int blk = i - ib.s;
 
+        const double limit = limiter.cell_limit(i, state).value;
+
         // Physical gradient of the volumetric radiation energy at the volume
         // nodes, for the SIPG volume term.
         Kokkos::Array<double, detail::max_nodes> dEdr{};
@@ -554,11 +597,15 @@ void ImplicitRadiationMomentsPackage::evaluate_residual(
                 sqrt_gm(i, 0));
           }
 
+          const double tau_q = evolved(i, q, idx_tau);
+          const double sigma = frozen.rosseland(i, q + 1) / tau_q;
+          const double limiter_opacity =
+              flux_limiter::larsen_extinction(sigma, limit).value * tau_q;
           eos::EOSLambda lambda;
-          const RadHydroSources src(sources.inputs(i, q, state,
-                                                   temperature(i, q), &eos,
-                                                   &opac, lambda.ptr()),
-                                    lambda.ptr());
+          const RadHydroSources src(
+              sources.inputs(i, q, state, temperature(i, q), &eos, &opac,
+                             lambda.ptr(), limiter_opacity),
+              lambda.ptr());
           const int row_er = newton_index(q, newton_var::rad_energy);
           const int row_fr = newton_index(q, newton_var::rad_flux);
           const int row_momentum = newton_index(q, newton_var::momentum);
@@ -628,6 +675,7 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
   auto mkk = basis.mass_matrix();
   auto dr = mesh.widths();
   auto weights = mesh.weights();
+  auto dm_deta = mesh.dm_deta();
   auto sqrt_gm = mesh.sqrt_gm();
   auto lagged_contact = lagged_contact_;
   auto eos_lambda = scratch_.eos_lambda;
@@ -648,6 +696,8 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
   auto sipg = sipg_;
   const bool spherical = spherical_;
   const bool hybrid = hybrid_;
+  const auto limiter = make_flux_limiter(stage_data, sipg_.theta_cell,
+                                         controls_.flux_limiter && hybrid);
 
   auto diag = views_.diag;
   auto upper = views_.upper;
@@ -749,6 +799,8 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
       DevExecSpace(), ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
         const int blk = i - ib.s;
 
+        const flux_limiter::CellLimit limit = limiter.cell_limit(i, work);
+
         // Mass matrix and sources.
         for (int q = 0; q < nq; ++q) {
           const double m = mkk(i, q);
@@ -762,9 +814,14 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
           diag(blk, newton_index(q, momentum), newton_index(q, rad_flux)) +=
               m * inv_c2;
 
+          const double tau_q = evolved(i, q, idx_tau);
+          const double sigma = frozen.rosseland(i, q + 1) / tau_q;
+          const auto larsen =
+              flux_limiter::larsen_extinction(sigma, limit.value);
           eos::EOSLambda lambda;
-          auto src_in = sources.inputs(i, q, work, temperature(i, q), &eos,
-                                       &opac, lambda.ptr());
+          auto src_in =
+              sources.inputs(i, q, work, temperature(i, q), &eos, &opac,
+                             lambda.ptr(), larsen.value * tau_q);
           src_in.cv = ionization && coupled_cv_temperature(i, q + 1) > 0.0
                           ? coupled_cv(i, q + 1)
                           : 0.0;
@@ -790,6 +847,25 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
           diag(blk, row_fr, col_fr) += dt_aii * m * c2 * src_d.dsvdfr;
           diag(blk, row_fr, col_v) += dt_aii * m * c2 * src_d.dsvdv;
           diag(blk, row_fr, col_eg) += dt_aii * m * c2 * src_d.dsvdeg;
+
+          // The flux limiter: its opacity at node q is a function of the limit
+          // of the cell, and the limit depends on the volume-average radiation
+          // energy of this cell and of its neighbors.
+          if (limiter.enabled) {
+            const double dkr_dlimit = larsen.d_sigma_d_limit * tau_q;
+            const double e_row = dt_aii * m * src_d.dsedkr * dkr_dlimit;
+            const double f_row = dt_aii * m * c2 * src_d.dsvdkr * dkr_dlimit;
+            add_limiter_block(diag, blk, q, i, nq, weights, dm_deta, e_row,
+                              f_row, limit.d_self);
+            if (i > ib.s) {
+              add_limiter_block(lower, blk - 1, q, i - 1, nq, weights, dm_deta,
+                                e_row, f_row, limit.d_left);
+            }
+            if (i < ib.e) {
+              add_limiter_block(upper, blk, q, i + 1, nq, weights, dm_deta,
+                                e_row, f_row, limit.d_right);
+            }
+          }
 
           if (spherical) {
             const double rho = 1.0 / evolved(i, q, idx_tau);

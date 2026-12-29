@@ -2,6 +2,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <tuple>
 #include <utility>
 
@@ -27,9 +28,12 @@ enum class SourceVariable {
   RadiationFlux
 };
 
+// Central differences of the sources, and the round-off error of each.
 struct SourcePartials {
   double energy;
   double momentum;
+  double energy_error;
+  double momentum_error;
 };
 
 auto perturb(RadSourceInputs &in, const SourceVariable variable,
@@ -77,8 +81,14 @@ auto source_partial(const RadSourceInputs &in, double *lambda,
   const RadHydroSources source_plus(plus, lambda);
   const RadHydroSources source_minus(minus, lambda);
   const double inverse_width = 0.5 / step;
+  const auto error = [&](const double a, const double b) {
+    return std::numeric_limits<double>::epsilon() * inverse_width *
+           (std::abs(a) + std::abs(b));
+  };
   return {.energy = (source_plus.s_eg - source_minus.s_eg) * inverse_width,
-          .momentum = (source_plus.s_v - source_minus.s_v) * inverse_width};
+          .momentum = (source_plus.s_v - source_minus.s_v) * inverse_width,
+          .energy_error = error(source_plus.s_eg, source_minus.s_eg),
+          .momentum_error = error(source_plus.s_v, source_minus.s_v)};
 }
 
 auto check_source_jacobian(const RadSourceInputs &in, double *lambda) -> void {
@@ -105,10 +115,12 @@ auto check_source_jacobian(const RadSourceInputs &in, double *lambda) -> void {
   for (std::size_t k = 0; k < variables.size(); ++k) {
     CAPTURE(k, analytic_energy[k], analytic_momentum[k]);
     const auto numerical = source_partial(in, lambda, variables[k]);
-    REQUIRE(analytic_energy[k] ==
-            Catch::Approx(numerical.energy).epsilon(2.0e-5).margin(1.0e-30));
-    REQUIRE(analytic_momentum[k] ==
-            Catch::Approx(numerical.momentum).epsilon(2.0e-5).margin(1.0e-30));
+    REQUIRE(analytic_energy[k] == Catch::Approx(numerical.energy)
+                                      .epsilon(2.0e-5)
+                                      .margin(numerical.energy_error));
+    REQUIRE(analytic_momentum[k] == Catch::Approx(numerical.momentum)
+                                        .epsilon(2.0e-5)
+                                        .margin(numerical.momentum_error));
   }
 
   // Check RadHydroSourceDerivatives::dEg_dT against a finite difference of

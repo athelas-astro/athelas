@@ -118,7 +118,7 @@ config.limiter = {
     troubled_cell = {
       enabled = true,
       method = "fu_shu",
-      threshold = 0.1,
+      threshold = 0.01,
     },
     minmod = { b_tvd = 1.0, m_tvb = 0.0 },
   },
@@ -128,9 +128,9 @@ config.radiation = {
   implicit = true,
   model = "m1_sipg",
   timestep = {
-    max_fractional_change_e = 0.05,
-    max_fractional_change_e_mode = 0.05,
-    max_change_f = 0.05,
+    max_fractional_change_e = 0.04,
+    max_fractional_change_e_mode = 0.04,
+    max_change_f = 0.025,
     energy_change_scale = 1.0e12,
   },
   sipg = {

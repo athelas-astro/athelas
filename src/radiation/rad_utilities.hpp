@@ -1345,6 +1345,11 @@ struct RadHydroSourceDerivatives {
   double dsvder;
   double dsvdfr;
 
+  // Derivatives with respect to kappa_R. The flux limiter opacity, a function
+  // of the state, enters the sources through kappa_R.
+  double dsedkr;
+  double dsvdkr;
+
   // dEg/dT of the fixed-lambda map. The nested solver uses this value for its
   // temperature-coordinate Jacobian transform.
   double dEg_dT;
@@ -1449,6 +1454,9 @@ struct RadHydroSourceDerivatives {
                  kappa_p * v * de0_dv);
     dsvder = gamma * inv_c * (kappa_r * df0_der + kappa_p * v * de0_der);
     dsvdfr = gamma * inv_c * (kappa_r * df0_dfr + kappa_p * v * de0_dfr);
+
+    dsedkr = gamma * v * comoving_flux * inv_c;
+    dsvdkr = gamma * comoving_flux * inv_c;
   }
 };
 

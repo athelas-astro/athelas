@@ -31,6 +31,7 @@
 #include "basis/bernstein.hpp"
 #include "basis/polynomial_basis.hpp"
 #include "eos/eos_variant.hpp"
+#include "geometry/cell_geometry.hpp"
 #include "geometry/mesh.hpp"
 #include "kokkos_abstraction.hpp"
 #include "kokkos_types.hpp"
@@ -43,6 +44,7 @@
 namespace athelas::bel {
 
 using basis::NodalBasis, basis::basis_eval, basis::bernstein_coefficient;
+using geometry::cell_average_mass;
 using math::utils::ratio;
 
 /**
@@ -226,9 +228,7 @@ void limit_internal_energy(AthelasArray3D<double> U, const LimiterContext &ctx,
                            AthelasArray2D<double> e_ion_corr) {
   const int n_nodes = ctx.n_nodes;
   auto dm_deta = ctx.dm_deta;
-  auto sqrt_gm = ctx.sqrt_gm;
   auto weights = ctx.weights;
-  auto widths = ctx.widths;
   constexpr int idx_tau = 0;
   constexpr int idx_vel = 1;
   constexpr int idx_ener = 2;
@@ -247,13 +247,13 @@ void limit_internal_energy(AthelasArray3D<double> U, const LimiterContext &ctx,
         eos::EOSLambda lambda_avg;
         if constexpr (Ionization == IonizationPhysics::Active) {
           lambda_avg.data[eos::paczynski_lambda::number_density] =
-              cell_average(number_density, sqrt_gm, weights, widths(i), i);
+              cell_average_mass(number_density, dm_deta, weights, i);
           lambda_avg.data[eos::paczynski_lambda::free_ye] =
-              cell_average(free_ye, sqrt_gm, weights, widths(i), i);
+              cell_average_mass(free_ye, dm_deta, weights, i);
           lambda_avg.data[eos::paczynski_lambda::ybar] =
-              cell_average(ybar, sqrt_gm, weights, widths(i), i);
+              cell_average_mass(ybar, dm_deta, weights, i);
           lambda_avg.data[eos::paczynski_lambda::e_ion_corr] =
-              cell_average(e_ion_corr, sqrt_gm, weights, widths(i), i);
+              cell_average_mass(e_ion_corr, dm_deta, weights, i);
         }
         const double energy_margin = ctx.config.specific_internal_energy_margin;
         const double e_min_avg =
@@ -340,9 +340,7 @@ auto LimiterContext::from(const StageData &stage_data,
   return LimiterContext{.phi = basis.phi(),
                         .nodal_to_bernstein = basis.nodal_to_bernstein(),
                         .dm_deta = mesh.dm_deta(),
-                        .sqrt_gm = mesh.sqrt_gm(),
                         .weights = mesh.weights(),
-                        .widths = mesh.widths(),
                         .n_nodes = mesh.n_nodes(),
                         .config = config};
 }

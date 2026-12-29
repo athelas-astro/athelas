@@ -263,8 +263,7 @@ auto StageContext::from(StageData &stage, AthelasArray3D<double> predictor,
   };
 }
 
-SolveScratch::SolveScratch(const int nx, const int nq, const bool flux_limiter,
-                           const bool ionization) {
+SolveScratch::SolveScratch(const int nx, const int nq, const bool ionization) {
   const int cells = nx + 2;
   const int points = nq + 2; // The nodes and both face traces.
 
@@ -286,10 +285,6 @@ SolveScratch::SolveScratch(const int nx, const int nq, const bool flux_limiter,
     physics->planck = AthelasArray2D<double>("solver Planck", cells, points);
     physics->rosseland =
         AthelasArray2D<double>("solver Rosseland", cells, points);
-    if (flux_limiter) {
-      physics->limiter_opacity =
-          AthelasArray2D<double>("thick flux limiter", cells, points);
-    }
   }
   eos_lambda = AthelasArray3D<double>("solver EOS data", cells, points,
                                       eos::EOS_LAMBDA_SIZE);
@@ -327,7 +322,7 @@ auto ImplicitRadiationMomentsPackage::initial_guess() -> bool {
   set_initial_coordinates(ctx);
   set_variable_scales(ctx);
   set_p0_guess(ctx);
-  if (!refresh_raw_constitutive(stage, true)) {
+  if (!refresh_raw_constitutive(stage)) {
     return false;
   }
   // The frame impedances at the guess.
