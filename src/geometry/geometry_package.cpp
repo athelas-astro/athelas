@@ -6,6 +6,7 @@
 #include "kokkos_types.hpp"
 #include "loop_layout.hpp"
 #include "pgen/problem_in.hpp"
+#include "radiation/closure.hpp"
 #include "radiation/rad_utilities.hpp"
 
 namespace athelas::geometry {
@@ -69,7 +70,7 @@ auto GeometryPackage::update_explicit(const StageData &stage_data,
           const double rho = 1.0 / evolved(i, q, idx_tau);
           const double e_rad = evolved(i, q, idx_rad_energy) * rho;
           const double f_rad = evolved(i, q, idx_rad_flux) * rho;
-          const double p_perp = radiation::p_rad_perp(e_rad, f_rad);
+          const double p_perp = radiation::closure::pressure_perp(e_rad, f_rad);
           const double geom_source = geometric_weak_eta_derivative(
               phi, dphi, sqrt_gm, weights, i, q, nNodes);
           delta_(stage, i, q, pkg_vars::RadFlux) =

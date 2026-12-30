@@ -502,7 +502,7 @@ void limit_rad_energy(AthelasArray3D<double> U, const LimiterContext &ctx) {
  * The bound carries a safety factor: the constraint enforced is
  * |F| <= flux_factor_max c E with flux_factor_max < 1, so a limited cell
  * lands strictly inside the cone, where the closure is the Levermore closure
- * and not its continuation (see eddington_factor).
+ * and not its continuation (see closure::eddington_factor).
  */
 void limit_rad_momentum(AthelasArray3D<double> U, const LimiterContext &ctx) {
   constexpr static double c = constants::c_cgs;

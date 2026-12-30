@@ -16,6 +16,7 @@
 #include "kokkos_abstraction.hpp"
 #include "loop_layout.hpp"
 #include "pgen/problem_in.hpp"
+#include "radiation/closure.hpp"
 #include "radiation/rad_utilities.hpp"
 #include "timestepper/cfl.hpp"
 
@@ -514,7 +515,7 @@ void RadHydroPackage::radhydro_divergence(const StageData &stage_data,
               const double vel = evolved(i, q, idx_vel);
               const double e_rad = evolved(i, q, idx_radener) * rho;
               const double f_rad = evolved(i, q, idx_radflux) * rho;
-              const double p_rad = compute_closure(e_rad, f_rad);
+              const double p_rad = closure::pressure(e_rad, f_rad);
               // Mesh velocity at this volume node. The nodes sit at fixed
               // mass, so they move with the fluid: the frame velocity is the
               // nodal fluid velocity, as in the implicit package. A linear
