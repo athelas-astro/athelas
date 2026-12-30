@@ -18,6 +18,7 @@
 #include "eos/eos_variant.hpp"
 #include "math/difference.hpp"
 #include "math/linear_algebra.hpp"
+#include "radiation/closure.hpp"
 #include "radiation/rad_utilities.hpp"
 #include "utils/constants.hpp"
 
@@ -157,16 +158,16 @@ template <class T1, class T2>
 KOKKOS_INLINE_FUNCTION void
 compute_radiation_characteristic_decomposition(T1 U, T2 R, T2 R_inv) {
   using math::linalg::fill_identity;
-  using radiation::flux_factor;
-  using radiation::rad_eigenvalue;
+  using radiation::flux_factor_clamped;
+  using radiation::closure::eigenvalue;
 
   const double e_rad = U(0);
   const double f_rad = U(1);
 
   const double reduced_flux =
-      math::utils::sgn(f_rad) * flux_factor(e_rad, f_rad);
-  const double lam_m = rad_eigenvalue(reduced_flux, -1);
-  const double lam_p = rad_eigenvalue(reduced_flux, +1);
+      math::utils::sgn(f_rad) * flux_factor_clamped(e_rad, f_rad);
+  const double lam_m = eigenvalue(reduced_flux, -1);
+  const double lam_p = eigenvalue(reduced_flux, +1);
   const double inv_denom = 1.0 / (lam_p - lam_m);
 
   // Guard against ill conditioned state.

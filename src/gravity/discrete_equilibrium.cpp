@@ -14,6 +14,7 @@
 #include "geometry/mesh.hpp"
 #include "gravity/gravity_pressure.hpp"
 #include "kokkos_types.hpp"
+#include "radiation/closure.hpp"
 #include "radiation/rad_utilities.hpp"
 #include "utils/constants.hpp"
 #include "utils/error.hpp"
@@ -54,11 +55,12 @@ struct Equilibrium {
     return evolved_h(i, q, idx_rad_flux) / evolved_h(i, q, idx_tau);
   }
   [[nodiscard]] auto rad_pressure(const int i, const int q) const -> double {
-    return radiation::compute_closure(rad_energy(i, q), rad_flux(i, q));
+    return radiation::closure::pressure(rad_energy(i, q), rad_flux(i, q));
   }
   [[nodiscard]] auto lte_rad_pressure(const int i, const int q,
                                       const double t) const -> double {
-    return radiation::compute_closure(radiation::rad_energy(t), rad_flux(i, q));
+    return radiation::closure::pressure(radiation::rad_energy(t),
+                                        rad_flux(i, q));
   }
 
   // Pi on the mesh that the first stage reconstructs from tau, for the host
@@ -170,7 +172,7 @@ void Equilibrium::update_psi() {
     const double rho = 1.0 / state(i, q, i_tau);
     const double e_rad = rho * state(i, q, i_energy);
     const double p =
-        radiation::compute_closure(e_rad, rho * state(i, q, i_flux));
+        radiation::closure::pressure(e_rad, rho * state(i, q, i_flux));
     return (3.0 * p - e_rad) / (rho * r(i, q + 1));
   };
   hydrostatic_pressure(work, anisotropy, psi,

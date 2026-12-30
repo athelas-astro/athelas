@@ -406,7 +406,8 @@ void ImplicitRadiationMomentsPackage::set_initial_coordinates(
 
           // Start strictly inside the cone, at reduced flux 2 fmax - 1 at
           // most. The solve does not impose the cone. Inside it the closure
-          // is the Levermore closure, not its continuation (eddington_factor).
+          // is the Levermore closure, not its continuation
+          // (closure::eddington_factor).
           const double b = std::max(floor, er[j]);
           // flux_factor_max may be below 1/2; keep the bounds ordered.
           const double interior = std::max((2.0 * fmax) - 1.0, 0.0);
@@ -1031,7 +1032,7 @@ void ImplicitRadiationMomentsPackage::p0_jacobian_rows(
 
 // The cell with a radiation point nearest the flux cone |Fr| = c Er, if one is
 // within cone_jam_tol of it, otherwise -1.
-// The closure is C1 across the cone (eddington_factor), but its second
+// The closure is C1 across the cone (closure::eddington_factor), but its second
 // derivative and the wave speed of the face dissipation have a kink there, so
 // a Newton line that crosses the cone can stall.
 auto ImplicitRadiationMomentsPackage::stall_cell() const -> int {

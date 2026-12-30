@@ -15,6 +15,7 @@
 #include "math/difference.hpp"
 #include "math/utils.hpp"
 #include "opacity/opac_variant.hpp"
+#include "radiation/closure.hpp"
 #include "utils/error.hpp"
 
 // Notation. E and F are the volumetric radiation energy density and flux, and
@@ -187,24 +188,14 @@ auto rad_energy(const double T) -> double {
 }
 
 /**
- * @brief radiation flux factor
- **/
-KOKKOS_FORCEINLINE_FUNCTION
-auto flux_factor(const double E, const double F) -> double {
-  assert(E > 0.0 &&
-         "Radiation :: flux_factor :: non positive definite energy density.");
-  return std::clamp(std::abs(F) / (constants::c_cgs * E), 0.0, 1.0);
-}
-
-/**
- * @brief Norm reduced flux |F| / (c E), not clamped.
+ * @brief Flux factor |F| / (c E), clamped to [0, 1]. The closure uses
+ *        closure::flux_factor, which is not clamped.
  */
 KOKKOS_FORCEINLINE_FUNCTION
-auto closure_flux_factor(const double E, const double F) -> double {
-  assert(E > 0.0 &&
-         "Radiation :: closure_flux_factor :: non positive definite energy "
-         "density.");
-  return std::abs(F) / (constants::c_cgs * E);
+auto flux_factor_clamped(const double E, const double F) -> double {
+  assert(E > 0.0 && "Radiation :: flux_factor_clamped :: non positive definite "
+                    "energy density.");
+  return std::clamp(std::abs(F) / (constants::c_cgs * E), 0.0, 1.0);
 }
 
 /**
@@ -245,66 +236,6 @@ auto equilibrium_flux_rad(const double E, const double P, const double v,
 }
 
 /**
- * @brief Eddington factor of the Levermore (1984) M1 closure,
- *        chi(f) = (3 + 4 f^2) / (5 + 2 sqrt(4 - 3 f^2)) for f <= 1.
- *
- * For f > 1 the closure continues on its tangent at
- * f = 1, chi(f) = 2 f - 1 (chi(1) = 1, chi'(1) = 2). Then
- * P = chi E = 2 |F| / c - E, the tangent plane of P at the cone, and P, dP/dE
- * and dP/dF are continuous across the cone. This form keeps it smooth across
- * the cone for, e.g., a Newton iteration.
- * @param f Flux factor |F| / (c E) (closure_flux_factor).
- */
-KOKKOS_INLINE_FUNCTION
-auto eddington_factor(const double f) -> double {
-  if (f > 1.0) {
-    return 2.0 * f - 1.0;
-  }
-  const double f2 = f * f;
-  return (3.0 + 4.0 * f2) / (5.0 + 2.0 * std::sqrt(4.0 - 3.0 * f2));
-}
-
-/**
- * @brief d(chi)/df of the closure: 2 f / sqrt(4 - 3 f^2) for f <= 1, and 2
- *        on the tangent continuation for f > 1 (see eddington_factor).
- */
-KOKKOS_INLINE_FUNCTION
-auto eddington_factor_prime(const double f) -> double {
-  if (f > 1.0) {
-    return 2.0;
-  }
-  return 2.0 * f / std::sqrt(4.0 - 3.0 * f * f);
-}
-
-/**
- * @brief d(chi)/df of the closure at the state (E, F), for Jacobians.
- * With f = closure_flux_factor(E, F): dP/dE = chi - f chi' and
- * dP/dF = chi' sgn(F) / c. Outside the cone these are -1 and 2 sgn(F) / c,
- * the values at the cone.
- */
-KOKKOS_INLINE_FUNCTION
-auto closure_chi_prime(const double E, const double F) -> double {
-  return eddington_factor_prime(closure_flux_factor(E, F));
-}
-
-/**
- * @brief M1 radiation pressure P = chi(f) E (see eddington_factor).
- * @note E and F are volumetric.
- * TODO(astrobarker): It would be nice to make this easier to modify
- * Perhaps CRTP model
- */
-[[nodiscard]] KOKKOS_INLINE_FUNCTION auto compute_closure(const double E,
-                                                          const double F)
-    -> double {
-  assert(E > 0.0 &&
-         "Radiation :: compute_closure(radial) :: Non positive definite "
-         "radiation energy density.");
-  const double f = closure_flux_factor(E, F);
-  const double chi = eddington_factor(f);
-  return chi * E;
-}
-
-/**
  * @struct TrappedRadiation
  * @brief The radiation pressure and its trapping weight at one point.
  */
@@ -325,8 +256,8 @@ struct TrappedRadiation {
 KOKKOS_INLINE_FUNCTION
 auto trapped_radiation(const double E, const double F) -> TrappedRadiation {
   assert(E > 0.0 && "trapped_radiation: E must be positive.");
-  const double f = closure_flux_factor(E, F);
-  return {.pressure = compute_closure(E, F),
+  const double f = closure::flux_factor(E, F);
+  return {.pressure = closure::pressure(E, F),
           .weight = 1.0 - (f < 1.0 ? f : 1.0)};
 }
 
@@ -464,52 +395,14 @@ auto hybrid_energy_flux_jacobian(const double E, const double F, const double v,
                                  const double vstar, const double theta)
     -> HybridEnergyFluxJacobian {
   constexpr double inv_c = 1.0 / constants::c_cgs;
-  const double f = closure_flux_factor(E, F);
-  const double chi = eddington_factor(f);
-  const double chi_prime = closure_chi_prime(E, F);
+  const double f = closure::flux_factor(E, F);
+  const double chi = closure::eddington_factor(f);
+  const double chi_prime = closure::eddington_factor_prime(f);
   const double dP_dE = chi - f * chi_prime;
   const double dP_dF = chi_prime * math::utils::sgn(F) * inv_c;
   return {.d_E = -vstar + theta * v * (1.0 + dP_dE),
           .d_F = (1.0 - theta) + theta * v * dP_dF,
           .d_v = theta * (E + chi * E)};
-}
-
-/**
- * @struct RadPerpendicularPressure
- * @brief Radiation pressure perpendicular to the radial direction,
- *        P_perp = (E - P) / 2, and its derivatives with respect to the
- *        volumetric E and F. Used in the geometric source.
- */
-struct RadPerpendicularPressure {
-  double pressure;
-  double d_pressure_dE;
-  double d_pressure_dF;
-};
-
-[[nodiscard]] KOKKOS_INLINE_FUNCTION auto
-p_rad_perp_with_derivatives(const double E, const double F)
-    -> RadPerpendicularPressure {
-  assert(E > 0.0 &&
-         "Radiation :: p_rad_perp_with_derivatives :: Non positive definite "
-         "radiation energy density.");
-  const double f = closure_flux_factor(E, F);
-  const double chi = eddington_factor(f);
-  const double chi_prime = closure_chi_prime(E, F);
-  return {
-      .pressure = 0.5 * E * (1.0 - chi),
-      .d_pressure_dE = 0.5 * (1.0 - chi + f * chi_prime),
-      .d_pressure_dF =
-          -0.5 * chi_prime * math::utils::sgn(F) / constants::c_cgs,
-  };
-}
-
-/**
- * @brief P_perp = (E - P) / 2.
- */
-[[nodiscard]] KOKKOS_INLINE_FUNCTION auto p_rad_perp(const double E,
-                                                     const double F) -> double {
-  const double chi = eddington_factor(closure_flux_factor(E, F));
-  return 0.5 * E * (1.0 - chi);
 }
 
 /**
@@ -525,67 +418,6 @@ auto llf_flux(const double u_left, const double f_left, const double u_right,
   assert(beta >= 0.0 && beta <= 1.0 &&
          "llf_flux: AP dissipation factor must be in [0, 1]!");
   return 0.5 * std::fma(beta * alpha, (u_left - u_right), (f_right + f_left));
-}
-
-struct RadiationEigenvalue {
-  double value;
-  double d_value_d_reduced_flux;
-};
-
-/**
- * @brief Eigenvalue of the 1D M1 system with the Levermore closure, and its
- *        derivative with respect to the reduced flux r = F / (c E).
- *
- * The flux Jacobian d(F, c^2 P)/d(E, F) has the eigenvalues
- *
- *   lambda_pm = (c / 2) (chi_r pm sqrt(chi_r^2 + 4 (chi - r chi_r))),
- *
- * with chi_r = d(chi)/dr (Audit et al. 2002). For the Levermore closure, let
- * s = sqrt(4 - 3 r^2). Then chi = (5 - 2 s) / 3, chi_r = 2 r / s, and the
- * discriminant is the exact square (16 / 3) (1 - 1 / s)^2. Thus
- *
- *   lambda_pm       = c (r pm (2 / sqrt(3)) (s - 1)) / s,
- *   d(lambda_pm)/dr = c (4 -+ 2 sqrt(3) r) / s^3.
- *
- * Use this form, not the general one. As |r| -> 1 the two eigenvalues meet at
- * c sgn(r), and the general discriminant cancels to zero in floating point:
- * at |r| = 1 - 1e-9 it loses all digits. The closed form has no cancellation.
- *
- * Limits: lambda_pm(0) = pm c / sqrt(3), lambda_pm(0)' = c / 2, and at r = 1,
- * lambda_pm = c and lambda_pm' = (4 -+ 2 sqrt(3)) c.
- *
- * @param reduced_flux Signed r = F / (c E). It is clamped to [-1, 1].
- *        For |r| >= 1 the value is c sgn(r) and the derivative is zero:
- *        both eigenvalues of the continued closure (eddington_factor) are
- *        c sgn(r) there.
- * @param sign +1 for lambda_+, -1 for lambda_-.
- */
-KOKKOS_INLINE_FUNCTION
-auto rad_eigenvalue_with_derivative(const double reduced_flux, const int sign)
-    -> RadiationEigenvalue {
-  constexpr double c = constants::c_cgs;
-  constexpr double two_over_sqrt3 = 2.0 / std::numbers::sqrt3;
-  constexpr double two_sqrt3 = 2.0 * std::numbers::sqrt3;
-
-  // s >= 1 on the clamped interval, so no guard is needed.
-  const double r = std::clamp(reduced_flux, -1.0, 1.0);
-  const double s = std::sqrt(4.0 - 3.0 * r * r);
-  const double inv_s = 1.0 / s;
-  const double value = c * (r + sign * two_over_sqrt3 * (s - 1.0)) * inv_s;
-  const double derivative =
-      std::abs(reduced_flux) < 1.0
-          ? c * (4.0 - sign * two_sqrt3 * r) * inv_s * inv_s * inv_s
-          : 0.0;
-  return {.value = value, .d_value_d_reduced_flux = derivative};
-}
-
-/**
- * @brief M1 eigenvalue lambda_pm of the Levermore closure.
- * @see rad_eigenvalue_with_derivative
- */
-KOKKOS_INLINE_FUNCTION
-auto rad_eigenvalue(const double reduced_flux, const int sign) -> double {
-  return rad_eigenvalue_with_derivative(reduced_flux, sign).value;
 }
 
 /**
@@ -604,10 +436,10 @@ auto rad_wavespeed_with_derivatives(const double E_L, const double E_R,
 
   const double r_l = F_L / (c * E_L);
   const double r_r = F_R / (c * E_R);
-  const auto lambda_lp = rad_eigenvalue_with_derivative(r_l, +1);
-  const auto lambda_lm = rad_eigenvalue_with_derivative(r_l, -1);
-  const auto lambda_rp = rad_eigenvalue_with_derivative(r_r, +1);
-  const auto lambda_rm = rad_eigenvalue_with_derivative(r_r, -1);
+  const auto lambda_lp = closure::eigenvalue_with_derivative(r_l, +1);
+  const auto lambda_lm = closure::eigenvalue_with_derivative(r_l, -1);
+  const auto lambda_rp = closure::eigenvalue_with_derivative(r_r, +1);
+  const auto lambda_rm = closure::eigenvalue_with_derivative(r_r, -1);
 
   const double candidate_lp = std::abs(lambda_lp.value - vstar);
   const double candidate_lm = std::abs(lambda_lm.value - vstar);
@@ -687,10 +519,10 @@ auto free_streaming_boundary_flux_rad(const Boundary side, const double E,
                                       const double F, const double vstar)
     -> RadNumericalFlux {
   constexpr double c = constants::c_cgs;
-  const double chi = eddington_factor(closure_flux_factor(E, F));
-  const double reduced_flux = math::utils::sgn(F) * flux_factor(E, F);
-  const double lambda_m = rad_eigenvalue(reduced_flux, -1) - vstar;
-  const double lambda_p = rad_eigenvalue(reduced_flux, +1) - vstar;
+  const double chi = closure::eddington_factor(closure::flux_factor(E, F));
+  const double reduced_flux = math::utils::sgn(F) * flux_factor_clamped(E, F);
+  const double lambda_m = closure::eigenvalue(reduced_flux, -1) - vstar;
+  const double lambda_p = closure::eigenvalue(reduced_flux, +1) - vstar;
 
   const bool use_m =
       (side == Boundary::Interior) ? (lambda_m < 0.0) : (lambda_m > 0.0);
@@ -765,7 +597,7 @@ auto marshak_boundary_flux_rad(const Boundary side, const double E,
                                const double F, const double vstar,
                                const double e_inc) -> RadNumericalFlux {
   const auto [E_b, F_b] = marshak_boundary_state(side, E, F, e_inc).state;
-  return flux_rad(E_b, F_b, compute_closure(E_b, F_b), vstar);
+  return flux_rad(E_b, F_b, closure::pressure(E_b, F_b), vstar);
 }
 
 /**
@@ -792,9 +624,9 @@ auto marshak_boundary_flux_jacobian(const Boundary side,
     return dFb - vstar * dEb;
   }
 
-  const double f = closure_flux_factor(E_b, F_b);
-  const double chi_prime = closure_chi_prime(E_b, F_b);
-  const double dP_dE = eddington_factor(f) - f * chi_prime;
+  const double f = closure::flux_factor(E_b, F_b);
+  const double chi_prime = closure::eddington_factor_prime(f);
+  const double dP_dE = closure::eddington_factor(f) - f * chi_prime;
   const double dP_dF = chi_prime * math::utils::sgn(F_b) / constants::c_cgs;
 
   return c2 * (dP_dE * dEb + dP_dF * dFb) - vstar * dFb;
@@ -805,8 +637,8 @@ auto numerical_flux_llf_rad(const RadState &left, const RadState &right,
                             const double vstar, const double beta = 1.0)
     -> RadNumericalFlux {
   constexpr double c2 = constants::c_cgs * constants::c_cgs;
-  const double P_L = compute_closure(left.E, left.F);
-  const double P_R = compute_closure(right.E, right.F);
+  const double P_L = closure::pressure(left.E, left.F);
+  const double P_R = closure::pressure(right.E, right.F);
   const double alpha = rad_wavespeed(left.E, right.E, left.F, right.F, vstar);
 
   return {.e = llf_flux(left.E, left.F - vstar * left.E, right.E,
@@ -842,8 +674,8 @@ auto hybrid_face_energy_flux(const RadState &left, const RadState &right,
                              const double v_left, const double v_right,
                              const double vstar, const double theta,
                              const double smoothing = 0.0) -> double {
-  const double P_L = compute_closure(left.E, left.F);
-  const double P_R = compute_closure(right.E, right.F);
+  const double P_L = closure::pressure(left.E, left.F);
+  const double P_R = closure::pressure(right.E, right.F);
   const double alpha = rad_wavespeed(left.E, right.E, left.F, right.F, vstar);
   const double alpha_eq =
       equilibrium_wavespeed(alpha, v_left, v_right, vstar, smoothing);
@@ -882,7 +714,7 @@ KOKKOS_INLINE_FUNCTION
 auto hybrid_boundary_energy_flux(const RadState &trace, const double v,
                                  const double vstar, const double theta)
     -> double {
-  const double P = compute_closure(trace.E, trace.F);
+  const double P = closure::pressure(trace.E, trace.F);
   return equilibrium_flux_rad(trace.E, P, v, vstar) +
          (1.0 - theta) * comoving_flux_f0(trace.E, trace.F, P, v);
 }
@@ -966,14 +798,14 @@ auto numerical_flux_llf_rad_jacobian(const RadState &left,
   const double e_jump = left.E - right.E;
   const double f_jump = left.F - right.F;
 
-  const double f_l = closure_flux_factor(left.E, left.F);
-  const double f_r = closure_flux_factor(right.E, right.F);
+  const double f_l = closure::flux_factor(left.E, left.F);
+  const double f_r = closure::flux_factor(right.E, right.F);
 
-  const double chi_l = eddington_factor(f_l);
-  const double chi_r = eddington_factor(f_r);
+  const double chi_l = closure::eddington_factor(f_l);
+  const double chi_r = closure::eddington_factor(f_r);
 
-  const double chi_prime_l = closure_chi_prime(left.E, left.F);
-  const double chi_prime_r = closure_chi_prime(right.E, right.F);
+  const double chi_prime_l = closure::eddington_factor_prime(f_l);
+  const double chi_prime_r = closure::eddington_factor_prime(f_r);
 
   const double d_pressure_dE_l = chi_l - f_l * chi_prime_l;
   const double d_pressure_dE_r = chi_r - f_r * chi_prime_r;
@@ -1019,7 +851,7 @@ auto numerical_flux_llf_rad_jacobian(const RadState &left,
 KOKKOS_INLINE_FUNCTION
 auto reflecting_ghost_state(const RadState &interior, const double vstar)
     -> RadState {
-  const double pressure = compute_closure(interior.E, interior.F);
+  const double pressure = closure::pressure(interior.E, interior.F);
   return {.E = interior.E,
           .F = (2.0 * ((interior.E + pressure) * vstar)) - interior.F};
 }
@@ -1036,7 +868,7 @@ auto boundary_flux_rad(const Boundary side, const bc::BcType type,
   switch (type) {
   case bc::BcType::InteriorFlux:
     return flux_rad(interior.E, interior.F,
-                    compute_closure(interior.E, interior.F), vstar);
+                    closure::pressure(interior.E, interior.F), vstar);
 
   case bc::BcType::FreeStreaming:
     return free_streaming_boundary_flux_rad(side, interior.E, interior.F,
@@ -1086,9 +918,9 @@ auto reflecting_boundary_flux_jacobian(const Boundary side,
                                        const double vstar, const double beta,
                                        const int flux_index,
                                        const int var_index) -> double {
-  const double f = closure_flux_factor(interior.E, interior.F);
-  const double chi_prime = closure_chi_prime(interior.E, interior.F);
-  const double dP_dE = eddington_factor(f) - (f * chi_prime);
+  const double f = closure::flux_factor(interior.E, interior.F);
+  const double chi_prime = closure::eddington_factor_prime(f);
+  const double dP_dE = closure::eddington_factor(f) - (f * chi_prime);
   const double dP_dF =
       chi_prime * math::utils::sgn(interior.F) / constants::c_cgs;
   const RadState ghost = reflecting_ghost_state(interior, vstar);
@@ -1215,9 +1047,9 @@ auto boundary_flux_jacobian(const Boundary side, const bc::BcType type,
 
   constexpr double c = constants::c_cgs;
   constexpr double c2 = c * c;
-  const double f = closure_flux_factor(interior.E, interior.F);
-  const double chi = eddington_factor(f);
-  const double chi_prime = closure_chi_prime(interior.E, interior.F);
+  const double f = closure::flux_factor(interior.E, interior.F);
+  const double chi = closure::eddington_factor(f);
+  const double chi_prime = closure::eddington_factor_prime(f);
   const double dpr_de = chi - f * chi_prime;
   const double dpr_df = chi_prime * math::utils::sgn(interior.F) / c;
 
@@ -1300,7 +1132,7 @@ struct RadHydroSources {
     const double kappa_p = in.kappa_planck;
     const double kappa_r = in.kappa_rosseland;
 
-    const double Pr = compute_closure(Er, Fr);
+    const double Pr = closure::pressure(Er, Fr);
 
     // Mixed-frame four-force, with kappa_E = kappa_P and kappa_F = kappa_R.
     // The comoving sources are
@@ -1400,10 +1232,10 @@ struct RadHydroSourceDerivatives {
     const double kappa_p = in.kappa_planck;
     const double kappa_r = in.kappa_rosseland;
 
-    const double f = closure_flux_factor(Er, Fr);
-    const double chi = eddington_factor(f);
-    const double chi_prime = closure_chi_prime(Er, Fr);
-    const double Pr = compute_closure(Er, Fr);
+    const double f = closure::flux_factor(Er, Fr);
+    const double chi = closure::eddington_factor(f);
+    const double chi_prime = closure::eddington_factor_prime(f);
+    const double Pr = closure::pressure(Er, Fr);
     const double dprder = rho * (chi - f * chi_prime);
     const double dprdfr = rho * inv_c * chi_prime * math::utils::sgn(Fr);
 

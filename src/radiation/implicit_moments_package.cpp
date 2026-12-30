@@ -303,9 +303,9 @@ auto ImplicitRadiationMomentsPackage::min_timestep(
           // it measures the local angular state and is not conserved by a
           // cell-average operation.
           const double flux_old = timestep_history(i, q, history_idx_fr);
-          const double f = flux_factor(std::max({e, energy_change_scale, TINY}),
-                                       evolved(i, q, idx_fr));
-          const double f_old = flux_factor(
+          const double f = flux_factor_clamped(
+              std::max({e, energy_change_scale, TINY}), evolved(i, q, idx_fr));
+          const double f_old = flux_factor_clamped(
               std::max({e_old, energy_change_scale, TINY}), flux_old);
           const double dt_f =
               dt_old * max_change_f / std::max(std::abs(f - f_old), TINY);

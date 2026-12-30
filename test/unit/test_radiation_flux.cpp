@@ -5,6 +5,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "radiation/closure.hpp"
 #include "radiation/rad_utilities.hpp"
 #include "test_utils.hpp"
 #include "utils/constants.hpp"
@@ -25,31 +26,30 @@ TEST_CASE("LLF damping factor scales only the jump dissipation",
 TEST_CASE("Closed-form M1 eigenvalues match the general formula and limits",
           "[radiation][llf]") {
   using athelas::constants::c_cgs;
-  using athelas::radiation::eddington_factor;
-  using athelas::radiation::eddington_factor_prime;
-  using athelas::radiation::rad_eigenvalue_with_derivative;
+  using athelas::radiation::closure::eddington_factor;
+  using athelas::radiation::closure::eddington_factor_prime;
+  using athelas::radiation::closure::eigenvalue_with_derivative;
   const double sqrt3 = std::sqrt(3.0);
 
   SECTION("limits") {
-    const auto plus0 = rad_eigenvalue_with_derivative(0.0, +1);
-    const auto minus0 = rad_eigenvalue_with_derivative(0.0, -1);
+    const auto plus0 = eigenvalue_with_derivative(0.0, +1);
+    const auto minus0 = eigenvalue_with_derivative(0.0, -1);
     REQUIRE(soft_equal(plus0.value, c_cgs / sqrt3, 1.0e-15));
     REQUIRE(soft_equal(minus0.value, -c_cgs / sqrt3, 1.0e-15));
     REQUIRE(soft_equal(plus0.d_value_d_reduced_flux, 0.5 * c_cgs, 1.0e-15));
     REQUIRE(soft_equal(minus0.d_value_d_reduced_flux, 0.5 * c_cgs, 1.0e-15));
 
     // Free streaming: both eigenvalues are c sgn(r).
-    REQUIRE(rad_eigenvalue_with_derivative(1.0, +1).value == c_cgs);
-    REQUIRE(rad_eigenvalue_with_derivative(1.0, -1).value == c_cgs);
-    REQUIRE(rad_eigenvalue_with_derivative(-1.0, +1).value == -c_cgs);
-    REQUIRE(rad_eigenvalue_with_derivative(-1.0, -1).value == -c_cgs);
+    REQUIRE(eigenvalue_with_derivative(1.0, +1).value == c_cgs);
+    REQUIRE(eigenvalue_with_derivative(1.0, -1).value == c_cgs);
+    REQUIRE(eigenvalue_with_derivative(-1.0, +1).value == -c_cgs);
+    REQUIRE(eigenvalue_with_derivative(-1.0, -1).value == -c_cgs);
 
     // Outside the cone the continued closure (chi = 2 f - 1) has both
     // eigenvalues equal to c.
-    REQUIRE(rad_eigenvalue_with_derivative(1.3, +1).value == c_cgs);
-    REQUIRE(rad_eigenvalue_with_derivative(1.3, -1).value == c_cgs);
-    REQUIRE(rad_eigenvalue_with_derivative(1.3, +1).d_value_d_reduced_flux ==
-            0.0);
+    REQUIRE(eigenvalue_with_derivative(1.3, +1).value == c_cgs);
+    REQUIRE(eigenvalue_with_derivative(1.3, -1).value == c_cgs);
+    REQUIRE(eigenvalue_with_derivative(1.3, +1).d_value_d_reduced_flux == 0.0);
   }
 
   SECTION("matches the general formula inside the cone") {
@@ -61,9 +61,9 @@ TEST_CASE("Closed-form M1 eigenvalues match the general formula and limits",
           std::sqrt(chi_prime * chi_prime - 4.0 * chi_prime * f + 4.0 * chi);
       const double center = chi_prime * (r < 0.0 ? -1.0 : 1.0);
       INFO("r = " << r);
-      REQUIRE(soft_equal(rad_eigenvalue_with_derivative(r, +1).value,
+      REQUIRE(soft_equal(eigenvalue_with_derivative(r, +1).value,
                          0.5 * c_cgs * (center + root), 1.0e-13));
-      REQUIRE(soft_equal(rad_eigenvalue_with_derivative(r, -1).value,
+      REQUIRE(soft_equal(eigenvalue_with_derivative(r, -1).value,
                          0.5 * c_cgs * (center - root), 1.0e-13));
     }
   }
@@ -76,22 +76,21 @@ TEST_CASE("Closed-form M1 eigenvalues match the general formula and limits",
         // Stay inside the clamp: the eigenvalue is smooth up to |r| = 1.
         const double h = std::min(1.0e-4, 0.5 * (1.0 - std::abs(r)));
         const double finite_difference =
-            (rad_eigenvalue_with_derivative(r + h, sign).value -
-             rad_eigenvalue_with_derivative(r - h, sign).value) /
+            (eigenvalue_with_derivative(r + h, sign).value -
+             eigenvalue_with_derivative(r - h, sign).value) /
             (2.0 * h);
         INFO("r = " << r << ", sign = " << sign);
-        REQUIRE(
-            std::abs(
-                rad_eigenvalue_with_derivative(r, sign).d_value_d_reduced_flux -
-                finite_difference) <= 1.0e-6 * c_cgs);
+        REQUIRE(std::abs(
+                    eigenvalue_with_derivative(r, sign).d_value_d_reduced_flux -
+                    finite_difference) <= 1.0e-6 * c_cgs);
       }
     }
     const double near_one = 1.0 - 1.0e-9;
     REQUIRE(soft_equal(
-        rad_eigenvalue_with_derivative(near_one, +1).d_value_d_reduced_flux,
+        eigenvalue_with_derivative(near_one, +1).d_value_d_reduced_flux,
         (4.0 - 2.0 * sqrt3) * c_cgs, 1.0e-6));
     REQUIRE(soft_equal(
-        rad_eigenvalue_with_derivative(near_one, -1).d_value_d_reduced_flux,
+        eigenvalue_with_derivative(near_one, -1).d_value_d_reduced_flux,
         (4.0 + 2.0 * sqrt3) * c_cgs, 1.0e-6));
   }
 }
@@ -101,12 +100,12 @@ TEST_CASE("Radiation LLF flux Jacobian matches finite differences",
   SECTION("wavespeed derivatives inside the cone") {
     using athelas::constants::c_cgs;
     using athelas::math::utils::sgn;
-    using athelas::radiation::eddington_factor;
-    using athelas::radiation::eddington_factor_prime;
-    using athelas::radiation::flux_factor;
+    using athelas::radiation::flux_factor_clamped;
     using athelas::radiation::numerical_flux_llf_rad;
     using athelas::radiation::numerical_flux_llf_rad_jacobian;
     using athelas::radiation::RadState;
+    using athelas::radiation::closure::eddington_factor;
+    using athelas::radiation::closure::eddington_factor_prime;
 
     struct TestCase {
       const char *name;
@@ -145,9 +144,9 @@ TEST_CASE("Radiation LLF flux Jacobian matches finite differences",
       const auto jacobian = numerical_flux_llf_rad_jacobian(
           test_case.left, test_case.right, test_case.vstar, test_case.beta);
       // Reference: the general M1 eigenvalue formula (Audit et al. 2002),
-      // independent of the closed form in rad_eigenvalue.
+      // independent of the closed form in closure::eigenvalue.
       const auto spectral_radius = [&](const RadState &state) {
-        const double f = flux_factor(state.E, state.F);
+        const double f = flux_factor_clamped(state.E, state.F);
         const double chi = eddington_factor(f);
         const double chi_prime = eddington_factor_prime(f);
         const double root =
@@ -262,25 +261,26 @@ TEST_CASE("Radiation LLF flux Jacobian matches finite differences",
 
 TEST_CASE("The M1 closure is continuous to first order across the cone",
           "[radiation][closure]") {
-  using athelas::radiation::closure_chi_prime;
-  using athelas::radiation::compute_closure;
+  using athelas::radiation::closure::eddington_factor_prime;
+  using athelas::radiation::closure::flux_factor;
+  namespace closure = athelas::radiation::closure;
   constexpr double c = athelas::constants::c_cgs;
   constexpr double energy = 3.0;
   const auto pressure = [&](const double f) {
-    return compute_closure(energy, f * c * energy);
+    return closure::pressure(energy, f * c * energy);
   };
   const auto d_pressure_dE = [&](const double f) {
     const double h = 1.0e-7 * energy;
     const double flux = f * c * energy;
-    return (compute_closure(energy + h, flux) -
-            compute_closure(energy - h, flux)) /
+    return (closure::pressure(energy + h, flux) -
+            closure::pressure(energy - h, flux)) /
            (2.0 * h);
   };
   const auto d_pressure_dF = [&](const double f) {
     const double h = 1.0e-7 * c * energy;
     const double flux = f * c * energy;
-    return (compute_closure(energy, flux + h) -
-            compute_closure(energy, flux - h)) /
+    return (closure::pressure(energy, flux + h) -
+            closure::pressure(energy, flux - h)) /
            (2.0 * h);
   };
 
@@ -289,8 +289,9 @@ TEST_CASE("The M1 closure is continuous to first order across the cone",
     for (const double f : {1.01, 1.2, 1.6}) {
       CAPTURE(f);
       REQUIRE(soft_equal(pressure(f), (2.0 * f - 1.0) * energy, 1.0e-14));
-      REQUIRE(
-          soft_equal(closure_chi_prime(energy, f * c * energy), 2.0, 1.0e-14));
+      REQUIRE(soft_equal(
+          eddington_factor_prime(flux_factor(energy, f * c * energy)), 2.0,
+          1.0e-14));
       REQUIRE(soft_equal(pressure(-f), pressure(f), 1.0e-14));
     }
   }
@@ -311,8 +312,8 @@ TEST_CASE("Reflecting radiation boundary imposes zero comoving diffusive flux",
   using athelas::Boundary;
   using athelas::bc::BcType;
   using athelas::radiation::boundary_flux_rad;
-  using athelas::radiation::compute_closure;
   using athelas::radiation::RadState;
+  namespace closure = athelas::radiation::closure;
 
   constexpr double energy = 4.0;
   constexpr double velocity = 2.0e7;
@@ -331,7 +332,7 @@ TEST_CASE("Reflecting radiation boundary imposes zero comoving diffusive flux",
   for (const double flux : {0.0, (4.0 / 3.0) * velocity * energy,
                             0.1 * athelas::constants::c_cgs * energy}) {
     const RadState interior{.E = energy, .F = flux};
-    const double pressure = compute_closure(interior.E, interior.F);
+    const double pressure = closure::pressure(interior.E, interior.F);
     const auto reflected = boundary_flux_rad(
         Boundary::Exterior, BcType::Reflecting, interior, interior, velocity);
     REQUIRE(reflected.e == Catch::Approx(pressure * velocity).epsilon(2.0e-14));
@@ -387,8 +388,8 @@ TEST_CASE("Marshak boundary flux sets one characteristic condition",
   using athelas::bc::BcType;
   using athelas::constants::c_cgs;
   using athelas::radiation::boundary_flux_rad;
-  using athelas::radiation::compute_closure;
   using athelas::radiation::RadState;
+  namespace closure = athelas::radiation::closure;
 
   constexpr double e_inc = 4.0;
   const auto marshak = [&](const Boundary side, const RadState &trace) {
@@ -404,7 +405,7 @@ TEST_CASE("Marshak boundary flux sets one characteristic condition",
       const auto flux = marshak(Boundary::Interior, trace);
       REQUIRE(flux.e == Catch::Approx(trace.F).epsilon(1.0e-13));
       REQUIRE(flux.f ==
-              Catch::Approx(c_cgs * c_cgs * compute_closure(trace.E, trace.F))
+              Catch::Approx(c_cgs * c_cgs * closure::pressure(trace.E, trace.F))
                   .epsilon(1.0e-13));
     }
   }
@@ -482,8 +483,8 @@ TEST_CASE("Perpendicular radiation pressure derivatives match finite "
           "differences",
           "[radiation]") {
   using athelas::constants::c_cgs;
-  using athelas::radiation::p_rad_perp;
-  using athelas::radiation::p_rad_perp_with_derivatives;
+  using athelas::radiation::closure::pressure_perp;
+  using athelas::radiation::closure::pressure_perp_with_derivatives;
 
   constexpr double E = 4.0;
   constexpr double h_E = 1.0e-6 * E;
@@ -491,14 +492,14 @@ TEST_CASE("Perpendicular radiation pressure derivatives match finite "
 
   for (const double reduced_flux : {-0.95, -0.4, 0.0, 0.25, 0.85}) {
     const double F = reduced_flux * c_cgs * E;
-    const auto pressure = p_rad_perp_with_derivatives(E, F);
+    const auto pressure = pressure_perp_with_derivatives(E, F);
     const double finite_difference_E =
-        (p_rad_perp(E + h_E, F) - p_rad_perp(E - h_E, F)) / (2.0 * h_E);
+        (pressure_perp(E + h_E, F) - pressure_perp(E - h_E, F)) / (2.0 * h_E);
     const double finite_difference_F =
-        (p_rad_perp(E, F + h_F) - p_rad_perp(E, F - h_F)) / (2.0 * h_F);
+        (pressure_perp(E, F + h_F) - pressure_perp(E, F - h_F)) / (2.0 * h_F);
 
     REQUIRE(pressure.pressure ==
-            Catch::Approx(p_rad_perp(E, F)).epsilon(1.0e-14));
+            Catch::Approx(pressure_perp(E, F)).epsilon(1.0e-14));
     REQUIRE(pressure.d_pressure_dE ==
             Catch::Approx(finite_difference_E).epsilon(1.0e-9));
     REQUIRE(pressure.d_pressure_dF ==
@@ -513,9 +514,9 @@ TEST_CASE("Free-streaming boundary Jacobian remains one-sided at the "
   using athelas::bc::BcType;
   using athelas::constants::c_cgs;
   using athelas::radiation::boundary_flux_jacobian;
-  using athelas::radiation::eddington_factor;
-  using athelas::radiation::eddington_factor_prime;
   using athelas::radiation::RadState;
+  using athelas::radiation::closure::eddington_factor;
+  using athelas::radiation::closure::eddington_factor_prime;
 
   constexpr double energy = 4.0;
   constexpr double reduced_flux = 1.0 - 1.0e-10;
@@ -550,11 +551,11 @@ TEST_CASE("Free-streaming boundary Jacobian remains one-sided at the "
 
 TEST_CASE("Hybrid face energy flux is the LLF energy flux at theta = 0",
           "[radiation][sipg]") {
-  using athelas::radiation::compute_closure;
   using athelas::radiation::equilibrium_flux_rad;
   using athelas::radiation::hybrid_face_energy_flux;
   using athelas::radiation::numerical_flux_llf_rad;
   using athelas::radiation::RadState;
+  namespace closure = athelas::radiation::closure;
   constexpr double c = athelas::constants::c_cgs;
   const RadState left{.E = 2.0, .F = 0.3 * c * 2.0};
   const RadState right{.E = 1.5, .F = -0.2 * c * 1.5};
@@ -572,7 +573,7 @@ TEST_CASE("Hybrid face energy flux is the LLF energy flux at theta = 0",
   REQUIRE(hybrid == Catch::Approx(llf).margin(1.0e-14 * scale));
 
   // On a Lagrangian mesh (w = v) the equilibrium flux is P v.
-  const double P = compute_closure(left.E, left.F);
+  const double P = closure::pressure(left.E, left.F);
   REQUIRE(equilibrium_flux_rad(left.E, P, v_left, v_left) ==
           Catch::Approx(P * v_left).epsilon(1.0e-14));
 }

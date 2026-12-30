@@ -43,6 +43,7 @@
 #include "limiters/bound_enforcing_limiter.hpp"
 #include "math/interp.hpp"
 #include "pgen/progenitor_profile.hpp"
+#include "radiation/closure.hpp"
 #include "radiation/rad_utilities.hpp"
 
 namespace athelas::pgen::progenitor {
@@ -762,7 +763,7 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
         sd0, *mesh, total, [&](const int i, const int q, const double t) {
           const double flux =
               evolved_h(i, q, idx_rad_flux) / evolved_h(i, q, idx_tau);
-          return radiation::compute_closure(radiation::rad_energy(t), flux);
+          return radiation::closure::pressure(radiation::rad_energy(t), flux);
         });
   } else {
     atom::compute_temperature_with_saha<eos::EOSInversion::Pressure>(sd0,

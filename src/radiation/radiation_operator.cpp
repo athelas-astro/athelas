@@ -14,6 +14,7 @@
 #include "loop_layout.hpp"
 #include "math/sipg.hpp"
 #include "math/utils.hpp"
+#include "radiation/closure.hpp"
 #include "radiation/flux_limiter.hpp"
 #include "radiation/implicit_moments_package.hpp"
 #include "radiation/implicit_moments_solver.hpp"
@@ -539,7 +540,7 @@ void ImplicitRadiationMomentsPackage::evaluate_residual(
             const double rho = 1.0 / evolved(i, p, idx_tau);
             const double e_rad = state(i, p, state_var::rad_energy) * rho;
             const double f_rad = state(i, p, state_var::rad_flux) * rho;
-            const double p_rad = compute_closure(e_rad, f_rad);
+            const double p_rad = closure::pressure(e_rad, f_rad);
             auto [flux_e, flux_f] = flux_rad(e_rad, f_rad, p_rad, vstar);
             // Fade the nonequilibrium content of the energy flux, keeping the
             // equilibrium ALE transport G_eq = (v - w) E + P v intact.
@@ -568,7 +569,7 @@ void ImplicitRadiationMomentsPackage::evaluate_residual(
             const double f_rad = state(i, q, state_var::rad_flux) * rho;
             const double geom_source = geometric_weak_eta_derivative(
                 phi, dphi, sqrt_gm, weights, i, q, nq);
-            rhs_f += c2 * p_rad_perp(e_rad, f_rad) * geom_source;
+            rhs_f += c2 * closure::pressure_perp(e_rad, f_rad) * geom_source;
           }
 
           // SIPG diffusion, -a_h(E, phi_q). Four terms for p > 0. At
@@ -871,7 +872,8 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
             const double rho = 1.0 / evolved(i, q, idx_tau);
             const double e_rad = work(i, q, state_var::rad_energy) * rho;
             const double f_rad = work(i, q, state_var::rad_flux) * rho;
-            const auto p_perp = p_rad_perp_with_derivatives(e_rad, f_rad);
+            const auto p_perp =
+                closure::pressure_perp_with_derivatives(e_rad, f_rad);
             const double geom_source = geometric_weak_eta_derivative(
                 phi, dphi, sqrt_gm, weights, i, q, nq);
             diag(blk, row_fr, col_er) -=
@@ -894,10 +896,10 @@ void ImplicitRadiationMomentsPackage::assemble_operator_jacobian(
             const double rhop = 1.0 / evolved(i, p, idx_tau);
             const double er = work(i, p, state_var::rad_energy);
             const double fr = work(i, p, state_var::rad_flux);
-            const double f = closure_flux_factor(er, fr);
-            const double chi = eddington_factor(f);
+            const double f = closure::flux_factor(er, fr);
+            const double chi = closure::eddington_factor(f);
             const double sp2 = c2 * chi;
-            const double chi_prime = closure_chi_prime(er, fr);
+            const double chi_prime = closure::eddington_factor_prime(f);
             const double sgn_f = sgn(fr);
             const auto energy_flux = hybrid_energy_flux_jacobian(
                 er * rhop, fr * rhop, work(i, p, state_var::velocity), vstar,

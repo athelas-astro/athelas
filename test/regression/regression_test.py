@@ -22,7 +22,7 @@ M_P = 1.67262192369e-24
 def eddington_factor(reduced_flux):
   """Return the M1 (Levermore) Eddington factor chi(f).
 
-  The formula is the same as eddington_factor in src/radiation/rad_utilities.hpp.
+  The formula is the same as eddington_factor in src/radiation/closure.hpp.
   """
   return (3.0 + 4.0 * np.power(reduced_flux, 2.0)) / (
     5.0 + 2.0 * np.sqrt(4.0 - 3.0 * np.power(reduced_flux, 2.0))
