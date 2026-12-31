@@ -54,8 +54,8 @@ auto initialize_slope_limiter(const Mesh *mesh, const ProblemIn *pin,
               params->get<double>("limiter.slope.weno.gamma_i"),
               params->get<double>("limiter.slope.weno.gamma_l"),
               params->get<double>("limiter.slope.weno.gamma_r"),
-              params->get<double>("limiter.slope.weno.exponent"),
-              characteristic, tci_enabled, tci_threshold, two_sided);
+              params->get<double>("limiter.slope.weno.jump_scale"),
+              characteristic, tci_enabled, tci_threshold, two_sided, mirror);
 }
 
 void conservative_correction(AthelasArray3D<double> u_k,
@@ -125,114 +125,6 @@ void detect_troubled_cells(AthelasArray3D<double> U, AthelasArray1D<double> D,
                                                  i == ib.e));
         } // loop v;
       }); // par_for i
-}
-
-/**
- * Modify polynomials a la
- * H. Zhu et al 2020, simple and high-order
- * compact WENO RKDG slope limiter
- **/
-KOKKOS_FUNCTION
-void modify_polynomial(AthelasArray3D<double> U,
-                       AthelasArray2D<double> modified_polynomial,
-                       const double dr, const double dr_m, const double dr_p,
-                       const double gamma_i, const double gamma_l,
-                       const double gamma_r, const int ix, const int v,
-                       const bool no_minus, const bool no_plus) {
-  const double Ubar_i = U(ix, vars::modes::CellAverage, v);
-  const int order = static_cast<int>(U.extent(1)); // change when we p-refine
-
-  modified_polynomial(0, vars::modes::CellAverage) = Ubar_i;
-  modified_polynomial(2, vars::modes::CellAverage) = Ubar_i;
-
-  const double c_i = U(ix, vars::modes::CellAverage, v); // target cell avg
-  const double c_p = U(ix + 1, vars::modes::CellAverage, v); // cell i + 1 avg
-  const double c_m = U(ix - 1, vars::modes::CellAverage, v); // cell i - 1 avg
-
-  // Form the neighbor slopes. We have to be mindful of the element
-  // widths as they are not uniform.
-  const auto s =
-      neighbor_slopes(c_m, c_i, c_p, dr_m, dr, dr_p, no_minus, no_plus);
-  modified_polynomial(0, vars::modes::Slope) = (0.5 * dr) * s.minus;
-  modified_polynomial(2, vars::modes::Slope) = (0.5 * dr) * s.plus;
-
-  //  std::println("i s_modpolyL s_modpolyR s_target {} {:.5e} {:.5e} {:.5e}",
-  //  ix, modified_polynomial(0, 1), modified_polynomial(2, 1), U(ix, 1, v));
-
-  for (int k = 2; k < order; k++) {
-    modified_polynomial(0, k) = 0.0;
-    modified_polynomial(2, k) = 0.0;
-  }
-
-  //  modified_polynomial(1, 0) = Ubar_i;
-  for (int k = 0; k < order; k++) {
-    modified_polynomial(1, k) =
-        U(ix, k, v) / gamma_i -
-        (gamma_l / gamma_i) * modified_polynomial(0, k) -
-        (gamma_r / gamma_i) * modified_polynomial(2, k);
-  }
-}
-
-// WENO smoothness indicator beta
-// TODO(astrobarker): pass in views remove accessors
-KOKKOS_FUNCTION
-auto smoothness_indicator(AthelasArray2D<double> modified_polynomial,
-                          const Mesh &mesh, const int poly_idx, const int /*q*/)
-    -> double {
-  const int num_modes = static_cast<int>(modified_polynomial.extent(1));
-
-  auto dr = mesh.widths();
-  auto weights = mesh.weights();
-  auto nodes = mesh.nodes();
-  auto r = mesh.nodal_grid();
-
-  double beta = 0.0;
-
-  const int poly_order = num_modes - 1; // Assuming k_max-1
-
-  // 1. Loop over derivative orders k = 1 to poly_order
-  for (int k = 1; k <= poly_order; ++k) {
-    double integral_k = 0.0;
-
-    // 2. Perform quadrature over the reference element [-1, 1]
-    // Using 'q' as the node/quadrature index as requested
-    for (int q = 0; q < num_modes; ++q) {
-      const double xi = nodes(q);
-      const double w = weights(q);
-
-      // 3. Sum the k-th derivatives of ALL modes at this quadrature point xi
-      double total_dk_dxi = 0.0;
-      for (int m = k; m <= poly_order; ++m) {
-        total_dk_dxi +=
-            modified_polynomial(poly_idx, m) * basis::d_legendre_n3(m, k, xi);
-      }
-
-      // Accumulate (d^k u / dxi^k)^2 * weight
-      integral_k += w * (total_dk_dxi * total_dk_dxi);
-    }
-
-    // 4. Apply the scale-free transformation factor: 2^(2k-1)
-    // This accounts for (d/dx = 2/dx * d/dxi) and the (dx)^(2k-1) kernel.
-    const double scaling = std::pow(2.0, 2 * k - 1);
-    beta += scaling * integral_k;
-  }
-
-  return beta;
-}
-
-auto non_linear_weight(const double gamma, const double beta, const double tau,
-                       const double weno_p, const double eps) -> double {
-  // return gamma * (1.0 + std::pow((tau / (eps + beta)), weno_p));
-  return gamma / (std::pow(eps + beta, weno_p));
-}
-
-// weno-z tau variable
-KOKKOS_FUNCTION
-auto weno_tau(const double beta_l, const double beta_i, const double beta_r)
-    -> double {
-  return (std::abs(beta_i - beta_l) + std::abs(beta_i - beta_r)) / 2.0;
-  // return (std::abs(beta_l - beta_r) + std::abs(beta_i - beta_l) +
-  // std::abs(beta_i - beta_r)) / 3.0;
 }
 
 // Build a per-cell, cell-average EOS lambda for the characteristic

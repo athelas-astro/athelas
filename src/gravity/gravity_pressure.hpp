@@ -42,6 +42,7 @@ inline void hydrostatic_pressure(const Mesh &mesh, const Accel accel,
   auto weights = mesh.weights();
 
   const auto high_order = mesh.node_placement_high_order();
+  const auto integration_matrix = mesh.integration_matrix();
   athelas::par_scan(
       DEFAULT_FLAT_LOOP_PATTERN, label, DevExecSpace(), ib.s, ib.e,
       KOKKOS_LAMBDA(const int k, double &lambda_right, const bool is_final) {
@@ -62,7 +63,7 @@ inline void hydrostatic_pressure(const Mesh &mesh, const Accel accel,
             double local_adjoint = 0.0;
             if (ho) {
               for (int q = 0; q < nNodes; ++q) {
-                local_adjoint += mesh.integration_matrix(q, p) * a[q];
+                local_adjoint += integration_matrix(q, p) * a[q];
               }
               pressure(i, p + 1) = lambda_right + local_adjoint / weights(p);
             } else {

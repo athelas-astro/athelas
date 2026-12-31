@@ -39,10 +39,11 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   const double gamma = gamma1(eos);
   const double gm1 = gamma - 1.0;
 
+  auto centers = mesh->centers();
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "Pgen :: ShockTube (1)", DevExecSpace(), ib.s,
       ib.e, KOKKOS_LAMBDA(const int i) {
-        const double X1 = mesh->centers(i);
+        const double X1 = centers(i);
 
         if (X1 <= x_d) {
           for (int iNodeX = 0; iNodeX < nNodes + 2; iNodeX++) {

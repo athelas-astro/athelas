@@ -124,6 +124,8 @@ void compute_optical_depth(const MeshState &mesh_state, const Mesh &mesh) {
       Kokkos::create_mirror_view_and_copy(HostMemSpace(), mesh.widths());
   const auto weights_h =
       Kokkos::create_mirror_view_and_copy(HostMemSpace(), mesh.weights());
+  const auto integration_matrix_h = Kokkos::create_mirror_view_and_copy(
+      HostMemSpace(), mesh.integration_matrix());
 
   const bool composition_enabled = mesh_state.enabled("composition") &&
                                    mesh_state.has_field("bulk_composition");
@@ -179,7 +181,7 @@ void compute_optical_depth(const MeshState &mesh_state, const Mesh &mesh) {
       double partial_left = 0.0;
       for (int p = 0; p < nnodes; ++p) {
         partial_left +=
-            mesh.integration_matrix(q, p) * alpha[static_cast<std::size_t>(p)];
+            integration_matrix_h(q, p) * alpha[static_cast<std::size_t>(p)];
       }
       field_h(i, q + 1, idx_tau) =
           cumulative_tau + cell_tau - h_dr(i) * partial_left;

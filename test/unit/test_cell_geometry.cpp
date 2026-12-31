@@ -10,7 +10,54 @@ using athelas::AthelasArray1D;
 using athelas::AthelasArray2D;
 using athelas::AthelasArray3D;
 using athelas::geometry::cell_average_mass;
+using athelas::geometry::coordinate_from_volume;
+using athelas::geometry::coordinate_volume;
+using athelas::geometry::node_coordinate;
+using athelas::geometry::shape_function;
+using athelas::geometry::sqrt_gm;
 using athelas::geometry::volume_centroid;
+
+TEST_CASE("Coordinate maps", "[geometry]") {
+  SECTION("metric factor and volume coordinate") {
+    REQUIRE(sqrt_gm(3.0, false) == 1.0);
+    REQUIRE(sqrt_gm(3.0, true) == Catch::Approx(9.0));
+    REQUIRE(coordinate_volume(3.0, false) == 3.0);
+    REQUIRE(coordinate_volume(3.0, true) == Catch::Approx(9.0));
+  }
+
+  SECTION("coordinate_from_volume is the inverse of coordinate_volume") {
+    for (const bool spherical : {false, true}) {
+      for (const double r : {0.0, 0.3, 1.0, 7.0e13}) {
+        REQUIRE(coordinate_from_volume(coordinate_volume(r, spherical),
+                                       spherical) == Catch::Approx(r));
+      }
+    }
+    // A planar coordinate can be negative.
+    REQUIRE(coordinate_from_volume(coordinate_volume(-2.0, false), false) ==
+            -2.0);
+  }
+
+  SECTION("shape functions") {
+    REQUIRE(shape_function(0, -0.5) == 1.0);
+    REQUIRE(shape_function(0, 0.5) == 0.0);
+    REQUIRE(shape_function(1, -0.5) == 0.0);
+    REQUIRE(shape_function(1, 0.5) == 1.0);
+  }
+
+  SECTION("node coordinate") {
+    const double r_l = 1.0;
+    const double r_r = 2.0;
+    for (const bool volume_map : {false, true}) {
+      REQUIRE(node_coordinate(r_l, r_r, -0.5, volume_map) ==
+              Catch::Approx(r_l));
+      REQUIRE(node_coordinate(r_l, r_r, 0.5, volume_map) == Catch::Approx(r_r));
+    }
+    // The cell center is the mean of r, or the mean of r^3.
+    REQUIRE(node_coordinate(r_l, r_r, 0.0, false) == Catch::Approx(1.5));
+    REQUIRE(node_coordinate(r_l, r_r, 0.0, true) ==
+            Catch::Approx(std::cbrt(4.5)));
+  }
+}
 
 TEST_CASE("Volume centroid", "[geometry]") {
   SECTION("planar midpoint and full sphere") {

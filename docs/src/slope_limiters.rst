@@ -118,8 +118,8 @@ Available limiters
    still controlling oscillations at discontinuities.
 
 ``weno`` -- WENO
-   Weighted essentially non-oscillatory reconstruction. Experimental: it is
-   not reliable, and no supplied deck uses it. Use ``minmod`` or ``moment``.
+   Weighted essentially non-oscillatory reconstruction. It has smaller errors
+   than the other methods in smooth flow, but it is not TVD. Experimental.
 
 All three methods support optional characteristic-variable limiting. Set
 ``characteristic = true`` to enable it. The default is false.
@@ -221,6 +221,19 @@ zero by symmetry. It is not a bound, and the limiter does not use that side
 for these modes.
 
 
+The WENO limiter
+----------------
+
+.. todo::
+
+   Fill out this section.
+
+The WENO limiter is the compact limiter of Zhu, Qiu & Zhu (2020).
+
+The limiter is not TVD. Small oscillations behind a shock are possible. Use
+``characteristic = true`` for problems with shocks.
+
+
 The Fu--Shu troubled-cell indicator
 -----------------------------------
 
@@ -318,7 +331,7 @@ the defaults: the troubled-cell indicator is off by default. See :doc:`schema_re
          gamma_i = 0.998,
          gamma_l = 0.001,
          gamma_r = 0.001,
-         exponent = 2.0,
+         jump_scale = 0.1,
        },
      },
      bound = {

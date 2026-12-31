@@ -5,7 +5,6 @@
 #include <utility>
 
 #include "Kokkos_Macros.hpp"
-#include "Kokkos_MathematicalFunctions.hpp"
 #include "basic_types.hpp"
 #include "geometry/coordinate_provider.hpp"
 #include "geometry/grid_spacing.hpp"
@@ -43,16 +42,9 @@ class Mesh {
                 std::optional<grid::MeshVariable> variable = std::nullopt);
   Mesh() = default;
 
-  [[nodiscard]] auto centers(int iC) const -> double;
   [[nodiscard]] auto get_nodes(int nN) const -> double;
   [[nodiscard]] auto get_x_l() const noexcept -> double;
   [[nodiscard]] auto get_x_r() const noexcept -> double;
-  [[nodiscard]] KOKKOS_INLINE_FUNCTION auto get_sqrt_gm(double X) const
-      -> double;
-  [[nodiscard]] KOKKOS_INLINE_FUNCTION auto coordinate_volume(double X) const
-      -> double;
-  [[nodiscard]] KOKKOS_INLINE_FUNCTION auto
-  coordinate_from_volume(double X) const -> double;
 
   [[nodiscard]] auto do_geometry() const noexcept -> bool;
 
@@ -97,7 +89,6 @@ class Mesh {
   // cut) to the enclosed mass of every interior face and node.
   void offset_enclosed_mass(double mass);
   void compute_center_of_mass(AthelasArray3D<double> evolved);
-  void compute_center_of_mass_radius(AthelasArray3D<double> derived);
 
   [[nodiscard]] auto x_l() const -> AthelasArray1D<double>;
   [[nodiscard]] auto widths() const -> AthelasArray1D<double>;
@@ -115,11 +106,9 @@ class Mesh {
   // placed by the high-order (monotone) cumulative-volume integral, 0 if the
   // fixed clamped mass-fraction fallback was used.
   [[nodiscard]] auto node_placement_high_order() const -> AthelasArray1D<int>;
-  [[nodiscard]] KOKKOS_INLINE_FUNCTION auto integration_matrix(int i,
-                                                               int q) const
-      -> double {
-    return integration_matrix_(i, q);
-  }
+  // I(i, q): the integral of Lagrange polynomial q from the left face to
+  // node i.
+  [[nodiscard]] auto integration_matrix() const -> AthelasArray2D<double>;
 
   // domain
   template <Domain D>
@@ -138,36 +127,6 @@ class Mesh {
     } else if constexpr (D == Domain::Entire) {
       return {0, nNodes_ + 1};
     }
-  }
-
-  // Initial radius of node q of cell iC, from the faces and the cell map.
-  [[nodiscard]] KOKKOS_INLINE_FUNCTION auto node_coordinate(const int iC,
-                                                            const int q) const
-      -> double {
-    const double s_l = shape_function(0, nodes_(q));
-    const double s_r = shape_function(1, nodes_(q));
-    if (spherical_ && cell_map_(iC) == static_cast<int>(CellMap::Volume)) {
-      const double r_l = x_l_(iC);
-      const double r_r = x_l_(iC + 1);
-      return Kokkos::cbrt((r_l * r_l * r_l * s_l) + (r_r * r_r * r_r * s_r));
-    }
-    return (x_l_(iC) * s_l) + (x_l_(iC + 1) * s_r);
-  }
-
-  // Linear shape function on the reference element [-1/2, 1/2]. Public so that
-  // callers can interpolate face-defined quantities (e.g. interface velocity)
-  // onto interior nodes, e.g.
-  //   v_node(q) = vstar_l * shape_function(0, nodes(q))
-  //             + vstar_r * shape_function(1, nodes(q));
-  KOKKOS_INLINE_FUNCTION
-  static auto shape_function(const int interface, const double eta) -> double {
-    if (interface == 0) {
-      return 1.0 * (0.5 - eta);
-    }
-    if (interface == 1) {
-      return 1.0 * (0.5 + eta);
-    }
-    return 0.0; // unreachable, but silences warnings
   }
 
   KOKKOS_FUNCTION

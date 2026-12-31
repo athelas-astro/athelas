@@ -191,6 +191,7 @@ void ModalBasis::project_nodal_to_modal(
     evolved(ix, k, q) = 0.0;
   }
 
+  const auto r = mesh->nodal_grid();
   const auto dr = mesh->widths();
   const auto weights = mesh->weights();
   const auto sqrt_gm = mesh->sqrt_gm();
@@ -202,7 +203,7 @@ void ModalBasis::project_nodal_to_modal(
 
     // Compute <nodal_func, phi_k> using quadrature
     for (int iN = 0; iN < nNodes_; iN++) {
-      const double X = mesh->node_coordinate(ix, iN);
+      const double X = r(ix, iN + 1);
       const double nodal_val = nodal_func(X, ix, iN);
       const double rho = density_weight_ ? derived(ix, iN + 1, 0) : 1.0;
 

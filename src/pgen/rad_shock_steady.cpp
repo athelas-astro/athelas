@@ -73,10 +73,11 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   const double e_rad_L = constants::a * std::pow(T_L, 4.0);
   const double e_rad_R = constants::a * std::pow(T_R, 4.0);
 
+  auto centers = mesh->centers();
   athelas::par_for(
       DEFAULT_LOOP_PATTERN, "Pgen :: RadShockSteady", DevExecSpace(), ib.s,
       ib.e, qb.s, qb.e, KOKKOS_LAMBDA(const int i, const int q) {
-        const double X1 = mesh->centers(i);
+        const double X1 = centers(i);
         const double x_d = 0.0;
 
         if (X1 <= x_d) {

@@ -17,7 +17,7 @@ config.problem = {
 
 config.mesh = {
   geometry = "planar",
-  nx = 256,
+  nx = 1024,
   xl = 0.0,
   xr = 1.0,
   type = "uniform",
@@ -65,7 +65,8 @@ config.bc = {
 
 config.limiter = {
   slope = {
-    method = "minmod",
+    method = "moment",
+    characteristic = true,
     troubled_cell = { enabled = true, threshold = 0.075 },
     minmod = { m_tvb = 10.0 },
   },

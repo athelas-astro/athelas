@@ -4,19 +4,33 @@
 #include "limiters/slope_limiter.hpp"
 #include "limiters/slope_limiter_utilities.hpp"
 #include "loop_layout.hpp"
-#include "math/utils.hpp"
+#include "utils/constants.hpp"
 #include "utils/error.hpp"
 
 namespace athelas {
 
 using basis::NodalBasis;
 using eos::EOS;
-using math::utils::ratio;
 using namespace vars::modes;
 
 /**
- * Apply the slope limiter. We use a compact stencil WENO-Z limiter
- * H. Zhu 2020, simple, high-order compact WENO RKDG slope limiter
+ * Apply the slope limiter: the compact WENO limiter of Zhu, Qiu & Zhu (2020),
+ * "A simple, high-order and compact WENO limiter for RKDG method", with
+ * different nonlinear weights (see weno_weights).
+ *
+ * Where the averages of a positive variable differ by a large factor, a line
+ * from a neighbor average is not positive in all of the cell. It is not a valid
+ * candidate, and the cell takes minmod slopes for all variables.
+ *
+ * A jump of a positive variable is relative to the largest average of the
+ * stencil. A jump of the velocity is relative to sqrt(e), which is near the
+ * sound speed, and a jump of the radiation flux to c E. The limiter then does
+ * not depend on the bulk velocity.
+ *
+ * With component limiting, the velocity and the radiation flux also take the
+ * minmod slope in a cell at a reflecting wall if the WENO slope has the wrong
+ * sign (see violates_odd_symmetry). At the center of a spherical mesh the wall
+ * has no area, and no flux corrects such a slope.
  **/
 void WENO::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
                                const NodalBasis &basis, const EOS &eos,
@@ -47,146 +61,159 @@ void WENO::apply_slope_limiter(AthelasArray3D<double> U, const Mesh &mesh,
   const bool characteristic =
       characteristic_ && nvars <= static_cast<int>(max_characteristic_vars) &&
       order_ <= static_cast<int>(max_characteristic_modes);
+  // The velocity and the radiation flux are the second variable of their
+  // range. They change sign at a reflecting wall. All other variables are
+  // positive.
+  constexpr int signed_var = 1;
+
+  const int order = order_;
+  const WenoParams params{.gamma_l = gamma_l_,
+                          .gamma_i = gamma_i_,
+                          .gamma_r = gamma_r_,
+                          .jump_scale = jump_scale_};
   const auto dr = mesh.widths();
+  const auto nodes = mesh.nodes();
+  const auto weights = mesh.weights();
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "SlopeLimiter :: WENO", DevExecSpace(), ib.s,
       ib.e, KOKKOS_CLASS_LAMBDA(const int i) {
         limited_cell_(i) = 0;
+        // Do nothing if the TCI says this cell is fine.
+        if (tci_opt_ && D_(i) <= tci_val_) {
+          return;
+        }
+
         // An edge element has no neighbor element on its boundary side,
         // unless its ghost is a neighbor element. That side's candidate
         // polynomial takes the slope of the interior side.
         const bool no_minus = i == ib.s && !two_sided_[0];
         const bool no_plus = i == ib.e && !two_sided_[1];
+        const bool mirror_minus = i == ib.s && mirror_[0];
+        const bool mirror_plus = i == ib.e && mirror_[1];
+        const auto slopes_of = [&](const double avg_m, const double avg_i,
+                                   const double avg_p) {
+          return neighbor_slopes(avg_m, avg_i, avg_p, dr(i - 1), dr(i),
+                                 dr(i + 1), no_minus, no_plus);
+        };
 
-        // Do nothing we don't need to limit slopes
-        if (!tci_opt_ || D_(i) > tci_val_) {
-          if (!characteristic) {
-            for (int v = 0; v < nvars_; ++v) {
-              auto modified_polynomial_i = Kokkos::subview(
-                  modified_polynomial_, i, Kokkos::ALL, Kokkos::ALL);
-              modify_polynomial(u_k_unlimited_, modified_polynomial_i, dr(i),
-                                dr(i - 1), dr(i + 1), gamma_i_, gamma_l_,
-                                gamma_r_, i, v, no_minus, no_plus);
+        bool use_minmod = false;
+        for (int v = 0; v < nvars; ++v) {
+          if (v == signed_var) {
+            continue;
+          }
+          const double avg = u_k_unlimited_(i, CellAverage, v);
+          const auto slopes =
+              slopes_of(u_k_unlimited_(i - 1, CellAverage, v), avg,
+                        u_k_unlimited_(i + 1, CellAverage, v));
+          use_minmod =
+              use_minmod || side_candidate_not_positive(avg, slopes, dr(i));
+        }
 
-              const double beta_l =
-                  smoothness_indicator(modified_polynomial_i, mesh, 0, v);
-              const double beta_i =
-                  smoothness_indicator(modified_polynomial_i, mesh, 1, v);
-              const double beta_r =
-                  smoothness_indicator(modified_polynomial_i, mesh, 2, v);
-              const double tau = weno_tau(beta_l, beta_i, beta_r);
+        // The magnitude that a jump of variable v is relative to. The fluid
+        // variables are (tau, v, e), with e the specific internal energy. The
+        // radiation variables are (E, F). A ghost that is not a neighbor
+        // element is not part of the stencil.
+        const auto reference = [&](const int v) -> double {
+          if (v == signed_var) {
+            return nvars == 2
+                       ? constants::c_cgs * u_k_unlimited_(i, CellAverage, 0)
+                       : Kokkos::sqrt(Kokkos::max(
+                             u_k_unlimited_(i, CellAverage, 2), 0.0));
+          }
+          double largest = u_k_unlimited_(i, CellAverage, v);
+          if (!no_minus) {
+            largest =
+                Kokkos::max(largest, u_k_unlimited_(i - 1, CellAverage, v));
+          }
+          if (!no_plus) {
+            largest =
+                Kokkos::max(largest, u_k_unlimited_(i + 1, CellAverage, v));
+          }
+          return largest;
+        };
 
-              const double eps = 1.0e-6;
-              double w_l =
-                  non_linear_weight(gamma_l_, beta_l, tau, weno_p_, eps);
-              double w_i =
-                  non_linear_weight(gamma_i_, beta_i, tau, weno_p_, eps);
-              double w_r =
-                  non_linear_weight(gamma_r_, beta_r, tau, weno_p_, eps);
-              const double sum_w = w_l + w_i + w_r;
-
-              w_l /= sum_w;
-              w_i /= sum_w;
-              w_r /= sum_w;
-              for (int k = 1; k < order_; ++k) {
-                u_k_(i, k, v) = w_l * modified_polynomial_i(0, k) +
-                                w_i * modified_polynomial_i(1, k) +
-                                w_r * modified_polynomial_i(2, k);
-              }
-            }
-            limited_cell_(i) = 1;
+        const auto limit = [&](WenoModes &modes, const double avg_m,
+                               const double avg_p, const double jump_reference,
+                               const bool odd) {
+          const auto slopes = slopes_of(avg_m, modes[CellAverage], avg_p);
+          if (use_minmod) {
+            limit_modes_minmod(modes, order, slopes, dr(i));
             return;
           }
+          limit_modes_weno(modes, order, jump_reference, slopes, dr(i), nodes,
+                           weights, params);
+          if (odd && violates_odd_symmetry(modes[Slope], slopes, mirror_minus,
+                                           mirror_plus)) {
+            limit_modes_minmod(modes, order, slopes, dr(i));
+          }
+        };
 
-          // Project the complete stencil with the target cell's basis. This
-          // avoids differences between characteristic variables that were
-          // defined by different eigenvector matrices.
-          auto R_i = Kokkos::subview(R_, i, Kokkos::ALL, Kokkos::ALL);
-          auto R_inv_i = Kokkos::subview(R_inv_, i, Kokkos::ALL, Kokkos::ALL);
-          auto avg_i = Kokkos::subview(mult_, i, Kokkos::ALL);
+        limited_cell_(i) = 1;
+        WenoModes modes{};
+        if (!characteristic) {
           for (int v = 0; v < nvars; ++v) {
-            avg_i(v) = u_k_unlimited_(i, CellAverage, v);
-          }
-          compute_characteristic_decomposition(avg_i, R_i, R_inv_i, eos,
-                                               &lambda_cell(i, 0));
-          CharBlock w_i;
-          CharBlock w_m;
-          CharBlock w_p;
-          to_characteristic(
-              R_inv_i,
-              Kokkos::subview(u_k_unlimited_, i, Kokkos::ALL, Kokkos::ALL), w_i,
-              order_, nvars);
-          to_characteristic(
-              R_inv_i,
-              Kokkos::subview(u_k_unlimited_, i - 1, Kokkos::ALL, Kokkos::ALL),
-              w_m, 1, nvars);
-          to_characteristic(
-              R_inv_i,
-              Kokkos::subview(u_k_unlimited_, i + 1, Kokkos::ALL, Kokkos::ALL),
-              w_p, 1, nvars);
-
-          for (int m = 0; m < nvars; ++m) {
-            auto modified_polynomial_i = Kokkos::subview(
-                modified_polynomial_, i, Kokkos::ALL, Kokkos::ALL);
-            const double avg = w_i(CellAverage, m);
-
-            modified_polynomial_i(0, CellAverage) = avg;
-            modified_polynomial_i(2, CellAverage) = avg;
-
-            const auto slopes =
-                neighbor_slopes(w_m(CellAverage, m), avg, w_p(CellAverage, m),
-                                dr(i - 1), dr(i), dr(i + 1), no_minus, no_plus);
-
-            modified_polynomial_i(0, Slope) = 0.5 * dr(i) * slopes.minus;
-            modified_polynomial_i(2, Slope) = 0.5 * dr(i) * slopes.plus;
-
-            for (int k = 2; k < order_; ++k) {
-              modified_polynomial_i(0, k) = 0.0;
-              modified_polynomial_i(2, k) = 0.0;
+            for (int k = 0; k < order; ++k) {
+              modes[k] = u_k_unlimited_(i, k, v);
             }
-
-            for (int k = 0; k < order_; ++k) {
-              modified_polynomial_i(1, k) =
-                  w_i(k, m) / gamma_i_ -
-                  (gamma_l_ / gamma_i_) * modified_polynomial_i(0, k) -
-                  (gamma_r_ / gamma_i_) * modified_polynomial_i(2, k);
-            }
-
-            const double beta_l =
-                smoothness_indicator(modified_polynomial_i, mesh, 0, m);
-            const double beta_i =
-                smoothness_indicator(modified_polynomial_i, mesh, 1, m);
-            const double beta_r =
-                smoothness_indicator(modified_polynomial_i, mesh, 2, m);
-            const double tau = weno_tau(beta_l, beta_i, beta_r);
-
-            const double eps = 1.0e-6;
-            double weight_l =
-                non_linear_weight(gamma_l_, beta_l, tau, weno_p_, eps);
-            double weight_i =
-                non_linear_weight(gamma_i_, beta_i, tau, weno_p_, eps);
-            double weight_r =
-                non_linear_weight(gamma_r_, beta_r, tau, weno_p_, eps);
-
-            const double sum_w = weight_l + weight_i + weight_r;
-            weight_l /= sum_w;
-            weight_i /= sum_w;
-            weight_r /= sum_w;
-
-            for (int k = 1; k < order_; ++k) {
-              w_i(k, m) = weight_l * modified_polynomial_i(0, k) +
-                          weight_i * modified_polynomial_i(1, k) +
-                          weight_r * modified_polynomial_i(2, k);
+            limit(modes, u_k_unlimited_(i - 1, CellAverage, v),
+                  u_k_unlimited_(i + 1, CellAverage, v), reference(v),
+                  v == signed_var);
+            for (int k = 1; k < order; ++k) {
+              u_k_(i, k, v) = modes[k];
             }
           }
-          auto u_cell_i = Kokkos::subview(u_k_, i, Kokkos::ALL, Kokkos::ALL);
-          from_characteristic(R_i, w_i, u_cell_i, order_, nvars);
+          return;
+        }
+
+        // Project the complete stencil with the target cell's basis. This
+        // avoids differences between characteristic variables that were
+        // defined by different eigenvector matrices.
+        auto R_i = Kokkos::subview(R_, i, Kokkos::ALL, Kokkos::ALL);
+        auto R_inv_i = Kokkos::subview(R_inv_, i, Kokkos::ALL, Kokkos::ALL);
+        auto avg_i = Kokkos::subview(mult_, i, Kokkos::ALL);
+        for (int v = 0; v < nvars; ++v) {
+          avg_i(v) = u_k_unlimited_(i, CellAverage, v);
+        }
+        compute_characteristic_decomposition(avg_i, R_i, R_inv_i, eos,
+                                             &lambda_cell(i, 0));
+        CharBlock w_i;
+        CharBlock w_m;
+        CharBlock w_p;
+        to_characteristic(
+            R_inv_i,
+            Kokkos::subview(u_k_unlimited_, i, Kokkos::ALL, Kokkos::ALL), w_i,
+            order, nvars);
+        to_characteristic(
+            R_inv_i,
+            Kokkos::subview(u_k_unlimited_, i - 1, Kokkos::ALL, Kokkos::ALL),
+            w_m, 1, nvars);
+        to_characteristic(
+            R_inv_i,
+            Kokkos::subview(u_k_unlimited_, i + 1, Kokkos::ALL, Kokkos::ALL),
+            w_p, 1, nvars);
+
+        for (int m = 0; m < nvars; ++m) {
+          for (int k = 0; k < order; ++k) {
+            modes[k] = w_i(k, m);
+          }
+          double jump_reference = 0.0;
           for (int v = 0; v < nvars; ++v) {
-            u_k_(i, CellAverage, v) = avg_i(v);
+            jump_reference += Kokkos::abs(R_inv_i(m, v)) * reference(v);
           }
-          limited_cell_(i) = 1;
-        } // end if "limit_this_cell"
+          limit(modes, w_m(CellAverage, m), w_p(CellAverage, m), jump_reference,
+                false);
+          for (int k = 1; k < order; ++k) {
+            w_i(k, m) = modes[k];
+          }
+        }
+
+        auto u_cell_i = Kokkos::subview(u_k_, i, Kokkos::ALL, Kokkos::ALL);
+        from_characteristic(R_i, w_i, u_cell_i, order, nvars);
+        for (int v = 0; v < nvars; ++v) {
+          u_k_(i, CellAverage, v) = avg_i(v);
+        }
       }); // par_for i
+
   conservative_correction(u_k_, U, mesh, vb_);
 
   // --- Project back onto nodal basis ---

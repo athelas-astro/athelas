@@ -38,10 +38,12 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   const double gamma = gamma1(eos);
   const double gm1 = gamma - 1.0;
 
+  auto r = mesh->nodal_grid();
+  auto centers = mesh->centers();
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "Pgen :: ShuOsher (1)", DevExecSpace(), ib.s,
       ib.e, KOKKOS_LAMBDA(const int i) {
-        const double X1 = mesh->centers(i);
+        const double X1 = centers(i);
 
         if (X1 <= -4.0) {
           // Left state: constant values
@@ -51,7 +53,7 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
         } else {
           // Right state: sinusoidal density
           for (int iNodeX = 0; iNodeX < nNodes + 2; iNodeX++) {
-            const double x = mesh->node_coordinate(i, iNodeX);
+            const double x = r(i, iNodeX);
             derived(i, iNodeX, idx_density) = (1.0 + 0.2 * sin(5.0 * x));
           }
         }
@@ -79,7 +81,6 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   };
 
   static const IndexRange qb(nNodes);
-  auto r = mesh->nodal_grid();
   athelas::par_for(
       DEFAULT_LOOP_PATTERN, "Pgen :: ShuOsher", DevExecSpace(), ib.s, ib.e,
       qb.s, qb.e, KOKKOS_LAMBDA(const int i, const int q) {

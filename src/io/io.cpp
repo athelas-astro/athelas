@@ -156,11 +156,11 @@ void print_simulation_parameters(Mesh &mesh, ProblemIn *pin,
                                        : (slope_fluid ? "fluid" : "radiation");
     row("slope", std::format("{} ({}) on {}", method, variables, systems));
     if (method == "weno") {
-      row("weno", std::format("gamma {}/{}/{}, exponent {}",
+      row("weno", std::format("gamma {}/{}/{}, jump_scale {}",
                               p->get<double>("limiter.slope.weno.gamma_l"),
                               p->get<double>("limiter.slope.weno.gamma_i"),
                               p->get<double>("limiter.slope.weno.gamma_r"),
-                              p->get<double>("limiter.slope.weno.exponent")));
+                              p->get<double>("limiter.slope.weno.jump_scale")));
     } else {
       const auto prefix = std::format("limiter.slope.{}", method);
       row(method,

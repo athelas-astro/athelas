@@ -309,19 +309,19 @@ ProblemIn::ProblemIn(
   const double gamma_i = weno.get_or("gamma_i", 0.998);
   const double gamma_l = weno.get_or("gamma_l", 0.001);
   const double gamma_r = weno.get_or("gamma_r", 0.001);
-  const double weno_exponent = weno.get_or("exponent", 2.0);
+  const double weno_jump_scale = weno.get_or("jump_scale", 0.1);
   athelas_requires(std::isfinite(gamma_i) && std::isfinite(gamma_l) &&
                        std::isfinite(gamma_r) && gamma_i > 0.0 &&
                        gamma_l > 0.0 && gamma_r > 0.0 &&
                        std::abs(gamma_i + gamma_l + gamma_r - 1.0) <= 1.0e-10,
                    "limiter.slope.weno weights must be positive, finite, and "
                    "sum to one.");
-  athelas_requires(std::isfinite(weno_exponent) && weno_exponent > 0.0,
-                   "limiter.slope.weno.exponent must be finite and > 0.");
+  athelas_requires(std::isfinite(weno_jump_scale) && weno_jump_scale > 0.0,
+                   "limiter.slope.weno.jump_scale must be finite and > 0.");
   params_->add("limiter.slope.weno.gamma_i", gamma_i);
   params_->add("limiter.slope.weno.gamma_l", gamma_l);
   params_->add("limiter.slope.weno.gamma_r", gamma_r);
-  params_->add("limiter.slope.weno.exponent", weno_exponent);
+  params_->add("limiter.slope.weno.jump_scale", weno_jump_scale);
 
   sol::table bound_limiter = limiter["bound"];
   sol::table fluid_bound = bound_limiter["fluid"];

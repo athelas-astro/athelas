@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "basic_types.hpp"
+#include "geometry/cell_geometry.hpp"
 #include "geometry/grid_spacing.hpp"
 #include "geometry/mesh.hpp"
 #include "kokkos_abstraction.hpp"
@@ -80,9 +81,6 @@ Mesh::Mesh(const ProblemIn *pin, const grid::CoordinateProvider &provider,
   create_grid(pin, provider);
 }
 
-// Return cell center
-auto Mesh::centers(int iC) const -> double { return centers_(iC); }
-
 // Return given quadrature node
 auto Mesh::get_nodes(int nN) const -> double { return nodes_(nN); }
 
@@ -91,31 +89,6 @@ auto Mesh::get_x_l() const noexcept -> double { return xL_; }
 
 // Accessor for xR
 auto Mesh::get_x_r() const noexcept -> double { return xR_; }
-
-// Accessor for SqrtGm
-KOKKOS_INLINE_FUNCTION
-auto Mesh::get_sqrt_gm(const double X) const -> double {
-  if (geometry_ == "spherical") [[likely]] {
-    return X * X;
-  }
-  return 1.0;
-}
-
-KOKKOS_INLINE_FUNCTION
-auto Mesh::coordinate_volume(const double X) const -> double {
-  if (geometry_ == "spherical") [[likely]] {
-    return X * X * X / 3.0;
-  }
-  return X;
-}
-
-KOKKOS_INLINE_FUNCTION
-auto Mesh::coordinate_from_volume(const double X) const -> double {
-  if (geometry_ == "spherical") [[likely]] {
-    return std::cbrt(3.0 * X);
-  }
-  return X;
-}
 
 // Return nNodes_
 KOKKOS_FUNCTION
@@ -281,17 +254,27 @@ void Mesh::set_cell_map(const int start, const int end, const CellMap map) {
 auto Mesh::cell_map() const -> AthelasArray1D<int> { return cell_map_; }
 
 void Mesh::place_nodes(const int start, const int end) {
+  const int nNodes = nNodes_;
+  const bool spherical = spherical_;
+  auto nodes = nodes_;
+  auto x_l = x_l_;
+  auto sqrt_gm = sqrt_gm_;
+  auto grid = grid_;
+  auto cell_map = cell_map_;
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: Place nodes", DevExecSpace(), start,
-      end, KOKKOS_CLASS_LAMBDA(const int i) {
-        grid_(i, 0) = x_l_(i);
-        sqrt_gm_(i, 0) = get_sqrt_gm(x_l_(i));
-        for (int q = 1; q < nNodes_ + 1; q++) {
-          grid_(i, q) = node_coordinate(i, q - 1);
-          sqrt_gm_(i, q) = get_sqrt_gm(grid_(i, q));
+      end, KOKKOS_LAMBDA(const int i) {
+        const bool volume_map =
+            spherical && cell_map(i) == static_cast<int>(CellMap::Volume);
+        grid(i, 0) = x_l(i);
+        sqrt_gm(i, 0) = geometry::sqrt_gm(x_l(i), spherical);
+        for (int q = 1; q < nNodes + 1; q++) {
+          grid(i, q) = geometry::node_coordinate(x_l(i), x_l(i + 1),
+                                                 nodes(q - 1), volume_map);
+          sqrt_gm(i, q) = geometry::sqrt_gm(grid(i, q), spherical);
         }
-        grid_(i, nNodes_ + 1) = x_l_(i + 1);
-        sqrt_gm_(i, nNodes_ + 1) = get_sqrt_gm(x_l_(i + 1));
+        grid(i, nNodes + 1) = x_l(i + 1);
+        sqrt_gm(i, nNodes + 1) = geometry::sqrt_gm(x_l(i + 1), spherical);
       });
 }
 
@@ -430,40 +413,49 @@ void Mesh::create_log_grid() {
  **/
 KOKKOS_FUNCTION
 void Mesh::compute_mass_measure(AthelasArray3D<double> evolved) {
-  const int nNodes_ = n_nodes();
+  const int nNodes = nNodes_;
+  const bool spherical = spherical_;
+  auto weights = weights_;
+  auto widths = widths_;
+  auto x_l = x_l_;
+  auto mass = mass_;
+  auto dm_deta = dm_deta_;
+  auto sqrt_gm = sqrt_gm_;
+  auto cell_map = cell_map_;
   const int ilo = get_ilo();
   const int ihi = get_ihi();
   constexpr int idx_tau = 0;
 
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: Compute mass", DevExecSpace(), ilo,
-      ihi, KOKKOS_CLASS_LAMBDA(const int i) {
+      ihi, KOKKOS_LAMBDA(const int i) {
         const bool volume_map =
-            cell_map_(i) == static_cast<int>(CellMap::Volume);
+            cell_map(i) == static_cast<int>(CellMap::Volume);
         const double dX_cell =
-            coordinate_volume(x_l_(i + 1)) - coordinate_volume(x_l_(i));
-        double mass = 0.0;
-        for (int q = 0; q < nNodes_; q++) {
+            geometry::coordinate_volume(x_l(i + 1), spherical) -
+            geometry::coordinate_volume(x_l(i), spherical);
+        double cell_mass = 0.0;
+        for (int q = 0; q < nNodes; q++) {
           const double rho = 1.0 / evolved(i, q, idx_tau);
-          dm_deta_(i, q) = volume_map ? rho * dX_cell
-                                      : sqrt_gm_(i, q + 1) * rho * widths_(i);
-          mass += weights_(q) * dm_deta_(i, q);
+          dm_deta(i, q) =
+              volume_map ? rho * dX_cell : sqrt_gm(i, q + 1) * rho * widths(i);
+          cell_mass += weights(q) * dm_deta(i, q);
         }
-        mass_(i) = mass;
+        mass(i) = cell_mass;
         // if (do_geometry()) {
-        //   mass_(i) *= constants::FOURPI;
+        //   mass(i) *= constants::FOURPI;
         // }
       });
 
   // Guard cells
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: Compute mass (ghosts)",
-      DevExecSpace(), 0, ilo - 1, KOKKOS_CLASS_LAMBDA(const int i) {
-        mass_(ilo - 1 - i) = mass_(ilo + i);
-        mass_(ihi + 1 + i) = mass_(ihi - i);
-        for (int q = 0; q < nNodes_; q++) {
-          dm_deta_(ilo - 1 - i, q) = dm_deta_(ilo + i, q);
-          dm_deta_(ihi + 1 + i, q) = dm_deta_(ihi - i, q);
+      DevExecSpace(), 0, ilo - 1, KOKKOS_LAMBDA(const int i) {
+        mass(ilo - 1 - i) = mass(ilo + i);
+        mass(ihi + 1 + i) = mass(ihi - i);
+        for (int q = 0; q < nNodes; q++) {
+          dm_deta(ilo - 1 - i, q) = dm_deta(ilo + i, q);
+          dm_deta(ihi + 1 + i, q) = dm_deta(ihi - i, q);
         }
       });
 }
@@ -477,7 +469,14 @@ void Mesh::compute_mass_measure(AthelasArray3D<double> evolved) {
  **/
 KOKKOS_FUNCTION
 void Mesh::compute_mass_r(AthelasArray3D<double> /*evolved*/) {
-  const int nNodes_ = n_nodes();
+  const int nNodes = nNodes_;
+  const bool spherical = spherical_;
+  auto nodes = nodes_;
+  auto weights = weights_;
+  auto dm_deta = dm_deta_;
+  auto mass_r = mass_r_;
+  auto integration_matrix = integration_matrix_;
+  auto grid = grid_;
   const int ilo = get_ilo();
   const int ihi = get_ihi();
 
@@ -486,31 +485,30 @@ void Mesh::compute_mass_r(AthelasArray3D<double> /*evolved*/) {
   athelas::par_scan(
       DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: enclosed mass faces", DevExecSpace(),
       ilo, ihi,
-      KOKKOS_CLASS_LAMBDA(const int i, double &partial_sum,
-                          const bool is_final) {
+      KOKKOS_LAMBDA(const int i, double &partial_sum, const bool is_final) {
         double dm_cell = 0.0;
-        for (int q = 0; q < nNodes_; ++q) {
-          dm_cell += weights_(q) * dm_deta_(i, q);
+        for (int q = 0; q < nNodes; ++q) {
+          dm_cell += weights(q) * dm_deta(i, q);
         }
 
         if (is_final) {
-          mass_r_(i, 0) = geom_fac * partial_sum;
+          mass_r(i, 0) = geom_fac * partial_sum;
         }
         partial_sum += dm_cell;
         if (is_final) {
-          mass_r_(i, nNodes_ + 1) = geom_fac * partial_sum;
+          mass_r(i, nNodes + 1) = geom_fac * partial_sum;
         }
       });
 
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: enclosed mass nodes", DevExecSpace(),
-      ilo, ihi, KOKKOS_CLASS_LAMBDA(const int i) {
-        const double mass_left = mass_r_(i, 0);
-        const double mass_right = mass_r_(i, nNodes_ + 1);
+      ilo, ihi, KOKKOS_LAMBDA(const int i) {
+        const double mass_left = mass_r(i, 0);
+        const double mass_right = mass_r(i, nNodes + 1);
 
         Kokkos::Array<double, MAX_ORDER> dm;
-        for (int p = 0; p < nNodes_; ++p) {
-          dm[p] = dm_deta_(i, p);
+        for (int p = 0; p < nNodes; ++p) {
+          dm[p] = dm_deta(i, p);
         }
 
         // High-order enclosed mass at each node from the cumulative partial
@@ -520,10 +518,10 @@ void Mesh::compute_mass_r(AthelasArray3D<double> /*evolved*/) {
         Kokkos::Array<double, MAX_ORDER> m_node;
         bool monotone = true;
         double m_prev = mass_left;
-        for (int q = 0; q < nNodes_; ++q) {
+        for (int q = 0; q < nNodes; ++q) {
           double partial_mass = 0.0;
-          for (int p = 0; p < nNodes_; ++p) {
-            partial_mass += integration_matrix_(q, p) * dm[p];
+          for (int p = 0; p < nNodes; ++p) {
+            partial_mass += integration_matrix(q, p) * dm[p];
           }
           m_node[q] = mass_left + geom_fac * partial_mass;
           if (m_node[q] <= m_prev || m_node[q] >= mass_right) {
@@ -533,28 +531,32 @@ void Mesh::compute_mass_r(AthelasArray3D<double> /*evolved*/) {
         }
 
         if (monotone) {
-          for (int q = 0; q < nNodes_; ++q) {
-            mass_r_(i, q + 1) = m_node[q];
+          for (int q = 0; q < nNodes; ++q) {
+            mass_r(i, q + 1) = m_node[q];
           }
         } else {
-          const double x_left = coordinate_volume(grid_(i, 0));
-          const double dx = coordinate_volume(grid_(i, nNodes_ + 1)) - x_left;
-          for (int q = 0; q < nNodes_; ++q) {
-            const double x_node = coordinate_volume(grid_(i, q + 1));
+          const double x_left =
+              geometry::coordinate_volume(grid(i, 0), spherical);
+          const double dx =
+              geometry::coordinate_volume(grid(i, nNodes + 1), spherical) -
+              x_left;
+          for (int q = 0; q < nNodes; ++q) {
+            const double x_node =
+                geometry::coordinate_volume(grid(i, q + 1), spherical);
             const double theta_raw =
-                (dx > 0.0) ? (x_node - x_left) / dx : (nodes_(q) + 0.5);
-            mass_r_(i, q + 1) = mass_left + std::clamp(theta_raw, 0.0, 1.0) *
-                                                (mass_right - mass_left);
+                (dx > 0.0) ? (x_node - x_left) / dx : (nodes(q) + 0.5);
+            mass_r(i, q + 1) = mass_left + std::clamp(theta_raw, 0.0, 1.0) *
+                                               (mass_right - mass_left);
           }
         }
       });
 
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: enclosed mass ghosts", DevExecSpace(),
-      0, ilo - 1, KOKKOS_CLASS_LAMBDA(const int i) {
-        for (int q = 0; q < nNodes_ + 2; ++q) {
-          mass_r_(ilo - 1 - i, q) = mass_r_(ilo + i, q);
-          mass_r_(ihi + 1 + i, q) = mass_r_(ihi - i, q);
+      0, ilo - 1, KOKKOS_LAMBDA(const int i) {
+        for (int q = 0; q < nNodes + 2; ++q) {
+          mass_r(ilo - 1 - i, q) = mass_r(ilo + i, q);
+          mass_r(ihi + 1 + i, q) = mass_r(ihi - i, q);
         }
       });
 }
@@ -581,28 +583,33 @@ void Mesh::offset_enclosed_mass(const double mass) {
  **/
 KOKKOS_FUNCTION
 void Mesh::compute_center_of_mass(AthelasArray3D<double> /*evolved*/) {
-  const int nNodes_ = n_nodes();
+  const int nNodes = nNodes_;
+  auto nodes = nodes_;
+  auto weights = weights_;
+  auto mass = mass_;
+  auto dm_deta = dm_deta_;
+  auto center_of_mass = center_of_mass_;
   const int ilo = get_ilo();
   const int ihi = get_ihi();
 
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: center of mass", DevExecSpace(), ilo,
-      ihi, KOKKOS_CLASS_LAMBDA(const int i) {
+      ihi, KOKKOS_LAMBDA(const int i) {
         double com = 0.0;
 
-        for (int q = 0; q < nNodes_; q++) {
-          com += nodes_(q) * weights_(q) * dm_deta_(i, q);
+        for (int q = 0; q < nNodes; q++) {
+          com += nodes(q) * weights(q) * dm_deta(i, q);
         }
 
-        center_of_mass_(i) = com / mass_(i);
+        center_of_mass(i) = com / mass(i);
       });
 
   // Guard cells
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: center of mass (ghosts))",
-      DevExecSpace(), 0, ilo - 1, KOKKOS_CLASS_LAMBDA(const int i) {
-        center_of_mass_(ilo - 1 - i) = center_of_mass_(ilo + i);
-        center_of_mass_(ihi + 1 + i) = center_of_mass_(ihi - i);
+      DevExecSpace(), 0, ilo - 1, KOKKOS_LAMBDA(const int i) {
+        center_of_mass(ilo - 1 - i) = center_of_mass(ilo + i);
+        center_of_mass(ihi + 1 + i) = center_of_mass(ihi - i);
       });
 }
 
@@ -612,29 +619,41 @@ void Mesh::compute_center_of_mass(AthelasArray3D<double> /*evolved*/) {
 // caller advances by the inner interface velocity v*(ilo).
 void Mesh::reconstruct_mesh(AthelasArray3D<double> evolved,
                             const double x_inner) {
+  const int nNodes = nNodes_;
+  const bool spherical = spherical_;
+  auto nodes = nodes_;
+  auto weights = weights_;
+  auto centers = centers_;
+  auto widths = widths_;
+  auto x_l = x_l_;
+  auto dm_deta = dm_deta_;
+  auto mass_r = mass_r_;
+  auto sqrt_gm = sqrt_gm_;
+  auto integration_matrix = integration_matrix_;
+  auto grid = grid_;
+  auto node_placement_high_order = node_placement_high_order_;
   const int ilo = get_ilo();
   const int ihi = get_ihi();
   constexpr int idx_tau = 0;
 
   // In the below, "X" is a generalized volume coordinate.
   // X = r or (R^3)/3 for Cartesian and spherical, respectively.
-  const double X_inner = coordinate_volume(x_inner);
+  const double X_inner = geometry::coordinate_volume(x_inner, spherical);
 
   athelas::par_scan(
       DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: Reconstruct from tau", DevExecSpace(),
       ilo, ihi,
-      KOKKOS_CLASS_LAMBDA(const int i, double &partial_sum,
-                          const bool is_final) {
+      KOKKOS_LAMBDA(const int i, double &partial_sum, const bool is_final) {
         // Per-node reference-mass increment mu*tau, evaluated once and reused
         // for the cell total (dX) and the within-cell partial integrals below.
         Kokkos::Array<double, MAX_ORDER> mu_tau;
-        for (int q = 0; q < nNodes_; ++q) {
-          mu_tau[q] = dm_deta_(i, q) * evolved(i, q, idx_tau);
+        for (int q = 0; q < nNodes; ++q) {
+          mu_tau[q] = dm_deta(i, q) * evolved(i, q, idx_tau);
         }
 
         double dX = 0.0;
-        for (int q = 0; q < nNodes_; ++q) {
-          dX += weights_(q) * mu_tau[q];
+        for (int q = 0; q < nNodes; ++q) {
+          dX += weights(q) * mu_tau[q];
         }
 
         const double X_left = X_inner + partial_sum;
@@ -642,18 +661,20 @@ void Mesh::reconstruct_mesh(AthelasArray3D<double> evolved,
         const double X_right = X_inner + partial_sum;
 
         if (is_final) {
-          const double r_left = coordinate_from_volume(X_left);
-          const double r_right = coordinate_from_volume(X_right);
+          const double r_left =
+              geometry::coordinate_from_volume(X_left, spherical);
+          const double r_right =
+              geometry::coordinate_from_volume(X_right, spherical);
 
-          x_l_(i) = r_left;
+          x_l(i) = r_left;
           if (i == ihi) {
-            x_l_(i + 1) = r_right;
+            x_l(i + 1) = r_right;
           }
-          centers_(i) = 0.5 * (r_left + r_right);
-          widths_(i) = r_right - r_left;
+          centers(i) = 0.5 * (r_left + r_right);
+          widths(i) = r_right - r_left;
 
-          grid_(i, 0) = r_left;
-          sqrt_gm_(i, 0) = get_sqrt_gm(r_left);
+          grid(i, 0) = r_left;
+          sqrt_gm(i, 0) = geometry::sqrt_gm(r_left, spherical);
 
           // High-order node placement from the cumulative reference-mass volume
           // integral X_q = X_left + \int_{-1/2}^{eta_q} mu*tau deta. Decide
@@ -665,10 +686,10 @@ void Mesh::reconstruct_mesh(AthelasArray3D<double> evolved,
           Kokkos::Array<double, MAX_ORDER> X_node;
           bool monotone = true;
           double X_prev = X_left;
-          for (int q = 0; q < nNodes_; ++q) {
+          for (int q = 0; q < nNodes; ++q) {
             double X_q = X_left;
-            for (int p = 0; p < nNodes_; ++p) {
-              X_q += integration_matrix_(q, p) * mu_tau[p];
+            for (int p = 0; p < nNodes; ++p) {
+              X_q += integration_matrix(q, p) * mu_tau[p];
             }
             X_node[q] = X_q;
             if (Kokkos::isnan(X_q) || X_q <= X_prev || X_q >= X_right) {
@@ -676,56 +697,60 @@ void Mesh::reconstruct_mesh(AthelasArray3D<double> evolved,
             }
             X_prev = X_q;
           }
-          node_placement_high_order_(i) = monotone ? 1 : 0;
+          node_placement_high_order(i) = monotone ? 1 : 0;
 
-          const double mass_left = mass_r_(i, 0);
-          const double mass_width = mass_r_(i, nNodes_ + 1) - mass_left;
-          for (int q = 0; q < nNodes_; ++q) {
+          const double mass_left = mass_r(i, 0);
+          const double mass_width = mass_r(i, nNodes + 1) - mass_left;
+          for (int q = 0; q < nNodes; ++q) {
             const double theta_m =
                 (mass_width > 0.0)
-                    ? std::clamp((mass_r_(i, q + 1) - mass_left) / mass_width,
+                    ? std::clamp((mass_r(i, q + 1) - mass_left) / mass_width,
                                  0.0, 1.0)
-                    : nodes_(q) + 0.5;
+                    : nodes(q) + 0.5;
             const double X_fallback = X_left + theta_m * (X_right - X_left);
-            const double r_q = monotone ? coordinate_from_volume(X_node[q])
-                                        : coordinate_from_volume(X_fallback);
-            grid_(i, q + 1) = r_q;
-            sqrt_gm_(i, q + 1) = get_sqrt_gm(r_q);
+            const double r_q =
+                monotone
+                    ? geometry::coordinate_from_volume(X_node[q], spherical)
+                    : geometry::coordinate_from_volume(X_fallback, spherical);
+            grid(i, q + 1) = r_q;
+            sqrt_gm(i, q + 1) = geometry::sqrt_gm(r_q, spherical);
           }
-          grid_(i, nNodes_ + 1) = r_right;
-          sqrt_gm_(i, nNodes_ + 1) = get_sqrt_gm(r_right);
+          grid(i, nNodes + 1) = r_right;
+          sqrt_gm(i, nNodes + 1) = geometry::sqrt_gm(r_right, spherical);
         }
       });
 
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "Mesh :: Reconstruct ghosts", DevExecSpace(),
-      0, 1, KOKKOS_CLASS_LAMBDA(const int side) {
+      0, 1, KOKKOS_LAMBDA(const int side) {
         const int i = (side == 0) ? ilo - 1 : ihi + 1;
         const int interior = (side == 0) ? ilo : ihi;
-        const double dr = widths_(interior);
+        const double dr = widths(interior);
 
         if (side == 0) {
-          x_l_(i) = x_l_(ilo) - dr;
-          x_l_(i + 1) = x_l_(ilo);
+          x_l(i) = x_l(ilo) - dr;
+          x_l(i + 1) = x_l(ilo);
         } else {
-          x_l_(i) = x_l_(ihi + 1);
-          x_l_(i + 1) = x_l_(ihi + 1) + dr;
+          x_l(i) = x_l(ihi + 1);
+          x_l(i + 1) = x_l(ihi + 1) + dr;
         }
 
-        centers_(i) = 0.5 * (x_l_(i) + x_l_(i + 1));
-        widths_(i) = x_l_(i + 1) - x_l_(i);
-        grid_(i, 0) = x_l_(i);
-        sqrt_gm_(i, 0) = get_sqrt_gm(grid_(i, 0));
-        for (int q = 1; q <= nNodes_; ++q) {
-          grid_(i, q) = node_coordinate(i, q - 1);
-          sqrt_gm_(i, q) = get_sqrt_gm(grid_(i, q));
+        centers(i) = 0.5 * (x_l(i) + x_l(i + 1));
+        widths(i) = x_l(i + 1) - x_l(i);
+        grid(i, 0) = x_l(i);
+        sqrt_gm(i, 0) = geometry::sqrt_gm(grid(i, 0), spherical);
+        for (int q = 1; q <= nNodes; ++q) {
+          grid(i, q) = geometry::node_coordinate(x_l(i), x_l(i + 1),
+                                                 nodes(q - 1), false);
+          sqrt_gm(i, q) = geometry::sqrt_gm(grid(i, q), spherical);
         }
-        grid_(i, nNodes_ + 1) = x_l_(i + 1);
-        sqrt_gm_(i, nNodes_ + 1) = get_sqrt_gm(grid_(i, nNodes_ + 1));
+        grid(i, nNodes + 1) = x_l(i + 1);
+        sqrt_gm(i, nNodes + 1) =
+            geometry::sqrt_gm(grid(i, nNodes + 1), spherical);
         // Ghost interior nodes are placed affinely (node_coordinate; ghosts
         // always use the radius map), i.e. the fallback style. Gravity never
         // sources ghosts, but keep the flag consistent.
-        node_placement_high_order_(i) = 0;
+        node_placement_high_order(i) = 0;
       });
 }
 
@@ -769,6 +794,9 @@ auto Mesh::operator()(int i, int j) const -> double { return grid_(i, j); }
 }
 [[nodiscard]] auto Mesh::sqrt_gm() const -> AthelasArray2D<double> {
   return sqrt_gm_;
+}
+[[nodiscard]] auto Mesh::integration_matrix() const -> AthelasArray2D<double> {
+  return integration_matrix_;
 }
 [[nodiscard]] auto Mesh::node_placement_high_order() const
     -> AthelasArray1D<int> {

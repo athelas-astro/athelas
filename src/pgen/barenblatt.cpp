@@ -118,7 +118,7 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   athelas::par_for(
       DEFAULT_LOOP_PATTERN, "Pgen :: Barenblatt", DevExecSpace(), ib.s, ib.e,
       qb.s, qb.e, KOKKOS_LAMBDA(const int i, const int q) {
-        const double r = mesh->node_coordinate(i, q);
+        const double r = grid(i, q + 1);
         double energy = exact_energy(r);
         double flux = exact_flux(r);
 
