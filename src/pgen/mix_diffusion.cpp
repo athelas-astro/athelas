@@ -49,6 +49,7 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   const auto profile =
       params->get<std::string>("problem.params.profile", "gaussian");
 
+  auto r = mesh->nodal_grid();
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "Pgen :: MixDiffusion :: gas", DevExecSpace(),
       ib.s, ib.e, KOKKOS_LAMBDA(const int i) {
@@ -74,7 +75,7 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
         DEFAULT_LOOP_PATTERN, "Pgen :: MixDiffusion :: gaussian",
         DevExecSpace(), ib.s, ib.e, 0, nnodes - 1,
         KOKKOS_LAMBDA(const int i, const int q) {
-          const double d = mesh->node_coordinate(i, q) - x0;
+          const double d = r(i, q + 1) - x0;
           evolved(i, q, idx_x) = std::exp(-d * d / (2.0 * sigma0 * sigma0));
           evolved(i, q, idx_kappa) = kappa0;
         });
@@ -92,7 +93,7 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
         DEFAULT_LOOP_PATTERN, "Pgen :: MixDiffusion :: barenblatt",
         DevExecSpace(), ib.s, ib.e, 0, nnodes - 1,
         KOKKOS_LAMBDA(const int i, const int q) {
-          const double d = mesh->node_coordinate(i, q) - x0;
+          const double d = r(i, q + 1) - x0;
           const double inner = c0 - d * d / (12.0 * scale * scale);
           evolved(i, q, idx_kappa) =
               background + (inner > 0.0 ? inner / scale : 0.0);
@@ -109,7 +110,7 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
         DEFAULT_LOOP_PATTERN, "Pgen :: MixDiffusion :: homologous",
         DevExecSpace(), ib.s, ib.e, 0, nnodes - 1,
         KOKKOS_LAMBDA(const int i, const int q) {
-          const double v = v0 * mesh->node_coordinate(i, q) / r_max;
+          const double v = v0 * r(i, q + 1) / r_max;
           evolved(i, q, idx_vel) = v;
           evolved(i, q, idx_ener) = e0 + 0.5 * v * v;
           evolved(i, q, idx_kappa) = kappa0;
@@ -128,7 +129,7 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
     athelas::par_for(
         DEFAULT_LOOP_PATTERN, "Pgen :: MixDiffusion :: cosine", DevExecSpace(),
         ib.s, ib.e, 0, nnodes - 1, KOKKOS_LAMBDA(const int i, const int q) {
-          const double d = (mesh->node_coordinate(i, q) - x0) / length;
+          const double d = (r(i, q + 1) - x0) / length;
           evolved(i, q, idx_kappa) =
               background + 0.5 * kappa0 * (1.0 + std::cos(2.0 * M_PI * d));
         });
@@ -153,7 +154,7 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
         DEFAULT_LOOP_PATTERN, "Pgen :: MixDiffusion :: velocity",
         DevExecSpace(), ib.s, ib.e, 0, nnodes - 1,
         KOKKOS_LAMBDA(const int i, const int q) {
-          const double x = (mesh->node_coordinate(i, q) - xl) / length;
+          const double x = (r(i, q + 1) - xl) / length;
           const double v = amplitude * std::sin(2.0 * M_PI * x);
           evolved(i, q, idx_vel) = v;
           evolved(i, q, idx_ener) += 0.5 * v * v;

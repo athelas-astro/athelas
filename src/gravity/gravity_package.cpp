@@ -237,6 +237,7 @@ void GravityPackage::compute_mesh_velocity(const Mesh &mesh,
   const auto sqrt_gm = mesh.sqrt_gm();
   const auto r = mesh.nodal_grid();
   const auto high_order = mesh.node_placement_high_order();
+  const auto integration_matrix = mesh.integration_matrix();
   const bool spherical = model_ == GravityModel::Spherical;
   const auto velocity = tau_dot_mesh_velocity_;
 
@@ -272,8 +273,8 @@ void GravityPackage::compute_mesh_velocity(const Mesh &mesh,
               // anchor plus the cross-cell prefix sum of cell dX rates.
               x_dot = x_dot_inner + partial_x_dot;
               for (int p = 0; p < n_nodes; ++p) {
-                x_dot += mesh.integration_matrix(q, p) * dm_deta(i, p) *
-                         dtau_dt(i, p);
+                x_dot +=
+                    integration_matrix(q, p) * dm_deta(i, p) * dtau_dt(i, p);
               }
             } else {
               // Fallback placement X_q = X_left + theta_m (X_right - X_left)

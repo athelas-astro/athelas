@@ -47,10 +47,11 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
 
   const IndexRange ib(mesh->domain<Domain::Interior>());
   const IndexRange qb(mesh->n_nodes());
+  auto r = mesh->nodal_grid();
   athelas::par_for(
       DEFAULT_LOOP_PATTERN, "Pgen :: RadAdvection", DevExecSpace(), ib.s, ib.e,
       qb.s, qb.e, KOKKOS_LAMBDA(const int i, const int q) {
-        const double x = mesh->node_coordinate(i, q);
+        const double x = r(i, q + 1);
         const double velocity = rad_test::profile_velocity(velocity_profile, v0,
                                                            x, x_left, x_right);
         const double radiation_energy =

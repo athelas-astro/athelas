@@ -3,7 +3,11 @@
 #include <algorithm>
 #include <cmath>
 
+#include "Kokkos_Array.hpp"
 #include "Kokkos_Macros.hpp"
+#include "Kokkos_MathematicalFunctions.hpp"
+#include "basic_types.hpp"
+#include "basis/nodal_basis.hpp"
 #include "geometry/mesh.hpp"
 #include "limiters/slope_limiter.hpp"
 #include "math/utils.hpp"
@@ -210,19 +214,169 @@ auto fu_shu_indicator(AthelasArray3D<double> U, AthelasArray1D<double> nodes,
   return numerator / denominator;
 }
 
-KOKKOS_FUNCTION
-void modify_polynomial(AthelasArray3D<double> U,
-                       AthelasArray2D<double> modified_polynomial, double dr,
-                       double dr_m, double dr_p, double gamma_i, double gamma_l,
-                       double gamma_r, int ix, int v, bool no_minus,
-                       bool no_plus);
+// Legendre modes of one variable in one cell.
+using WenoModes = Kokkos::Array<double, MAX_ORDER>;
 
-KOKKOS_FUNCTION
-auto smoothness_indicator(AthelasArray2D<double> modified_polynomial,
-                          const Mesh &mesh, int poly_idx, int v) -> double;
+struct WenoParams {
+  // Linear weights of the left, central, and right candidates.
+  double gamma_l;
+  double gamma_i;
+  double gamma_r;
+  // Relative jump at which the weights are equal to the WENO-Z weights. A
+  // smaller value limits smaller jumps.
+  double jump_scale;
+};
 
-auto non_linear_weight(double gamma, double beta, double tau, double weno_p,
-                       double eps) -> double;
+// Normalized nonlinear weights of the left, central, and right candidates.
+struct WenoWeights {
+  double l;
+  double i;
+  double r;
+};
 
-auto weno_tau(double beta_l, double beta_i, double beta_r) -> double;
+/**
+ * @brief WENO smoothness indicator of a polynomial.
+ *
+ * beta = sum_k 2^(2k-1) sum_q w_q (d^k p / dxi^k)^2, with xi in [-1, 1]. The
+ * factor makes beta independent of the cell width. nodes and weights are the
+ * quadrature on [-1/2, 1/2].
+ */
+KOKKOS_INLINE_FUNCTION
+auto smoothness_indicator(const WenoModes &modes, const int order,
+                          AthelasArray1D<double> nodes,
+                          AthelasArray1D<double> weights) -> double {
+  double beta = 0.0;
+  double scaling = 2.0; // 2^(2k-1)
+  for (int k = 1; k < order; ++k) {
+    double integral_k = 0.0;
+    for (int q = 0; q < order; ++q) {
+      const double xi = 2.0 * nodes(q);
+      double dk_dxi = 0.0;
+      for (int m = k; m < order; ++m) {
+        dk_dxi += modes[m] * basis::d_legendre_n3(m, k, xi);
+      }
+      integral_k += weights(q) * (dk_dxi * dk_dxi);
+    }
+    beta += scaling * integral_k;
+    scaling *= 4.0;
+  }
+  return beta;
+}
+
+/**
+ * @brief Nonlinear WENO weights from the smoothness indicators.
+ *
+ * w_n = gamma_n (1 + A (tau / (eps s^2 + beta_n))^2), normalized, with
+ * A = (2 / delta)^2 tau / s^2, tau = (|beta_i - beta_l| + |beta_i - beta_r|) /
+ * 2 and delta the jump_scale. A = 1 gives the WENO-Z weights with exponent 2.
+ *
+ * The indicator of a line that changes by J across the cell is J^2 / 2. For a
+ * small jump J on one side of the cell, constant data on the other side, and
+ * beta_i between beta_l and beta_r, tau = J^2 / 4. Then A = (d / delta)^2, with
+ * d = J / s the relative jump. The weights are nearer to the linear weights
+ * than those of WENO-Z for d < delta, and select the smooth candidate more
+ * strongly for d > delta.
+ *
+ * reference is the magnitude that a jump is relative to. The scale is
+ * s^2 = reference^2 + max(beta), so the weights do not depend on the units of
+ * the variable.
+ */
+KOKKOS_INLINE_FUNCTION
+auto weno_weights(const double beta_l, const double beta_i, const double beta_r,
+                  const double reference, const WenoParams &params)
+    -> WenoWeights {
+  constexpr double eps = 1.0e-6;
+  const double scale_sq = (reference * reference) +
+                          Kokkos::max(beta_i, Kokkos::max(beta_l, beta_r));
+
+  if (!(scale_sq > 0.0)) {
+    return {.l = params.gamma_l, .i = params.gamma_i, .r = params.gamma_r};
+  }
+
+  const double tau =
+      0.5 * (Kokkos::abs(beta_i - beta_l) + Kokkos::abs(beta_i - beta_r));
+  const double amplitude =
+      4.0 * tau / (params.jump_scale * params.jump_scale * scale_sq);
+
+  const auto weight = [&](const double gamma, const double beta) -> double {
+    const double ratio = tau / ((eps * scale_sq) + beta);
+    return gamma * (1.0 + (amplitude * ratio * ratio));
+  };
+
+  const double w_l = weight(params.gamma_l, beta_l);
+  const double w_i = weight(params.gamma_i, beta_i);
+  const double w_r = weight(params.gamma_r, beta_r);
+  const double sum = w_l + w_i + w_r;
+  return {.l = w_l / sum, .i = w_i / sum, .r = w_r / sum};
+}
+
+/**
+ * @brief Compact WENO limit of the modes of one variable.
+ *
+ * The candidates are the lines through the cell average with the slopes to the
+ * two neighbors, and the central polynomial that recovers the unlimited one
+ * with the linear weights. slopes are the slopes to the neighbor averages (see
+ * neighbor_slopes), and reference is the magnitude that a jump is relative to
+ * (see weno_weights). The cell average does not change.
+ */
+KOKKOS_INLINE_FUNCTION
+void limit_modes_weno(WenoModes &modes, const int order, const double reference,
+                      const NeighborSlopes &slopes, const double dr,
+                      AthelasArray1D<double> nodes,
+                      AthelasArray1D<double> weights,
+                      const WenoParams &params) {
+  WenoModes left{};
+  WenoModes right{};
+  WenoModes central{};
+  left[vars::modes::Slope] = 0.5 * dr * slopes.minus;
+  right[vars::modes::Slope] = 0.5 * dr * slopes.plus;
+
+  for (int k = 1; k < order; ++k) {
+    central[k] =
+        (modes[k] - (params.gamma_l * left[k]) - (params.gamma_r * right[k])) /
+        params.gamma_i;
+  }
+
+  const auto w = weno_weights(
+      smoothness_indicator(left, order, nodes, weights),
+      smoothness_indicator(central, order, nodes, weights),
+      smoothness_indicator(right, order, nodes, weights), reference, params);
+  for (int k = 1; k < order; ++k) {
+    modes[k] = (w.l * left[k]) + (w.i * central[k]) + (w.r * right[k]);
+  }
+}
+
+// Replace the modes with a line that has the minmod slope.
+KOKKOS_INLINE_FUNCTION
+void limit_modes_minmod(WenoModes &modes, const int order,
+                        const NeighborSlopes &slopes, const double dr) {
+  modes[vars::modes::Slope] =
+      MINMOD(modes[vars::modes::Slope], 0.5 * dr * slopes.minus,
+             0.5 * dr * slopes.plus);
+  for (int k = 2; k < order; ++k) {
+    modes[k] = 0.0;
+  }
+}
+
+// True if a line through the cell average with the slope to a neighbor is not
+// positive in all of the cell. avg is the average of a positive variable.
+KOKKOS_INLINE_FUNCTION
+auto side_candidate_not_positive(const double avg, const NeighborSlopes &slopes,
+                                 const double dr) -> bool {
+  const double steepest =
+      Kokkos::max(Kokkos::abs(slopes.minus), Kokkos::abs(slopes.plus));
+  return 0.5 * dr * steepest >= avg;
+}
+
+// True if the slope of an odd variable has the wrong sign in a cell at a
+// reflecting wall. An odd variable is zero at the wall, so its slope there has
+// the sign of the slope to the mirror ghost. mirror_minus and mirror_plus mark
+// a side with a mirror ghost.
+KOKKOS_INLINE_FUNCTION
+auto violates_odd_symmetry(const double slope, const NeighborSlopes &slopes,
+                           const bool mirror_minus, const bool mirror_plus)
+    -> bool {
+  return (mirror_minus && slope * slopes.minus < 0.0) ||
+         (mirror_plus && slope * slopes.plus < 0.0);
+}
 } // namespace athelas

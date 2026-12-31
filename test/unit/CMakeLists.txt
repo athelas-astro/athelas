@@ -44,6 +44,7 @@ add_executable( unit_tests
   test_lua_validator.cpp
   test_legendre.cpp
   test_troubled_cell_indicator.cpp
+  test_weno.cpp
   test_fluid_riemann.cpp
   test_nickel_gamma.cpp
   test_one_sided_limiting.cpp

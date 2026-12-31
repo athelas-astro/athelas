@@ -30,10 +30,11 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   const auto E_M =
       pin->param()->get<double>("problem.params.specific_energy", 1.0);
 
+  auto centers = mesh->centers();
   athelas::par_for(
       DEFAULT_LOOP_PATTERN, "Pgen :: ShocklessNoh", DevExecSpace(), ib.s, ib.e,
       qb.s, qb.e, KOKKOS_LAMBDA(const int i, const int q) {
-        const double X1 = mesh->centers(i);
+        const double X1 = centers(i);
 
         evolved(i, q, idx_tau) = 1.0 / D;
         evolved(i, q, idx_vel) = -X1;

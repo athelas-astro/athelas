@@ -672,11 +672,6 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - Default
      - Required
      - Description
-   * - ``exponent``
-     - double
-     - ``2.0``
-     - No
-     - WENO smoothness exponent.
    * - ``gamma_i``
      - double
      - ``0.998``
@@ -692,6 +687,11 @@ Auto-generated from ``schema.lua``. Each table below documents one section of th
      - ``0.001``
      - No
      - WENO right weight.
+   * - ``jump_scale``
+     - double
+     - ``0.1``
+     - No
+     - WENO relative jump at which the weights are equal to the WENO-Z weights. A smaller value limits smaller jumps. Must be > 0.
 
 
 ``config.mesh``

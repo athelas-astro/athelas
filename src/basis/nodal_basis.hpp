@@ -227,6 +227,41 @@ KOKKOS_FUNCTION auto basis_eval(AthelasArray3D<double> phi,
 }
 
 auto d_legendre_n2(int n, int q, double x) -> double;
-auto d_legendre_n3(const int n, const int q, const double x) -> double;
+
+// The q-th derivative of the Legendre polynomial P_n at x in [-1, 1].
+KOKKOS_INLINE_FUNCTION
+auto d_legendre_n3(const int n, const int q, const double x) -> double {
+  if (q > n || q < 0) {
+    return 0.0;
+  }
+
+  // Start by finding the constant q-th derivative of P_q
+  double p_prev = 1.0;
+  for (int i = 1; i <= q; ++i) {
+    p_prev *= (2.0 * i - 1.0); // This is (2q-1)!!
+  }
+
+  if (n == q) {
+    return p_prev;
+  }
+
+  // Next is the derivative of P_{q+1}
+  // P_{q+1}^(q) = (2q+1) * x * P_q^(q)
+  double p_curr = (2.0 * q + 1.0) * x * p_prev;
+
+  if (n == q + 1) {
+    return p_curr;
+  }
+
+  // Use the three-term recurrence for derivatives
+  for (int i = q + 2; i <= n; ++i) {
+    double p_next =
+        ((2.0 * i - 1.0) * x * p_curr - (i + q - 1.0) * p_prev) / (i - q);
+    p_prev = p_curr;
+    p_curr = p_next;
+  }
+
+  return p_curr;
+}
 
 } // namespace athelas::basis

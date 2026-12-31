@@ -38,11 +38,12 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   const double gamma = gamma1(eos);
   const double gm1 = gamma - 1.0;
 
+  auto r = mesh->nodal_grid();
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "Pgen :: Advection (1)", DevExecSpace(), ib.s,
       ib.e, KOKKOS_LAMBDA(const int i) {
         for (int iNodeX = 0; iNodeX < nNodes; iNodeX++) {
-          const double x = mesh->node_coordinate(i, iNodeX);
+          const double x = r(i, iNodeX + 1);
           derived(i, iNodeX + 1, idx_density) =
               (2.0 + Amp * sin(2.0 * constants::PI * x));
         }
@@ -64,7 +65,7 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   athelas::par_for(
       DEFAULT_LOOP_PATTERN, "Pgen :: Advection (nodal)", DevExecSpace(), ib.s,
       ib.e, nb.s, nb.e, KOKKOS_LAMBDA(const int i, const int node) {
-        const double x = mesh->node_coordinate(i, node);
+        const double x = r(i, node + 1);
         evolved(i, node, idx_tau) = 1.0 / density_func(x, i, node);
         evolved(i, node, idx_vel) = velocity_func(x, i, node);
         evolved(i, node, idx_ener) = energy_func(x, i, node);

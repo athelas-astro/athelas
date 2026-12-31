@@ -33,11 +33,12 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   const auto amp =
       pin->param()->get<double>("problem.params.amp", 0.9999999999999999);
 
+  auto r = mesh->nodal_grid();
   athelas::par_for(
       DEFAULT_FLAT_LOOP_PATTERN, "Pgen :: SmoothFlow (1)", DevExecSpace(), ib.s,
       ib.e, KOKKOS_LAMBDA(const int i) {
         for (int iNodeX = 0; iNodeX < nNodes; iNodeX++) {
-          const double x = mesh->node_coordinate(i, iNodeX);
+          const double x = r(i, iNodeX + 1);
           derived(i, iNodeX + 1, idx_density) =
               (1.0 + amp * sin(constants::PI * x));
         }
@@ -58,7 +59,7 @@ void init(MeshState &mesh_state, Mesh *mesh, ProblemIn *pin) {
   athelas::par_for(
       DEFAULT_LOOP_PATTERN, "Pgen :: SmoothFlow (2)", DevExecSpace(), ib.s,
       ib.e, nb.s, nb.e, KOKKOS_LAMBDA(const int i, const int node) {
-        const double x = mesh->node_coordinate(i, node);
+        const double x = r(i, node + 1);
         evolved(i, node, idx_tau) = 1.0 / density_func(x, i, node);
         evolved(i, node, idx_vel) = velocity_func(x, i, node);
         evolved(i, node, idx_ener) = energy_func(x, i, node);

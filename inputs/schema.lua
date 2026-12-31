@@ -301,10 +301,10 @@ schema.limiter = {
         default = 0.001,
         doc = "WENO right weight.",
       },
-      exponent = {
+      jump_scale = {
         type = "double",
-        default = 2.0,
-        doc = "WENO smoothness exponent.",
+        default = 0.1,
+        doc = "WENO relative jump at which the weights are equal to the WENO-Z weights. A smaller value limits smaller jumps. Must be > 0.",
       },
     },
   },
